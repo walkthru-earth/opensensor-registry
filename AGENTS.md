@@ -14,7 +14,9 @@ builds a network Catalog. Read [README.md](README.md) first.
 | `scripts/lib/` | `entry` reads files, `fetch` reads URLs, `collection` checks a Thing, `document` has the checks that run in a thread with a time limit, `facts` takes the shown values out of it, `network` makes the output, `spec` loads the pin, `text` escapes, `history` carries the last index over, `ownership` says who may change an entry, `admin` checks the copy of the form |
 | `scripts/store-catalog.mjs`, `scripts/store-upload.mjs` | Plan and upload the root, year and month Catalogs of one store, [docs/store-catalogs.md](docs/store-catalogs.md) |
 | `admin/` | The Sveltia CMS form, [docs/cms.md](docs/cms.md) |
-| `test/registry.test.mjs` | All tests, `npm test` |
+| `intake/` | The Cloudflare Worker with the form for people who do not use GitHub, [docs/intake.md](docs/intake.md). TypeScript, with its own lock file |
+| `scripts/intake.mjs`, `scripts/lib/intake.mjs`, `scripts/lib/intake-check.mjs`, `scripts/lib/entry-reader.mjs` | The intake jobs in `daily.yml` |
+| `test/`, `intake/test/` | All tests, `npm test` |
 
 ## Ecosystem
 
@@ -72,8 +74,11 @@ Rules that hold in every repo.
 - One Thing must never stop or hold up the build. What fails on a document marks that
   Thing. A check that computes on a document belongs in `document.mjs`, which runs in a
   thread with a time limit, after the limit on the number of values.
-- A job that can sign in to the store or to Pages installs no package and reads no
-  document of a Thing. `build` does that and hands files over. A test checks it.
+- A job that can sign in to the store, to Pages, to the intake Worker or as the App
+  installs no package and reads no document of a Thing. `build` and `intake-check` do
+  that and hand files over. Tests check it. What they hand over counts as hostile.
+  The jobs `intake-read` and `intake-publish` may parse rows of our own Worker with
+  `JSON.parse` only, and each value is checked against a strict pattern before use.
 - Write no statement about the present state or a weak point of a live service. Say
   what is required.
 - Pin each action to a full commit with a version comment. Keep `permissions: {}`
@@ -85,6 +90,24 @@ Rules that hold in every repo.
   from another host.
 - No workflow deletes an entry or pushes to main. A change of an entry is always a
   pull request a person merges.
+- The email address of an intake registration is private. It stays in D1. Never add it
+  to an answer of the Worker, an artifact, a pull request or a log line, and never let an
+  answer depend on it. Notes stay out of artifacts too. A backup or a key file never lies
+  in a repository folder.
+- What the intake tells an owner follows what is on main. Only the daily job ends a row,
+  and it opens a removal only for an entry with the Collection address a pull request of the
+  same row put on main. Nothing that `intake-check` hands over may decide a removal, a state
+  of a listed row or the deletion of its contact. `intake-publish` reads each entry itself with
+  `scripts/lib/entry-reader.mjs`, which only reads and is no second copy of the entry check.
+  A form it does not know makes the row wait.
+- A state that can turn back never deletes the contact. It goes only when the owner asks for
+  removal, when the Thing is refused or when the row ends.
+- The intake Worker holds no GitHub credential and never fetches a submitted address.
+  Its rules in `intake/src/check.ts` follow `schema/entry.schema.json`, and tests compare
+  them and `intake/registration.schema.json`. A new consent text needs a new version in
+  that file and in the page.
+- For this flow say "register a Thing". Never say account or sign up, both app stores
+  treat that in a special way.
 - An email address may stand only in `contact` of an entry. Never print a contact on
   the page or in `index.json`. Tests use example.org. No keys and no signed URLs.
 - Plain short English with no long dashes. Say what was tested and what was not.
@@ -102,9 +125,6 @@ Not built, on purpose.
 - Group the children in sub Catalogs at 20 Things or more, as PORTO-CORE-078 of the
   Portolan specification asks. A moving Thing has no cell and no Collection names a
   country, so the grouping needs a decision first.
-- An intake for people without a GitHub account, a Cloudflare Worker with its source
-  in `intake/` and a job of its own in `daily.yml` that opens pull requests from its queue.
-  Those pull requests get the same check as all others.
 - Remove `tools/upload_catalog.*` from opensensor-space-firmware and move its test here,
   after the daily workflow has written to the real store once.
 - An issue that mentions the contact after some failed days. It needs `issues: write`.

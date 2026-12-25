@@ -1,0 +1,46 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "OpenSensor intake registration",
+  "description": "The body of POST /v1/registrations, see docs/intake.md. The Worker checks the same rules in src/check.ts, and also that collection ends in the folder of thing.",
+  "type": "object",
+  "required": ["thing", "collection", "contact", "consent", "token"],
+  "additionalProperties": false,
+  "oneOf": [{ "required": ["receipt"] }, { "required": ["receipt_hash"] }],
+  "properties": {
+    "thing": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+      "description": "The Thing UUID in lower case."
+    },
+    "collection": {
+      "type": "string",
+      "maxLength": 1000,
+      "pattern": "^https://[A-Za-z0-9.-]+(:[0-9]+)?/([^\\s?#@\\\\<>\"]+/)?collection\\.json$",
+      "description": "The https address of the collection.json. It ends in /thing=<uuid>/collection.json. Public."
+    },
+    "contact": {
+      "type": "string",
+      "maxLength": 254,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._%+-]{0,63}@([A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?\\.)+[A-Za-z]{2,63}$",
+      "description": "One email address. Private."
+    },
+    "notes": {
+      "type": ["string", "null"],
+      "maxLength": 280,
+      "not": { "type": "string", "pattern": "[^\\s@]@[^\\s@]" },
+      "description": "Optional, one line, no email address. Public."
+    },
+    "consent": { "const": "2026-12-25", "description": "The version of the consent text the person accepted." },
+    "receipt": {
+      "type": "string",
+      "pattern": "^osr_[A-Za-z0-9_-]{43}$",
+      "description": "The secret text, osr_ and 32 random bytes as base64url without padding."
+    },
+    "receipt_hash": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$",
+      "description": "Instead of receipt. SHA-256 of the whole receipt text with osr_, as lower case hex."
+    },
+    "token": { "type": "string", "minLength": 1, "maxLength": 2048, "description": "The Turnstile token." }
+  }
+}

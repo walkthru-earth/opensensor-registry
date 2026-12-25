@@ -30,3 +30,10 @@ jobs:
           persist-credentials: false
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: npm test
+      # The Worker in intake/. It is type checked and bundled, never deployed.
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+        working-directory: intake
+      - run: npm run check
+        working-directory: intake
+        env:
+          WRANGLER_SEND_METRICS: "false"

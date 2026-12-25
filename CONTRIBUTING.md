@@ -23,12 +23,14 @@ another host, and the first entry holds that UUID. Before you merge a new entry
    Collection names. Ask the author why, a custom domain is a good answer.
 4. With an email contact nobody was compared with the author. Ask when in doubt.
 5. With `contact_private` the entry names nobody. Only a maintainer or the bot of the
-   planned intake may open that pull request. Look at the commits too, since anyone with
+   intake may open that pull request. Look at the commits too, since anyone with
    write access can push to its branch, and merge only what the intake or you wrote.
 
 ### Remove a Thing
 
 - Your GitHub username is the contact. Open a pull request that deletes the file.
+- You registered with the intake form. Use your receipt there. Without it, see
+  [docs/intake.md](docs/intake.md#remove-without-a-receipt).
 - The contact is an email address, or you are someone else with a reason, such as
   the person who lives where the Thing stands. Open an issue with the form **Remove a
   Thing**. A maintainer checks it and opens the pull request that deletes the file.
@@ -49,10 +51,12 @@ npm test
 
 The first run fetches stac-opensensor and its packages into `.cache/`. After
 that the tests need no network.
+The tests need Node.js 22.18 or newer, since those of `intake/` are TypeScript.
 
 - Every new rule comes with a test that breaks it.
 - Use the checks of stac-opensensor. A rule about Collections belongs there.
 - Update the docs in the same pull request, in short plain English.
+- For a change in `intake/` also run `npm ci --ignore-scripts` and `npm run check` there.
 - Lint a workflow change on your computer. CI does not do it.
 
   ```sh

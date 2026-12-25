@@ -611,16 +611,74 @@ test('the jobs that can sign in run no package and no check, and the settings th
   assert.equal(jobs.build.environment, undefined);
   for (const name of ['store', 'deploy']) assert.doesNotMatch(JSON.stringify(jobs[name]), /npm |build\.mjs|validate\.mjs|store-catalog\.mjs/);
   assert.deepEqual(Object.keys(jobs).filter((name) => jobs[name].environment === 'catalog'), ['store']);
+  // Each job that can sign in. It installs nothing, checks out only this repository and runs only the named scripts.
+  const scripts = {
+    store: ['scripts/store-upload.mjs'], deploy: [], 'intake-read': ['scripts/intake.mjs read'], 'intake-publish': ['scripts/intake.mjs publish'],
+  };
+  assert.deepEqual(Object.keys(jobs).filter((name) => jobs[name].permissions['id-token'] || jobs[name].environment), Object.keys(scripts));
+  for (const [name, wanted] of Object.entries(scripts)) {
+    const { steps } = jobs[name];
+    const runs = steps.flatMap(({ run }) => run ?? []).join('\n');
+    assert.deepEqual([...runs.matchAll(/\bnode (scripts\/intake\.mjs \S+|\S+)/g)].map((m) => m[1]), wanted, name);
+    assert.doesNotMatch(runs, /\b(npm|npx|pnpm|yarn|corepack|pip|pipx|uv|pixi|apt|apt-get|brew|curl|wget|gh|git|docker)\b/, name);
+    for (const { uses = '', with: input } of steps) {
+      assert.doesNotMatch(uses, /^(actions\/(setup-|cache)|\.|docker:)/, name);
+      if (uses.startsWith('actions/checkout@')) assert.deepEqual(input, { 'persist-credentials': false }, name);
+    }
+  }
+  // What the two intake jobs load. The parts that read a Collection are not there, and check loads its own later.
+  const loads = (path) => [...read(path).matchAll(/^import [^;]*?'([^']+)';/gms)].map((m) => m[1]).filter((from) => !from.startsWith('node:'));
+  assert.deepEqual(loads('scripts/intake.mjs'), ['./lib/intake.mjs', './lib/spec.mjs', './lib/text.mjs']);
+  assert.deepEqual(loads('scripts/lib/intake.mjs'), ['./entry-reader.mjs', './text.mjs']);
+  assert.deepEqual(loads('scripts/lib/entry-reader.mjs'), ['./spec.mjs']);
+  assert.deepEqual([loads('scripts/lib/spec.mjs'), loads('scripts/lib/text.mjs')], [[], []]);
+  for (const name of ['intake', 'entry-reader']) assert.doesNotMatch(read(`scripts/lib/${name}.mjs`), /import\(/);
+  assert.equal(read('scripts/intake.mjs').split('import(').length, 3);
+  assert.match(read('scripts/intake.mjs'), /if \(command === 'check'\) \{\n[^\n]*import\('\.\/lib\/intake-check\.mjs'\), import\('\.\/lib\/spec\.mjs'\)/);
   assert.ok(YAML.parse(read('.github/workflows/validate.yml')).on.pull_request.types.includes('edited'));
   // The last rule that matches a path wins, and one without an owner frees it.
   assert.deepEqual(read('.github/CODEOWNERS').split('\n').filter((l) => l && !l.startsWith('#')).map((l) => l.split(/\s+/).filter(Boolean)),
     [['*', '@walkthru-earth/maintainers'], ['/things/']]);
 });
 
+test('each workflow has no permission at the top, pins its actions and keeps no credential after a checkout', () => {
+  for (const name of readdirSync(join(ROOT, '.github/workflows'))) {
+    const text = readFileSync(join(ROOT, '.github/workflows', name), 'utf8');
+    const { permissions, jobs, on: events } = YAML.parse(text);
+    assert.deepEqual(permissions, {}, name);
+    assert.ok(!Object.hasOwn(events, 'pull_request_target'), name);
+    assert.equal(Object.hasOwn(events, 'schedule'), name === 'daily.yml', name);
+    for (const line of text.split('\n').filter((l) => /^\s*(- )?uses:/.test(l))) assert.match(line, /@[0-9a-f]{40} # v\d+\.\d+\.\d+$/, name);
+    for (const { steps } of Object.values(jobs)) {
+      for (const { uses, with: input } of steps) if (uses?.startsWith('actions/checkout@')) assert.equal(input['persist-credentials'], false, name);
+    }
+  }
+});
+
+test('no backup and no key is in the repository, and git ignores one that is put here', () => {
+  const git = (...args) => spawnSync('git', args, { cwd: ROOT, encoding: 'utf8' });
+  const { status, stdout } = git('ls-files', '-z');
+  assert.equal(status, 0);
+  const names = ['intake/intake-backup.sql', 'intake/x.sql', 'backup.sqlite', 'key.pem', 'intake/key.pem', 'app.private-key.pem', 'intake/x.key', 'intake/x.p8', 'intake/.dev.vars', 'intake/.dev.vars.production', '.env', 'intake/.env.local'];
+  const secret = /(\.(sql|sqlite3?|db|dump|pem|key|p8|p12|pfx)|(^|\/)\.(env|dev\.vars)(\.[^/]*)?)$/;
+  for (const name of names) {
+    assert.match(name, secret);
+    assert.equal(git('check-ignore', '--no-index', '-q', name).status, 0, name);
+  }
+  assert.deepEqual(stdout.split('\0').filter((path) => secret.test(path)), ['intake/schema.sql']);
+  assert.equal(git('check-ignore', '--no-index', '-q', 'intake/schema.sql').status, 1);
+  // The commands in the docs write a backup and read a key outside of any repository.
+  const docs = readFileSync(join(ROOT, 'docs/intake.md'), 'utf8');
+  const paths = [...docs.matchAll(/--output (\S+)|< (\S*\.pem\S*)|\brm (\S+)/g)].map((m) => m[1] ?? m[2] ?? m[3]);
+  assert.ok(paths.length >= 3);
+  for (const path of paths) assert.match(path, /^"\$HOME\//);
+});
+
 test('the store plan is kept out of the checkout and uploaded from where it was put', () => {
   const { jobs } = YAML.parse(readFileSync(join(ROOT, '.github/workflows/daily.yml'), 'utf8'));
   const downloads = Object.values(jobs).flatMap(({ steps }) => steps).filter((s) => s.uses?.startsWith('actions/download-artifact@'));
-  assert.deepEqual(downloads.map((s) => s.with), [{ name: 'store-plan', path: '${{ runner.temp }}/store-plan' }]);
+  assert.deepEqual(downloads.map((s) => s.with), ['store-plan', 'intake-queue', 'intake-result']
+    .map((name) => ({ name, path: `\${{ runner.temp }}/${name}` })), 'nothing is downloaded into the checkout');
   const { steps } = jobs.store;
   assert.ok(steps.includes(downloads[0]));
   const uploads = steps.filter((s) => s.run?.includes('store-upload.mjs')).map((s) => s.run.trim());

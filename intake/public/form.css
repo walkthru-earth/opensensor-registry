@@ -1,0 +1,25 @@
+:root { color-scheme: light dark; --line: #767676; --soft: #f1f4f5; --bad: #a4161a; --main: #0b5563; }
+@media (prefers-color-scheme: dark) { :root { --line: #8d979b; --soft: #1f2a2e; --bad: #ff9b9b; --main: #8fd3e0; } }
+* { box-sizing: border-box; }
+body { margin: 0; font: 1rem/1.5 system-ui, sans-serif; }
+main { max-width: 38rem; margin: 0 auto; padding: 1.5rem 1rem 4rem; }
+h1 { font-size: 1.6rem; line-height: 1.2; }
+h2 { font-size: 1.1rem; margin: 1.5rem 0 0.25rem; }
+label { display: block; margin-top: 1.25rem; font-weight: 600; }
+input, textarea { width: 100%; padding: 0.6rem; font: inherit; border: 1px solid var(--line); border-radius: 0.3rem; }
+button { min-height: 2.75rem; padding: 0.5rem 1rem; font: inherit; font-weight: 600; border: 1px solid var(--line); border-radius: 0.3rem; cursor: pointer; }
+a { color: var(--main); }
+:focus-visible { outline: 3px solid var(--main); outline-offset: 2px; }
+output, code { font-family: ui-monospace, monospace; overflow-wrap: anywhere; }
+[aria-invalid="true"] { border: 2px solid var(--bad); }
+.hint, .error { margin: 0.25rem 0 0; font-size: 0.9rem; }
+.error { color: var(--bad); }
+.error:empty { display: none; }
+.note { padding: 0.75rem 1rem; background: var(--soft); border-radius: 0.3rem; margin-top: 1.25rem; }
+.note h2 { margin-top: 0; }
+.check { display: flex; gap: 0.6rem; align-items: flex-start; }
+.check input { width: 1.25rem; height: 1.25rem; margin: 0.15rem 0 0; flex: none; }
+.check label { margin: 0; }
+#manage { margin-top: 3rem; border-top: 1px solid var(--line); }
+#message { font-weight: 600; }
+[hidden] { display: none; }
