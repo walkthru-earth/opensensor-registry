@@ -31,7 +31,7 @@ header and the Turnstile token.
 | `collection` | The https address. It ends in `/thing=<uuid>/collection.json`, with no user, `?` or `#`, at most 1000 characters |
 | `contact` | One email address, at most 254 characters. **Private** |
 | `notes` | Optional, one line, at most 280 characters, no email address. **Public** |
-| `consent` | The version of the text the person accepted, now `2026-12` |
+| `consent` | The version of the text the person accepted, now `2026-12-25` |
 | `receipt` | The secret text, see [The receipt](#the-receipt). The form uses it when it makes the receipt itself |
 | `receipt_hash` | **Instead of `receipt`**, for a client that keeps the secret. SHA-256 of the receipt text, as 64 lower case hex characters |
 | `token` | The Turnstile token |
@@ -41,19 +41,25 @@ Give exactly one of `receipt` and `receipt_hash`.
 
 | Answer | Meaning |
 | --- | --- |
-| `202` | Stored, the state is `waiting` |
-| `200` | The same registration was sent before. The answer has its state |
+| `202` | Stored, the state is `waiting`. A repeat with the same receipt gives the same answer |
 | `400 input` | `fields` names the wrong fields, never their values |
 | `403 origin` | Not sent from the form page |
-| `403 challenge` | Turnstile did not accept the token. Get a new one |
+| `403 challenge` | Turnstile did not accept the token. A token works once, so a repeat needs a new one |
 | `409 registered` | This Thing was sent with another receipt, for example from an older phone. Use that receipt, or ask a maintainer, see [Remove without a receipt](#remove-without-a-receipt) |
-| `409 in_review` | It is in review, listed or being removed, so it cannot be changed. Remove it first |
-| `503 full` | 100 Things are waiting. Try again in a day or two |
+| `409 in_review` | It is in review, listed or being removed. Nothing was changed. Read the state with the receipt |
+| `503 full` | The queue takes no more now. Try again in a day or two |
 | `503 try again later` | The error is `try again later`. Sending the same again is safe |
 
-An error is `{"error": "<word>"}`. Turnstile comes before `409 registered`, so a script
-cannot ask which Things were sent. While a Thing is `waiting` or `refused`, the same
-receipt can send it again with other values.
+An error is `{"error": "<word>"}`.
+
+The Worker checks the shape and the size first, then Turnstile, and only then it asks the
+database. So every answer about a stored Thing needs a passed Turnstile check.
+
+**A repeat.** While a Thing is `waiting` or `refused`, the same receipt sends it again and all
+values are replaced. In every other state the answer is `409 in_review`. The Worker never
+compares what was sent with what is stored, and no answer says whether they are equal. The
+person who holds a receipt is not always the person who typed the contact, so an answer
+that differs could tell one the contact of the other.
 
 ### The receipt
 
@@ -77,6 +83,7 @@ stores only its hash.
 `GET /v1/registrations/<thing>` and `DELETE /v1/registrations/<thing>`, both with
 `Authorization: Bearer <receipt>`. They need no Turnstile token, so an app can call
 them. A wrong receipt and an unknown Thing both give `404`.
+`DELETE` gives `202` and the state `removing`, whatever the state was before.
 
 ```json
 { "thing": "3f2b9c1e-6a7d-4e58-9b1c-2d4f6a8e0c13", "state": "review", "pull_url": "https://github.com/walkthru-earth/opensensor-registry/pull/7" }
@@ -84,17 +91,24 @@ them. A wrong receipt and an unknown Thing both give `404`.
 
 | State | Meaning | Row kept | Contact kept |
 | --- | --- | --- | --- |
-| `waiting` | The daily job has not accepted it yet. A store that gives no answer is tried again each day | 14 days | Yes |
+| `waiting` | The daily job has not accepted it yet. A store that gives no answer is tried again each day | Until its turn, or until the store gave no good answer for 14 days | Yes |
 | `review` | The check passed and the pull request is open, see `pull_url` | Until it is merged or closed | Yes |
-| `listed` | The pull request was merged | While the entry exists | Yes |
-| `refused` | The check failed, a maintainer closed the pull request, or the Thing has an entry already | 14 days | **Deleted** |
-| `removing` | Removal was asked. A pull request takes the entry out | Until the entry is gone | **Deleted** |
-| `removed` | Only in the answer to a `DELETE` of a waiting or refused Thing. Later, and after any finished removal, `GET` gives `404` | Deleted | **Deleted** |
+| `listed` | The pull request was merged | While the entry exists | Yes, unless it was deleted before |
+| `refused` | The check failed, the store was silent for 14 days, a maintainer closed the pull request, or the Thing has an entry already | 14 days | **Deleted** |
+| `removing` | Removal was asked. If the Thing is listed, a pull request takes the entry out | Until the daily job sees that the entry is not on main | **Deleted** |
+
+After a finished removal `GET` gives `404`. The Worker never says that a Thing is removed,
+since it cannot see `main`. Only the daily job can, and it ends the row then.
 
 The contact is kept only while the Thing is waiting, in review or listed. The days are in
-one place, `intake/src/config.ts`. Old rows go with each registration and with each daily
-run. When a maintainer closes a removal without merging, the state goes back to `listed`,
+one place, `KEEP` in `scripts/lib/intake.mjs`, and only the daily job ends a row by its age.
+When a maintainer closes a removal without merging, the state goes back to `listed`,
 with that pull request as `pull_url` and without a contact. The owner can ask again.
+
+**The state follows what is on `main`.** A report of the job can be lost, and a maintainer can
+reopen a refused pull request and merge it. So each run compares the rows with the entries
+on `main` and with the pull requests of the job. A `waiting` or `refused` row whose pull
+request was merged becomes `listed`, and a `refused` one that is open again becomes `review`.
 
 `listed` and `refused` show up with the daily run after the decision. The state has no
 reason for `refused`. The person can run the check in the
@@ -156,17 +170,22 @@ that a hostile Collection is never read where something can sign in.
 
 | Job | Signs in to | Reads a Collection | What it does |
 | --- | --- | --- | --- |
-| `intake-read` | The Worker | No | Hands over the waiting rows |
+| `intake-read` | The Worker, to read only | No | Hands over the waiting rows |
 | `intake-check` | **Nothing** | **Yes** | Runs the checks of this registry on each row |
 | `intake-publish` | The Worker, and GitHub as the App `opensensor-space-bot` | No | Opens at most 5 pull requests in a run, removals first and then the oldest registrations. Reports each one to the Worker at once |
 
 - The result of `intake-check` counts as hostile. `intake-publish` reads the rows from the
-  Worker again and takes only how the check of one version of a row ended. The file for
-  the pull request must have exactly the values of that row, or the row fails.
+  Worker again and takes only how the check of one version of a row ended. It checks each
+  value of a row against a strict pattern and writes the file for the pull request itself.
 - When `intake-check` fails, new Things wait for the next run. Removals go on.
-- The jobs hand files over as artifacts. Anyone with a GitHub account can download those of
-  a public repository [4]. So they are kept for 1 day and have only public values, the UUID,
-  the address and the notes, with the version of the row. **Never** put a contact in one.
+- The jobs hand files over as artifacts, and anyone can read those of a public repository [4].
+  So they are kept for 1 day, the shortest time there is, and hold only what the next job
+  needs. `queue.json` has the UUID, the version of the row and the address. `result.json` has
+  the UUID, the version and one word. **Never** put a contact or notes in one.
+- **The queue.** At most 100 rows wait and a run opens at most 5 pull requests, so the last
+  of 100 good rows gets its turn after 20 runs. Removals come first and can make that longer.
+  A good row has no end while it waits. Each run that finds its store fine and has no room
+  says so to the Worker, and the 14 days for a silent store start again.
 - The intake starts after `build`, `store` and `deploy`, so it cannot touch their files.
 - The branches are `intake/add-<uuid>` and `intake/remove-<uuid>`. A title has only the
   Thing UUID. The body is a fixed text.
@@ -174,7 +193,10 @@ that a hostile Collection is never read where something can sign in.
 - The log has the UUID and the result, not the errors of a check. To see them, write the
   entry in a file and run `npm run validate -- <file>`.
 - When the owner takes a Thing back, its open pull request is closed.
-- It removes only entries with `contact_private`. When a maintainer deletes such an
+- It opens a removal only for an entry with `contact_private` that a pull request of the same
+  row listed. The row keeps the number of that pull request in `listed_pull`. If the report was
+  lost, the job looks for a merged pull request on the branch of the Thing that is not older
+  than the row. An entry a maintainer added by hand is not removed this way. When a maintainer deletes such an
   entry or gives it a public contact, the row and the email address are deleted too.
 - When a maintainer closes a removal without merging, the Thing stays listed. The job does
   not open the same removal again by itself.
@@ -183,8 +205,11 @@ that a hostile Collection is never read where something can sign in.
 
 GitHub signs a token for the job. The Worker checks the signature with the public keys
 of GitHub, the issuer, the audience, the times, the id of this repository, the workflow
-file, the branch, the environment `intake` and the event [1]. The App checks the same
+file, the branch, the environment and the event [1]. It keeps those keys for 10 minutes. The App checks the same
 kind of token through workload federation [2]. So by default no key is stored for either.
+
+The two jobs have an environment each. With `intake-read` a job can only read the rows, and
+the App does not trust it. Only `intake` can report to the Worker and sign in as the App.
 
 ### If the keyless sign in is not available
 
@@ -198,9 +223,11 @@ sign in step of `intake-publish` gets it.
 file, on macOS and Linux with
 
 ```sh
-gh secret set INTAKE_APP_PRIVATE_KEY -R walkthru-earth/opensensor-registry --env intake < key.pem
-rm key.pem
+gh secret set INTAKE_APP_PRIVATE_KEY -R walkthru-earth/opensensor-registry --env intake < "$HOME/Downloads/opensensor-space-bot.pem"
+rm "$HOME/Downloads/opensensor-space-bot.pem"
 ```
+
+Give the file that name in the download folder. **Never** put it in a folder of a repository.
 
 **Rotate** once a year, and at once when someone may have seen the key. Generate a second
 key in the App, set the secret again, run **Daily**, and when the job is green delete the
@@ -268,12 +295,28 @@ register the Thing again with a new receipt.
 ### Backup
 
 ```sh
-npx wrangler d1 export opensensor-intake --remote --output intake-backup.sql
+(umask 077 && mkdir -p "$HOME/opensensor-intake-backup")
+npx wrangler d1 export opensensor-intake --remote --output "$HOME/opensensor-intake-backup/intake.sql"
 ```
 
-The file holds every email address. Keep it encrypted, outside this repository, and
-delete it within 7 days, so that the text of the form stays true. After a restore, delete again what people had removed
-since.
+The file holds every email address. It must stay **outside of any repository**, encrypted,
+and in no folder that is synced or shared. Delete it within 7 days, so that the text of the
+form stays true. After a restore, delete again what people had removed since.
+
+```sh
+rm "$HOME/opensensor-intake-backup/intake.sql"
+```
+
+### Turn the intake off
+
+Delete the variable `INTAKE_URL`, and the jobs stop. Rows do not end without the daily job, so
+then delete what is left of the contacts too.
+
+```sh
+npx wrangler d1 execute opensensor-intake --remote --command "UPDATE registration SET contact = NULL"
+```
+
+Take the form offline as well, so that nobody sends a new one.
 
 ## Privacy
 
@@ -283,8 +326,9 @@ This is a description of what is built, not legal advice.
   placeholders in the form, `[[DATA CONTROLLER NAME]]` and `[[REMOVAL ADDRESS]]`, until the
   owner gives them.
 - **Cloudflare is the processor.** It hosts the Worker and the database and handles the
-  contact for the publisher [8]. The maintainers with access to the Cloudflare dashboard of
-  the publisher can read it. So never write that nobody else handles it.
+  contact for the publisher [8]. Only the registry maintainers, and Cloudflare that stores it
+  for us, can read the contact. The form says the same, and a test compares both. Of the
+  maintainers it is those with access to the Cloudflare dashboard of the publisher.
 - **IP addresses.** The Worker reads none, stores none and writes no log of requests.
   Cloudflare turns Workers Logs on for a new Worker [9], and `wrangler.toml` turns it off
   here. That does not stop Cloudflare itself. It processes the IP address and other traffic
@@ -295,13 +339,12 @@ This is a description of what is built, not legal advice.
 - **Never promise that data is deleted at once.** On the free plan D1 can be restored to any
   minute of the last 7 days [7], so a deleted address can come back for that time. A backup
   file must not keep it longer, see above.
-- **Never promise that a removal clears everything.** The Thing UUID, the address of the
-  Collection and the notes are public from the first daily run after the form was sent, also
-  when the Thing is refused. After a pull request they stay in the git history and in copies
-  of it.
-- **Never promise that we write to the person, or that the address was verified.** Nothing
-  sends a mail or checks the address. Someone can type the address of another person, so
-  begin a mail with why you write.
+- **Never promise that a removal clears everything.** The Thing UUID and the address of the
+  Collection are public from the first daily run after the form was sent, also when the Thing
+  is refused. The notes are public with the pull request. After it all three stay in the git
+  history and in copies of it.
+- **Never promise that we write to the person, or that the address was verified.** Begin each
+  mail with why you write, since the reader may not know the registry.
 - The form states that the data of a registered Thing is published under CC BY 4.0. An app
   does not record that the person saw it.
 - The Collection names a place, often a home. That is why the contact is private.
@@ -309,15 +352,15 @@ This is a description of what is built, not legal advice.
   form in `admin/` keeps a GitHub token there.
 - When something fails the Worker writes one fixed text, with no part of the request.
 
-## What can go wrong
+## What must hold
 
-| Case | What happens |
+| Case | What is required |
 | --- | --- |
 | Cloudflare is gone or the Worker is down | The form stops and the job `intake-read` fails. The page, the check and all listed Things go on. Delete `INTAKE_URL` to turn the jobs off. The contacts are only in your last backup, which `sqlite3` can read |
-| Someone sends a Thing of another person | The receipt of that sender blocks it with `409 registered`. A maintainer looks at the host before each merge, see [CONTRIBUTING.md](../CONTRIBUTING.md#for-reviewers-look-at-the-host), and can delete the row |
-| Someone fills the queue | Turnstile is in front of the queue, and 100 waiting rows is the limit for all. New ones get `503 full` until rows are handled or are 14 days old |
-| Someone asks if a Thing was sent | Each question needs its own Turnstile check, and the answer names no person |
-| A link with a `receipt_hash` comes from a stranger | That stranger could see the state and ask for removal, never the contact. The page tells a person who did not come from an app to close it |
+| Someone sends a Thing of another person | A maintainer must look at the host before each merge, see [CONTRIBUTING.md](../CONTRIBUTING.md#for-reviewers-look-at-the-host). A maintainer may delete the row, and the owner then registers |
+| Many requests | Shape and size are checked first, and Turnstile before the database. The number of waiting rows has a limit. The rate limit of step 10 below must be on |
+| Someone asks if a Thing was sent | Each answer about it needs a passed Turnstile check or the receipt, and no answer has a contact |
+| A link has a `receipt_hash` | The page must tell the person to close it when they did not come from their app. The receipt gives the state and the removal and never the contact |
 | The repository is renamed | The Worker refuses the job. Change `WORKFLOW_REF` in `wrangler.toml` and the policy of the App |
 
 ## Owner setup, once
@@ -330,8 +373,14 @@ You need the owner of the GitHub organization, and access to Cloudflare on the f
 - [ ] 2. `npx wrangler d1 create opensensor-intake`. Put the id in `database_id` in
   `wrangler.toml`.
 - [ ] 3. `npx wrangler d1 execute opensensor-intake --remote --file schema.sql`.
-- [ ] 4. Choose the host name, `opensensor-intake.<your subdomain>.workers.dev`. Put it in
-  `HOSTNAME`, without `https://`.
+- [ ] 4. Choose the host name. It must be in a zone you have at Cloudflare, since a rate limit
+  rule works on a zone and not on `workers.dev` [11]. Put it in `HOSTNAME`, without `https://`.
+  In `wrangler.toml` set `workers_dev = false`, so that no second address goes around the
+  rule, and add this line below it [12].
+
+  ```toml
+  routes = [{ pattern = "<host name>", custom_domain = true }]
+  ```
 - [ ] 5. Put the number from `gh api repos/walkthru-earth/opensensor-registry --jq .id` in
   `REPOSITORY_ID`.
 - [ ] 6. In the dashboard make a **Turnstile** widget, mode **Managed**, with that host name
@@ -342,25 +391,42 @@ You need the owner of the GitHub organization, and access to Cloudflare on the f
   file. If the Worker does not exist yet, the command offers to make it.
 - [ ] 9. `npm run deploy`. It stops while a placeholder is left. Commit the changed files.
 
+- [ ] 10. **The rate limit is required before the form goes live.** In the dashboard open the zone,
+  **Security**, and make a rate limiting rule. The free plan has one rule for each zone. It can
+  look at the path, counts by IP address, and has a period and a block of 10 seconds [11]. Use
+  these values.
+
+  | Field | Value |
+  | --- | --- |
+  | When the path | starts with `/v1/registrations` |
+  | Requests | 20 in 10 seconds, for each IP address |
+  | Action | Block, for 10 seconds |
+
+  The path leaves out `/v1/job`, since the daily job sends many reports in a row. If the one
+  rule of the zone is in use, choose another zone. Then send more than 20 requests with a
+  wrong receipt and see that the answer becomes `429`.
+
 **GitHub App.**
 
-- [ ] 10. In the organization register the GitHub App `opensensor-space-bot`. No webhook.
+- [ ] 11. In the organization register the GitHub App `opensensor-space-bot`. No webhook.
   Repository permissions **Contents** and **Pull requests**, both read and write. It must
   be owned by the organization and private, which GitHub calls **Only on this account** [2]. Make no
   private key.
-- [ ] 11. Install it on the repository `opensensor-registry` only.
-- [ ] 12. In the App open **Credentials**, **Workload federation**, **New policy** [3].
+- [ ] 12. Install it on the repository `opensensor-registry` only.
+- [ ] 13. In the App open **Credentials**, **Workload federation**, **New policy** [3].
   Repository `walkthru-earth/opensensor-registry`, workflow file
   `.github/workflows/daily.yml`, branch `main`, selected events `schedule` and
-  `workflow_dispatch`, and one more claim, `environment` with the value `intake`.
+  `workflow_dispatch`, and one more claim, `environment` with the value `intake`. Never add
+  `intake-read` there.
 
 **Repository.**
 
-- [ ] 13. Make the environment `intake` for `main` only, with the calls of step 3 in the
-  README and `intake` as the name. Add no reviewer, since the daily run would wait for one.
-- [ ] 14. The ruleset of `main` in the README must be on. Keep the App **off its bypass
+- [ ] 14. Make the two environments `intake-read` and `intake`, each for `main` only. Use the
+  calls of step 3 in the README with `for E in intake-read intake`. Add no reviewer, since the
+  daily run would wait for one. Only `intake` may ever hold the key of the App.
+- [ ] 15. The ruleset of `main` in the README must be on. Keep the App **off its bypass
   list**, because Contents write could otherwise change `main`.
-- [ ] 15. Set the repository variables.
+- [ ] 16. Set the repository variables.
 
   | Variable | Value |
   | --- | --- |
@@ -370,12 +436,12 @@ You need the owner of the GitHub organization, and access to Cloudflare on the f
 
 **Try it.**
 
-- [ ] 16. Send a Thing of yours with the form. Keep the receipt. Run the **Daily** workflow.
+- [ ] 17. Send a Thing of yours with the form. Keep the receipt. Run the **Daily** workflow.
   A pull request by the bot must open and `Entries` must pass on its own.
-- [ ] 17. Read the pull request and the log of the run. Your email address must be in
+- [ ] 18. Read the pull request and the log of the run. Your email address must be in
   neither.
-- [ ] 18. Close it, or merge it and then remove the Thing with the receipt.
-- [ ] 19. Try to push to `main` with the App, or check in the ruleset that it cannot.
+- [ ] 19. Close it, or merge it and then remove the Thing with the receipt.
+- [ ] 20. Try to push to `main` with the App, or check in the ruleset that it cannot.
 
 While `INTAKE_URL` is empty the jobs are skipped and nothing else changes.
 
@@ -391,3 +457,5 @@ While `INTAKE_URL` is empty the jobs are skipped and nothing else changes.
 8. https://www.cloudflare.com/privacypolicy/
 9. https://developers.cloudflare.com/workers/observability/logs/workers-logs/
 10. https://www.cloudflare.com/turnstile-privacy-policy/
+11. https://developers.cloudflare.com/waf/rate-limiting-rules/#availability
+12. https://developers.cloudflare.com/workers/configuration/routing/custom-domains/

@@ -5,4 +5,19 @@
 /node_modules/
 /intake/node_modules/
 /intake/.wrangler/
-/intake/.dev.vars
+# A backup has private contacts and a key opens a service. Keep both outside of any repository, docs/intake.md.
+*.sql
+!/intake/schema.sql
+*.sqlite
+*.sqlite3
+*.db
+*.dump
+*.pem
+*.key
+*.p8
+*.p12
+*.pfx
+.env
+.env.*
+.dev.vars
+.dev.vars.*

@@ -295,7 +295,7 @@ R=walkthru-earth/opensensor-registry
    the variable `FORM_SIGN_IN` to `true`, and the network page links to it. Until then
    it links to [CONTRIBUTING.md](CONTRIBUTING.md).
 10. The store Catalogs if you want them, see [docs/store-catalogs.md](docs/store-catalogs.md).
-11. The intake form if you want it, with its own environment, App and variables, see
+11. The intake form if you want it, with its own two environments, App and variables, see
     [Owner setup](docs/intake.md#owner-setup-once).
 
 In a public repository GitHub turns scheduled workflows off after 60 days with no

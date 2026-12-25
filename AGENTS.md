@@ -75,6 +75,8 @@ Rules that hold in every repo.
 - A job that can sign in to the store, to Pages, to the intake Worker or as the App
   installs no package and reads no document of a Thing. `build` and `intake-check` do
   that and hand files over. Tests check it. What they hand over counts as hostile.
+  The jobs `intake-read` and `intake-publish` may parse rows of our own Worker with
+  `JSON.parse` only, and each value is checked against a strict pattern before use.
 - Write no statement about the present state or a weak point of a live service. Say
   what is required.
 - Pin each action to a full commit with a version comment. Keep `permissions: {}`
@@ -87,7 +89,11 @@ Rules that hold in every repo.
 - No workflow deletes an entry or pushes to main. A change of an entry is always a
   pull request a person merges.
 - The email address of an intake registration is private. It stays in D1. Never add it
-  to an answer of the Worker, an artifact, a pull request or a log line.
+  to an answer of the Worker, an artifact, a pull request or a log line, and never let an
+  answer depend on it. Notes stay out of artifacts too. A backup or a key file never lies
+  in a repository folder.
+- What the intake tells an owner follows what is on main. Only the daily job ends a row,
+  and it removes only an entry that a pull request of the same row listed.
 - The intake Worker holds no GitHub credential and never fetches a submitted address.
   Its rules in `intake/src/check.ts` follow `schema/entry.schema.json`, and tests compare
   them and `intake/registration.schema.json`. A new consent text needs a new version in
