@@ -51,16 +51,21 @@ export const schemaFiles = (folder) => {
 
 const script = (folder, name) => import(pathToFileURL(join(folder, 'scripts', name)));
 
+// What the checks of stac-opensensor need, from a checkout that loadSpec has compared with the pin.
+export const loadScripts = async (folder) => ({
+  canonical: await script(folder, 'canonical.mjs'),
+  checks: await script(folder, 'checks.mjs'),
+  portolan: await script(folder, 'portolan.mjs'),
+  h3: createRequire(join(folder, 'package.json'))('h3-js'),
+});
+
 export const loadSpec = async () => {
   const folder = checkout();
   return {
     folder,
     commit: PIN.commit,
     stacSchemas: schemaFiles(folder),
-    canonical: await script(folder, 'canonical.mjs'),
-    checks: await script(folder, 'checks.mjs'),
-    portolan: await script(folder, 'portolan.mjs'),
-    h3: createRequire(join(folder, 'package.json'))('h3-js'),
+    ...await loadScripts(folder),
   };
 };
 

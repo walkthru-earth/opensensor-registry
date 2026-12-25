@@ -11,7 +11,8 @@ import { after, test } from 'node:test';
 import { adminErrors } from '../scripts/lib/admin.mjs';
 import YAML from 'yaml';
 import { build } from '../scripts/build.mjs';
-import { checkThing, checkThings, placeErrors, placeNotes, stacErrors } from '../scripts/lib/collection.mjs';
+import { CHECK_LIMITS, checkThing, checkThings, sizeError, stacErrors } from '../scripts/lib/collection.mjs';
+import { placeErrors, placeNotes } from '../scripts/lib/document.mjs';
 import { changedNames, parseEntry, readEntry } from '../scripts/lib/entry.mjs';
 import { factsOf, short } from '../scripts/lib/facts.mjs';
 import { fetchDocument } from '../scripts/lib/fetch.mjs';
@@ -416,10 +417,42 @@ test('one hostile Collection does not stop the build of the others', async () =>
 });
 
 test('a throw while one Thing is read marks only that Thing', async () => {
-  const broken = { ...spec, get h3() { throw new Error('boom'); } };
+  // Its thread cannot start its checks.
+  const broken = { ...spec, folder: join(scratch, 'nowhere') };
   const result = await checkThing({ name: `${FIXED}.yaml`, id: FIXED, errors: [], ...parseEntry(yamlOf(FIXED)) }, broken, fast({ [urlOf(FIXED)]: example(FIXED) }));
   assert.deepEqual([result.status, result.collection], ['invalid', undefined]);
-  assert.match(result.errors[0], /cannot be read as a Thing, boom/);
+  assert.match(result.errors[0], /cannot be read as a Thing, .*nowhere/);
+});
+
+test('a document with far too many values is refused before any check runs', async () => {
+  const wide = (n) => changed(FIXED, (d) => { d.item_assets.data['table:columns'] = Array.from({ length: n }, () => ({})); });
+  const start = Date.now();
+  const { status, errors } = await check(FIXED, wide(300_000));
+  assert.deepEqual([status, errors], ['invalid', ['a list or an object of the document has more than 1000 items']]);
+  assert.ok(Date.now() - start < 2000);
+  const many = changed(FIXED, (d) => { d.extra = Array.from({ length: 30 }, () => Array(900).fill(0)); });
+  assert.deepEqual((await check(FIXED, many)).errors, ['the document has more than 20000 values']);
+  const keys = changed(FIXED, (d) => { d.extra = Object.fromEntries(Array.from({ length: 1001 }, (_, n) => [`k${n}`, 0])); });
+  assert.match((await check(FIXED, keys)).errors[0], /more than 1000 items/);
+  const deep = `${'['.repeat(400_000)}${']'.repeat(400_000)}`;
+  assert.equal((await check(FIXED, changed(FIXED, () => {}).replace('{', `{"extra":${deep},`))).status, 'invalid');
+  // Ten times more than any example has still passes.
+  for (const id of [FIXED, MOVING]) assert.equal(sizeError(JSON.parse(example(id)), { values: CHECK_LIMITS.values / 10, items: CHECK_LIMITS.items / 10 }), undefined);
+  assert.equal(sizeError([1, 2, [3]], { values: 5, items: 3 }), undefined);
+  assert.match(sizeError([1, 2, [3]], { values: 4, items: 3 }), /more than 4 values/);
+});
+
+test('a document whose check does not end marks only its own Thing, and the others are still read', async () => {
+  // Eight of them take every place, so the good Thing gets its turn only when they are stopped.
+  const ids = Array.from({ length: 8 }, (_, n) => `00000000-0000-4000-8000-00000000000${n}`);
+  const slow = (id) => changed(FIXED, (d) => { d.id = id; d.item_assets.data['table:columns'] = Array.from({ length: 250_000 }, () => ({})); });
+  const entries = [...ids, FIXED].map((id) => ({ name: `${id}.yaml`, id, errors: [], entry: { collection: urlOf(id), contact: 'octocat' } }));
+  const pages = { ...Object.fromEntries(ids.map((id) => [urlOf(id), slow(id)])), [urlOf(FIXED)]: example(FIXED) };
+  const start = Date.now();
+  const results = await checkThings(entries, spec, fast(pages, { checkLimits: { values: 1e9, items: 1e9, ms: 5000 } }));
+  assert.ok(Date.now() - start < 40_000);
+  for (const result of results.slice(0, 8)) assert.deepEqual([result.status, result.errors], ['invalid', ['the checks of the document took longer than 5 seconds']]);
+  assert.deepEqual([results[8].status, results[8].errors], ['valid', []]);
 });
 
 test('the STAC validator cannot be sent to an address a document names', async () => {

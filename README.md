@@ -83,13 +83,17 @@ A pull request is checked only for the entries it changes.
 2. The Collection is read over https within 20 seconds and 1 MiB, with at most 3
    redirects and none to an address that is not https. A store that does not
    answer is tried 3 times.
-3. It is valid STAC 1.1.0, and valid for every extension it names.
-4. It follows the [stac-opensensor](https://github.com/walkthru-earth/stac-opensensor)
+3. The document has at most 20,000 JSON values and 1,000 items in one list or object. The
+   largest known Collection has about 1,500 and 50. Its checks end within 20 seconds, and
+   those of the STAC schemas within 60. A document that is too large or too slow is
+   `invalid`, and the others are still checked.
+4. It is valid STAC 1.1.0, and valid for every extension it names.
+5. It follows the [stac-opensensor](https://github.com/walkthru-earth/stac-opensensor)
    profile.
-5. Its `id` is the file name.
-6. The address ends in `thing=<uuid>/collection.json`, and its `self`, `child` and
+6. Its `id` is the file name.
+7. The address ends in `thing=<uuid>/collection.json`, and its `self`, `child` and
    `item` links stay in that folder.
-7. The author may make the change, as above. A pull request that changes a file outside
+8. The author may make the change, as above. A pull request that changes a file outside
    `things/` fails unless its author is a maintainer.
 
 When the address is not in the store the Collection names, the check prints a note
@@ -99,7 +103,7 @@ Eight Collections are read at a time and a run has 10 minutes for all of them. T
 not read in time count as `unreachable` for that run. The order is another one each day,
 so slow stores do not take the time of the same others every day.
 
-Steps 3 and 4 run the scripts of stac-opensensor and its locked
+Steps 4 and 5 run the scripts of stac-opensensor and its locked
 stac-node-validator, at the commit in [spec.json](spec.json). Only the schemas of that
 commit and the copies in `schema/vendor/` are used, never one from the web, so the
 result does not change until the pin does.
@@ -270,8 +274,18 @@ R=walkthru-earth/opensensor-registry
    The last call must give an empty list. **The review of code owners is not optional.**
    GitHub takes the file of the check from the pull request itself, so the check alone
    cannot protect the workflows, the scripts or the form.
-8. Members of the organization are maintainers for the check. Whether GitHub reports a
-   member whose membership is private as one is not tested, so test it with one entry.
+8. **Make the membership of each maintainer public.** The check takes members of the
+   organization as maintainers, from `author_association` in the event of the pull request.
+   A member whose membership is private can appear there as `CONTRIBUTOR` and is then
+   refused, the owner too. Each maintainer runs this for themselves, since nobody can do it
+   for another [7].
+
+   ```sh
+   gh api -X PUT orgs/walkthru-earth/public_members/<login>
+   ```
+
+   Then test it with one pull request that changes a file outside `things/`. `Entries` must
+   pass. A run that failed before keeps its old event, so close and open its pull request.
 9. The form, see "Owner setup" in [docs/cms.md](docs/cms.md). When its sign in works, set
    the variable `FORM_SIGN_IN` to `true`, and the network page links to it. Until then
    it links to [CONTRIBUTING.md](CONTRIBUTING.md).
@@ -291,6 +305,7 @@ Sources.
 4. <https://docs.github.com/en/rest/pages/pages>
 5. <https://docs.github.com/en/rest/repos/rules>
 6. <https://docs.github.com/en/actions/how-tos/manage-workflow-runs/disable-and-enable-workflows>
+7. <https://docs.github.com/en/rest/orgs/members#set-public-organization-membership-for-the-authenticated-user>
 
 ## License
 
