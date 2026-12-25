@@ -1,6 +1,10 @@
 {
   "repository": "https://github.com/walkthru-earth/stac-opensensor",
   "commit": "3e0b05687dfab94c673f75c763667bed745d9a9f",
+  "validator": {
+    "repository": "https://github.com/walkthru-earth/opensensor-validator",
+    "commit": "6e297127798f5ef77e9ba2a88d2eb9d5ad1b4bfe"
+  },
   "published": "https://walkthru-earth.github.io/stac-opensensor/v0.1.0/",
   "schemas": {
     "https://geojson.org/schema/Feature.json": "3957840b2ff19f9450ea97a12f85944d938c68a7a6bf115a2e69b98e007b9922",
