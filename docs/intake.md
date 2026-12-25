@@ -99,14 +99,15 @@ them. A wrong receipt and an unknown Thing both give `404`.
 | `refused` | The check failed, the store was silent on 14 days, a maintainer closed the pull request, or the Thing has an entry already | 14 days | **Deleted** |
 | `removing` | Removal was asked. If the Thing is listed, a pull request takes the entry out | Until the daily job sees that the entry is not on main | **Deleted** |
 
-After a finished removal `GET` gives `404`. So a `404` after `removing` means that the Thing has no
-entry. A `replaced` row says that it still has one. The Worker never says that a Thing is removed,
+After a finished removal `GET` gives `404`. So a `404` after `removing` means that the row is gone.
+That is the same as no entry, except after a maintainer deleted the row by hand. A `replaced` row says that it still has one. The Worker never says that a Thing is removed,
 since it cannot see `main`. Only the daily job can, and it ends the row then.
 
 The contact is deleted when the owner asks for removal, when the Thing is refused and when the
 row ends. No other change deletes it, since a state can turn back and a deleted address cannot.
 
-A row counts as listed while the entry on main has the Collection address that the row listed.
+A row counts as listed while the entry on main has the Collection address that the row listed
+and a private contact.
 Other notes by a maintainer change nothing. The days are in
 one place, `SILENT_DAYS` and `KEEP_REFUSED` in `scripts/lib/intake.mjs`, and only the daily job ends a row by its age.
 When a maintainer closes a removal without merging, the state goes back to `listed`
@@ -148,7 +149,8 @@ are on the same page. The client learns nothing about the registration.
    yet. Ask when the person opens the screen and not more than once an hour, since most
    states change once a day. Offer `pull_url` as a link.
 4. Offer **Remove from the registry**, which sends `DELETE`. A `404` after `removing` means
-   it is done, so delete the receipt then. While the state is `replaced` the receipt
+   that the row is gone, so delete the receipt then. That is the same as no entry, except after
+   a maintainer deleted the row by hand. While the state is `replaced` the receipt
    cannot remove the Thing, but keep it, since the state can turn back.
 
 For both.
@@ -320,8 +322,9 @@ The same steps help an owner who gets `409 registered`. When the row is gone, th
 register the Thing again with a new receipt.
 
 When a Thing goes to another owner and keeps its address, ask a maintainer with access to the
-Cloudflare dashboard to delete the old row and close a removal of the Thing that is still open,
-since that row can still remove the entry.
+Cloudflare dashboard to delete the old row, since that row can still remove the entry. Delete it
+when no **Daily** run is in progress, and afterwards close by hand any open removal pull request
+of that Thing. The old owner then gets `404` with the receipt, while the entry stays.
 
 ```sh
 npx wrangler d1 execute opensensor-intake --remote --command \

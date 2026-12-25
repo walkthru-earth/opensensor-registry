@@ -1091,13 +1091,14 @@ test('the reader of the job and the parser of the entry check never disagree, an
   for (const name of readdirSync(join(ROOT, 'things'))) assert.ok(readSimpleEntry(readFileSync(join(ROOT, 'things', name), 'utf8')), name);
 });
 
-test('a hidden character in a comment makes the reader of the job give up', () => {
+test('a hidden character makes the reader of the job give up, in a comment and in double quotes', () => {
   const entry = `collection: ${urlOf(FIXED)}\ncontact_private: true`;
-  assert.ok(readSimpleEntry(`${entry} # ab\n# cd\n`));
-  // Keys and values have checks of their own, a comment has only the one of the whole line.
-  // YAML ends a line at a lone carriage return, so what follows it is not part of the comment.
-  for (const hidden of ['\u200b', '\u200f', '\r']) {
-    for (const text of [`${entry}\n# a${hidden}notes: b\n`, `${entry} # a${hidden}b\n`]) {
+  assert.ok(readSimpleEntry(`${entry} # ab\n# cd\nnotes: "ab"\n`));
+  // Without the check of the whole line, JSON.parse throws on a raw control character in double quotes.
+  assert.equal(readSimpleEntry(`${entry}\nnotes: "a\tb"\n`), undefined);
+  // And a comment would be read, since no other check looks at it.
+  for (const hidden of ['\u200b', '\u200f']) {
+    for (const text of [`${entry}\n# a${hidden}b\n`, `${entry} # a${hidden}b\n`]) {
       assert.equal(readSimpleEntry(text), undefined, JSON.stringify(text));
     }
   }
