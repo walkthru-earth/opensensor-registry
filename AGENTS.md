@@ -15,7 +15,7 @@ builds a network Catalog. Read [README.md](README.md) first.
 | `scripts/store-catalog.mjs`, `scripts/store-upload.mjs` | Plan and upload the root, year and month Catalogs of one store, [docs/store-catalogs.md](docs/store-catalogs.md) |
 | `admin/` | The Sveltia CMS form, [docs/cms.md](docs/cms.md) |
 | `intake/` | The Cloudflare Worker with the form for people who do not use GitHub, [docs/intake.md](docs/intake.md). TypeScript, with its own lock file |
-| `scripts/intake.mjs`, `scripts/lib/intake.mjs`, `scripts/lib/intake-check.mjs` | The intake jobs in `daily.yml` |
+| `scripts/intake.mjs`, `scripts/lib/intake.mjs`, `scripts/lib/intake-check.mjs`, `scripts/lib/entry-reader.mjs` | The intake jobs in `daily.yml` |
 | `test/`, `intake/test/` | All tests, `npm test` |
 
 ## Ecosystem
@@ -95,8 +95,13 @@ Rules that hold in every repo.
   answer depend on it. Notes stay out of artifacts too. A backup or a key file never lies
   in a repository folder.
 - What the intake tells an owner follows what is on main. Only the daily job ends a row,
-  and it opens a removal only for an entry with the very values a pull request of the same
-  row put on main. Entries are read by the parser of the entry check, in `intake-check`.
+  and it opens a removal only for an entry with the Collection address a pull request of the
+  same row put on main. Nothing that `intake-check` hands over may decide a removal, a state
+  of a listed row or the deletion of its contact. `intake-publish` reads each entry itself with
+  `scripts/lib/entry-reader.mjs`, which only reads and is no second copy of the entry check.
+  A form it does not know makes the row wait.
+- A state that can turn back never deletes the contact. It goes only when the owner asks for
+  removal, when the Thing is refused or when the row ends.
 - The intake Worker holds no GitHub credential and never fetches a submitted address.
   Its rules in `intake/src/check.ts` follow `schema/entry.schema.json`, and tests compare
   them and `intake/registration.schema.json`. A new consent text needs a new version in

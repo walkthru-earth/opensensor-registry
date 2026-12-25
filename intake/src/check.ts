@@ -11,7 +11,7 @@ const EMAIL = /^[A-Za-z0-9][A-Za-z0-9._%+-]{0,63}@([A-Za-z0-9]([A-Za-z0-9-]{0,61
 // characters and would be hashed again.
 export const RECEIPT = /^osr_[A-Za-z0-9_-]{43}$/;
 // SHA-256 of the receipt text, from a client that keeps the receipt.
-export const SHA256 = /^[0-9a-f]{64}$/;
+const RECEIPT_HASH = /^[0-9a-f]{64}$/;
 const HIDDEN = /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u;
 // The version of the consent text in public/index.html. A new text needs a new version here and there.
 export const CONSENT = '2026-12-25';
@@ -43,7 +43,7 @@ export const check = (body: unknown): Checked => {
   // Exactly one of the two. They are not trimmed or changed, since a wrong hash would lock the owner out.
   const [receipt, receiptHash] = [b.receipt, b.receipt_hash];
   if (receipt !== undefined && receiptHash !== undefined) fields.push('receipt', 'receipt_hash');
-  else if (receiptHash !== undefined) { if (typeof receiptHash !== 'string' || !SHA256.test(receiptHash)) fields.push('receipt_hash'); }
+  else if (receiptHash !== undefined) { if (typeof receiptHash !== 'string' || !RECEIPT_HASH.test(receiptHash)) fields.push('receipt_hash'); }
   else if (typeof receipt !== 'string' || !RECEIPT.test(receipt)) fields.push('receipt');
   if (token === '' || token.length > LIMITS.token) fields.push('token');
   if (fields.length > 0) return { ok: false, fields };

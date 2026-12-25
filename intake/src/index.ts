@@ -4,10 +4,10 @@
 //   DELETE /v1/registrations/<thing>  ask for removal, with the receipt as bearer
 // For the daily GitHub job only, with the token GitHub signs for the run:
 //   GET    /v1/job?after=<thing>      the next rows, never with a contact
-//   POST   /v1/job                    { thing, version, state, pull, listed_pull, listed_hash, silent }, what became of one row
+//   POST   /v1/job                    { thing, version, state, pull, listed_pull, listed_collection, silent }, what became of one row
 // It never fetches the submitted URL, holds no GitHub credential and logs only fixed words.
 // The order in each route is shape and size, then the proof of a person or of the job, then the database.
-import { check, CONSENT, RECEIPT, SHA256, UUID } from './check.ts';
+import { check, COLLECTION, CONSENT, LIMITS, RECEIPT, UUID } from './check.ts';
 import { MAX_WAITING, WITH_CONTACT } from './config.ts';
 import { isDailyJob, type Keys } from './oidc.ts';
 
@@ -23,8 +23,9 @@ const MAX_PULL = 1_000_000_000;
 const NEW_VERSION = 'lower(hex(randomblob(8)))';
 // The state a row must have before the daily job may give it the new one. The job follows what is on main, so a row whose
 // report was lost, or whose refused pull request was merged after all, can still become listed. waiting to waiting says
-// that a check ran, and silent for how many days in a row the store gave no answer.
-const LIST = "'waiting', 'refused', 'review', 'removing', 'replaced'";
+// that a check ran, and silent for how many days in a row the store gave no answer. A listed row can be reported again, to
+// add what it listed.
+const LIST = "'waiting', 'refused', 'review', 'listed', 'outdated', 'removing', 'replaced'";
 const FROM: Record<string, string> = {
   waiting: "'waiting'", review: "'waiting', 'refused'", refused: "'waiting', 'review'", listed: LIST, outdated: LIST,
   replaced: "'review', 'listed', 'outdated', 'removing'", removing: "'removing'",
@@ -128,20 +129,21 @@ const job = async (request: Request, env: Env, now: number) => {
     const after = new URL(request.url).searchParams.get('after') ?? '';
     if (after !== '' && !UUID.test(after)) return reply(400, { error: 'input' });
     // The columns are named, so the contact and the receipt can never be part of the answer.
-    const { results } = await env.DB.prepare(`SELECT thing, collection, notes, state, pull, listed_pull, listed_hash, silent, version, created, changed FROM registration
+    const { results } = await env.DB.prepare(`SELECT thing, collection, notes, state, pull, listed_pull, listed_collection, silent, version, created, changed FROM registration
       WHERE thing > ? ORDER BY thing LIMIT ${PAGE}`).bind(after).all();
     return reply(200, { registrations: results });
   }
-  const { thing, version, state, pull = null, listed_pull: listed = null, listed_hash: hash = null, silent = 0 } = (await readJson(request) ?? {}) as Record<string, unknown>;
+  const { thing, version, state, pull = null, listed_pull: listed = null, listed_collection: address = null, silent = 0 } = (await readJson(request) ?? {}) as Record<string, unknown>;
   const isPull = (value: unknown) => value === null || (Number.isSafeInteger(value) && (value as number) > 0 && (value as number) <= MAX_PULL);
   if (typeof thing !== 'string' || !UUID.test(thing) || typeof version !== 'string' || typeof state !== 'string' || !Object.hasOwn(FROM, state)
-    || !isPull(pull) || !isPull(listed) || !(hash === null || (typeof hash === 'string' && SHA256.test(hash)))
+    || !isPull(pull) || !isPull(listed)
+    || !(address === null || (typeof address === 'string' && address.length <= LIMITS.collection && COLLECTION.test(address)))
     || !(Number.isSafeInteger(silent) && (silent as number) >= 0 && (silent as number) <= 1000)) return reply(400, { error: 'input' });
   const where = `WHERE thing = ? AND version = ? AND state IN (${FROM[state]})`;
   const { meta } = await (state === 'removed'
     ? env.DB.prepare(`DELETE FROM registration ${where}`).bind(thing, version)
-    : env.DB.prepare(`UPDATE registration SET state = ?, pull = COALESCE(?, pull), listed_pull = COALESCE(?, listed_pull), listed_hash = COALESCE(?, listed_hash), silent = ?${WITH_CONTACT.includes(state) ? '' : ', contact = NULL'}, version = ${NEW_VERSION}, changed = ? ${where}`)
-      .bind(state, pull, listed, hash, silent, now, thing, version)).run();
+    : env.DB.prepare(`UPDATE registration SET state = ?, pull = COALESCE(?, pull), listed_pull = COALESCE(?, listed_pull), listed_collection = COALESCE(?, listed_collection), silent = ?${WITH_CONTACT.includes(state) ? '' : ', contact = NULL'}, version = ${NEW_VERSION}, changed = ? ${where}`)
+      .bind(state, pull, listed, address, silent, now, thing, version)).run();
   // false when the owner changed or removed the row after the job read it.
   return reply(200, { applied: meta.changes === 1 });
 };

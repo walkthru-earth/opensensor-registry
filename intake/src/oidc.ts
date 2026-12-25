@@ -4,29 +4,45 @@ const ISSUER = 'https://token.actions.githubusercontent.com';
 const MAX_TOKEN = 8192;
 export type Trust = { audience: string; repositoryId: string; workflowRef: string; environments: string[] };
 type Jwk = JsonWebKey & { kid?: string };
-// list has the last good keys of GitHub, at the time of that answer and tried the time of the last question.
-export type Keys = { list: Jwk[]; at: number; tried: number };
+// list has the last good keys of GitHub, at the time of that answer and tried the time of the last question. asking is
+// that question while it has no answer.
+export type Keys = { list: Jwk[]; at: number; tried: number; asking?: Promise<void> };
 const KEEP_KEYS = 600;
 // GitHub is not asked more often than this, whatever it answers, since anyone can send any key id.
 const ASK_AGAIN = 30;
+const ASK_MS = 10_000;
 const isUsable = (k: Jwk | null) => typeof k?.kid === 'string' && k.kty === 'RSA' && typeof k.n === 'string' && typeof k.e === 'string';
 
 const bytes = (part: string) => Uint8Array.from(atob(part.replaceAll('-', '+').replaceAll('_', '/')), (c) => c.charCodeAt(0));
 const json = (part: string) => JSON.parse(new TextDecoder().decode(bytes(part)));
 
-const keyOf = async (kid: string, fetcher: typeof fetch, now: number, keys: Keys): Promise<Jwk | undefined> => {
-  const known = () => (now - keys.at < KEEP_KEYS ? keys.list.find((k) => k.kid === kid) : undefined);
-  if (known() || now - keys.tried < ASK_AGAIN) return known();
-  keys.tried = now;
+const askGitHub = async (fetcher: typeof fetch, now: number, keys: Keys): Promise<void> => {
   // A redirect is not followed, so only GitHub itself can name a key.
-  const answer = await fetcher(`${ISSUER}/.well-known/jwks`, { redirect: 'manual', signal: AbortSignal.timeout(10_000) });
-  if (answer.status !== 200) return undefined;
+  const answer = await fetcher(`${ISSUER}/.well-known/jwks`, { redirect: 'manual', signal: AbortSignal.timeout(ASK_MS) });
+  if (answer.status !== 200) return;
   const { keys: given } = await answer.json() as { keys?: Jwk[] };
   const list = Array.isArray(given) ? given.filter(isUsable) : [];
   // An answer with no key that can be used changes nothing. Without a key every token is refused.
-  if (list.length === 0) return undefined;
+  if (list.length === 0) return;
   keys.list = list;
   keys.at = now;
+};
+
+const keyOf = async (kid: string, fetcher: typeof fetch, now: number, keys: Keys): Promise<Jwk | undefined> => {
+  const known = () => (now - keys.at < KEEP_KEYS ? keys.list.find((k) => k.kid === kid) : undefined);
+  if (known()) return known();
+  if (now - keys.tried >= ASK_AGAIN) {
+    keys.tried = now;
+    const asking = askGitHub(fetcher, now, keys).catch(() => {}).finally(() => { if (keys.asking === asking) keys.asking = undefined; });
+    keys.asking = asking;
+  }
+  // A request that comes while the question is open waits for the same answer. It does not wait for ever, since the
+  // request that asked can be cancelled and its answer then never comes.
+  if (keys.asking) {
+    let timer;
+    await Promise.race([keys.asking, new Promise<void>((done) => { timer = setTimeout(done, ASK_MS); })]);
+    clearTimeout(timer);
+  }
   return known();
 };
 

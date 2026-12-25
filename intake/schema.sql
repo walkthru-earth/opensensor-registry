@@ -9,7 +9,7 @@ CREATE TABLE IF NOT EXISTS registration (
   state TEXT NOT NULL CHECK (state IN ('waiting', 'review', 'listed', 'outdated', 'replaced', 'refused', 'removing')),
   pull INTEGER,                     -- number of the pull request the owner sees now
   listed_pull INTEGER,              -- number of the pull request that listed the Thing. Without it nothing is ever removed
-  listed_hash TEXT,                 -- SHA-256 of the values that pull request put on main. Only that entry is ever removed
+  listed_collection TEXT,           -- address that pull request put on main. Only an entry with it is ever removed
   silent INTEGER NOT NULL DEFAULT 0, -- days in a row on which a check ran and the store gave no answer
   version TEXT NOT NULL,            -- random, new at each change, so the daily job cannot act on an old copy
   created INTEGER NOT NULL,         -- Unix seconds of the first registration with this receipt

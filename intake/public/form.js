@@ -8,7 +8,7 @@ const STATES = {
   review: 'Your Thing passed the check. A maintainer looks at it now.',
   listed: 'Your Thing is listed. A new one is on the network page after the next daily run.',
   outdated: 'Your Thing is listed, but not with what you sent last. Remove it and send it again if you want to change it.',
-  replaced: 'The Thing is listed with an entry that is not the one of this registration, so your receipt cannot remove it. Your email address is deleted. Ask a maintainer at the address above.',
+  replaced: 'The Thing is listed with an entry that is not the one of this registration, so your receipt cannot remove it. Ask a maintainer at the address above.',
   refused: 'Not accepted, and your email address is deleted. The collection.json did not pass the check, or your store did not answer on 14 days, or a maintainer said no, or the Thing is already listed. You can correct it and send it again.',
   removing: 'You asked for removal, and your email address is deleted. The daily job ends your registration. If the Thing is listed, a maintainer takes it out first.',
 };

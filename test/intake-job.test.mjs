@@ -2,7 +2,7 @@
 // stac-opensensor. No network.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
@@ -16,8 +16,9 @@ import { main } from '../scripts/intake.mjs';
 import { parseEntry } from '../scripts/lib/entry.mjs';
 import { CHECK_LIMITS, PARALLEL } from '../scripts/lib/collection.mjs';
 import { LIMITS } from '../scripts/lib/fetch.mjs';
-import { KEEP_REFUSED, MAX_PULLS, SILENT_DAYS, entryHash, entryText, publishQueue, readEntries, readResults, sha256, workerClient, wrongValue } from '../scripts/lib/intake.mjs';
-import { BUDGET_MS, checkQueue, entriesOf } from '../scripts/lib/intake-check.mjs';
+import { KEEP_REFUSED, MAX_PULLS, SILENT_DAYS, entryText, publishQueue, readResults, workerClient, wrongValue } from '../scripts/lib/intake.mjs';
+import { readSimpleEntry } from '../scripts/lib/entry-reader.mjs';
+import { BUDGET_MS, checkQueue } from '../scripts/lib/intake-check.mjs';
 import { ROOT, loadSpec } from '../scripts/lib/spec.mjs';
 
 const FIXED = '3f2b9c1e-6a7d-4e58-9b1c-2d4f6a8e0c13';
@@ -156,20 +157,18 @@ const world = (t) => {
     ACTIONS_ID_TOKEN_REQUEST_URL: 'https://token.test/?v=1', ACTIONS_ID_TOKEN_REQUEST_TOKEN: REQUEST_TOKEN,
   };
   w.things = join(w.folder, 'things');
-  w.entries = join(w.folder, 'entries.json');
   const outside = { fetcher: w.fetcher, things: w.things, waitMs: 0, options: { fetcher: w.fetcher, waitMs: 0 } };
   // The checkout of a run. All its jobs have the same commit.
   w.checkout = () => {
     rmSync(w.things, { recursive: true, force: true });
     mkdirSync(w.things);
     for (const [path, text] of github.branches.get('main')) writeFileSync(join(w.folder, path), text);
-    return main(['entries', w.entries], {}, { things: w.things, fetcher: async () => assert.fail('it signs in nowhere') });
   };
   w.read = () => main(['read', w.queue], { ...variables, GH_TOKEN: undefined }, outside);
   // The job of the check has no variable at all, and may only ask the stores.
   w.check = () => main(['check', w.queue, w.result], {}, { fetcher: async () => assert.fail('the check signs in nowhere'), options: outside.options });
-  w.end = () => main(['publish', w.result, w.entries], variables, outside);
-  w.run = async () => { await w.checkout(); await w.read(); await w.check(); return w.end(); };
+  w.end = () => main(['publish', w.result], variables, outside);
+  w.run = async () => { w.checkout(); await w.read(); await w.check(); return w.end(); };
   w.age = (thing, seconds) => db.prepare('UPDATE registration SET created = created - ?, changed = changed - ? WHERE thing = ?').run(seconds, seconds, thing);
   w.state = (thing) => db.prepare('SELECT state FROM registration WHERE thing = ?').get(thing)?.state;
   return w;
@@ -246,7 +245,7 @@ test('one run opens at most five pull requests, removals first and then the olde
     w.age(idOf(n), n * 10_000);
   }
   w.github.main.set(fileOf(idOf(1)), entryText({ collection: urlOf(idOf(1)) }));
-  w.db.prepare("UPDATE registration SET state = 'removing', contact = NULL, listed_pull = 77, listed_hash = ? WHERE thing = ?").run(entryHash({ collection: urlOf(idOf(1)) }), idOf(1));
+  w.db.prepare("UPDATE registration SET state = 'removing', contact = NULL, listed_pull = 77, listed_collection = ? WHERE thing = ?").run(urlOf(idOf(1)), idOf(1));
   await w.run();
   assert.equal(MAX_PULLS, 5);
   assert.deepEqual(w.github.open().map((p) => p.title), [`Remove Thing ${idOf(1)}`, ...[7, 6, 5, 4].map((n) => `Add Thing ${idOf(n)}`)]);
@@ -268,10 +267,10 @@ test('an entry with a public contact is never removed by the job, and the owner 
     const w = world(t);
     await w.register(FIXED);
     w.github.main.set(fileOf(FIXED), `collection: ${urlOf(FIXED)}\ncontact: octocat\n`);
-    w.db.prepare('UPDATE registration SET state = ?, listed_pull = 77, listed_hash = ?').run(state, entryHash({ collection: urlOf(FIXED) }));
+    w.db.prepare('UPDATE registration SET state = ?, listed_pull = 77, listed_collection = ?').run(state, urlOf(FIXED));
     await w.run();
     assert.deepEqual([w.state(FIXED), w.github.pulls.length, w.github.main.size], ['replaced', 0, 1]);
-    assert.equal(w.db.prepare('SELECT contact FROM registration').get().contact, null);
+    assert.equal(w.db.prepare('SELECT contact FROM registration').get().contact, EMAIL);
     w.github.main.clear();
     await w.run();
     assert.equal(w.state(FIXED), undefined, 'the row ends with the entry');
@@ -405,7 +404,7 @@ test('a row with a wrong id stops the job before a file is written', async () =>
 });
 
 // What the Worker hands over for one waiting Thing.
-const rowOf = (change = {}) => ({ thing: FIXED, version: '0123456789abcdef', state: 'waiting', collection: urlOf(FIXED), notes: null, pull: null, listed_pull: null, listed_hash: null, silent: 0, created: 1, changed: 1, ...change });
+const rowOf = (change = {}) => ({ thing: FIXED, version: '0123456789abcdef', state: 'waiting', collection: urlOf(FIXED), notes: null, pull: null, listed_pull: null, listed_collection: null, silent: 0, created: 1, changed: 1, ...change });
 
 test('text of a row cannot add a key to the entry', () => {
   for (const notes of ['', 'On the roof', '" # x', '\\', '\\"', '!!js/function x', '&a b', '*a', '- a', '{a: b}', '# x', ': x', 'yes', '1e3', '${{ x }}', '\u{1f6f0} caf\u00e9', '\ufffd', '\ue000']) {
@@ -422,7 +421,7 @@ test('each value of a row is checked before it is used, and its name is all that
   const wrong = [
     ['version', ['', 'x', 1, null, '0123456789ABCDEF']], ['state', ['toString', 'removed', '', null, 'Waiting']],
     ['pull', ['7', '7/merge', 0, -1, 1.5, 1e9 + 1, 1e21, undefined, [7]]], ['listed_pull', ['7', 0, 1.5, undefined]],
-    ['listed_hash', ['x', 1, undefined, 'A'.repeat(64)]], ['silent', ['1', -1, null]],
+    ['listed_collection', ['x', 1, undefined, `${urlOf(FIXED)}?x`, [urlOf(FIXED)]]], ['silent', ['1', -1, null]],
     ['created', ['1', 0, null]], ['changed', ['1', -1, undefined]],
     ['collection', [urlOf(FIXED).replace('https', 'http'), urlOf(idOf(1)), `${urlOf(FIXED)}?x`, urlOf(FIXED).replace('store', 'a:b@store'), urlOf(FIXED).replace('/net', '/net\nx: y'), urlOf(FIXED).replace('/net', `/${'n'.repeat(1000)}`), urlOf(FIXED).replace('/net', '/n\u202et'), [urlOf(FIXED)], null]],
     ['notes', ['a@example.org', 'x\ncontact: evil', '\u0085contact: evil', 'a\u2028b', '\ud800', 'x'.repeat(281), '', 1, undefined, { a: 1 }]],
@@ -590,7 +589,7 @@ test('a silent store ends the row after 14 days with a check, and a gap or a sec
 test('a full queue of good Things is served to the last one, also when removals come first', async (t) => {
   const removals = 12;
   const w = world(t);
-  const add = (n, state, listed) => w.db.prepare("INSERT INTO registration VALUES (?, ?, 'c', NULL, 'v', 'r', ?, NULL, ?, ?, 0, lower(hex(randomblob(8))), unixepoch(), unixepoch())").run(idOf(n), urlOf(idOf(n)), state, listed, listed && entryHash({ collection: urlOf(idOf(n)) }));
+  const add = (n, state, listed) => w.db.prepare("INSERT INTO registration VALUES (?, ?, 'c', NULL, 'v', 'r', ?, NULL, ?, ?, 0, lower(hex(randomblob(8))), unixepoch(), unixepoch())").run(idOf(n), urlOf(idOf(n)), state, listed, listed && urlOf(idOf(n)));
   for (let n = 1; n <= MAX_WAITING; n += 1) add(n, 'waiting', null);
   for (let n = 1001; n <= 1000 + removals; n += 1) {
     add(n, 'removing', 77);
@@ -599,7 +598,7 @@ test('a full queue of good Things is served to the last one, also when removals 
   const waiting = () => w.db.prepare("SELECT thing, version FROM registration WHERE state = 'waiting'").all();
   const days = Math.ceil((MAX_WAITING + removals) / MAX_PULLS);
   assert.ok(days > SILENT_DAYS, 'the queue takes longer than a silent store may');
-  await w.checkout();
+  w.checkout();
   for (let day = 1; day <= days; day += 1) {
     const results = waiting().map(({ thing, version }) => ({ thing, version, status: 'valid' }));
     writeFileSync(w.result, JSON.stringify({ results }));
@@ -636,7 +635,7 @@ test('the settings are checked before any call', async () => {
     await assert.rejects(main(['read', 'x'], { INTAKE_URL: url }, { fetcher: never }), /INTAKE_URL|Invalid URL/);
   }
   await assert.rejects(main(['read', 'x'], { INTAKE_URL: 'https://intake.example' }, { fetcher: never }), /id-token/);
-  await assert.rejects(main(['publish', 'x', 'y'], { INTAKE_URL: 'https://intake.example' }, { fetcher: never }), /GH_TOKEN/);
+  await assert.rejects(main(['publish', 'x'], { INTAKE_URL: 'https://intake.example' }, { fetcher: never }), /GH_TOKEN/);
   await assert.rejects(main(['other', 'x'], {}, { fetcher: never }), /usage/);
 });
 
@@ -715,7 +714,7 @@ test('a check that gave no result stops new Things only, a removal goes on', asy
   const w = world(t);
   for (const n of [1, 2]) { w.good(idOf(n)); await w.register(idOf(n)); }
   w.github.main.set(fileOf(idOf(1)), entryText({ collection: urlOf(idOf(1)) }));
-  w.db.prepare("UPDATE registration SET state = 'removing', contact = NULL, listed_pull = 77, listed_hash = ? WHERE thing = ?").run(entryHash({ collection: urlOf(idOf(1)) }), idOf(1));
+  w.db.prepare("UPDATE registration SET state = 'removing', contact = NULL, listed_pull = 77, listed_collection = ? WHERE thing = ?").run(urlOf(idOf(1)), idOf(1));
   assert.equal(await w.end(), 0);
   assert.deepEqual([w.github.open().map((p) => p.title), w.state(idOf(2))], [[`Remove Thing ${idOf(1)}`], 'waiting']);
 });
@@ -792,7 +791,7 @@ test('the jobs that sign in need no package', () => {
   for (const path of ['spec.json', 'schema/entry.schema.json']) cpSync(join(ROOT, path), join(at, path));
   writeFileSync(join(at, 'package.json'), '{"type":"module"}');
   for (const command of ['read', 'publish']) {
-    const { stderr } = spawnSync(process.execPath, ['scripts/intake.mjs', command, 'x', ...(command === 'publish' ? ['y'] : [])], { cwd: at, encoding: 'utf8', env: { PATH: process.env.PATH, INTAKE_URL: 'http://x' } });
+    const { stderr } = spawnSync(process.execPath, ['scripts/intake.mjs', command, 'x'], { cwd: at, encoding: 'utf8', env: { PATH: process.env.PATH, INTAKE_URL: 'http://x' } });
     assert.match(stderr, /INTAKE_URL is not an https address/);
   }
 });
@@ -808,15 +807,13 @@ test('the workflow has the values the Worker trusts, and the check signs in nowh
   // The token of the job that reads does not fit the policy of the App, and the Worker takes no report from it.
   assert.ok(trusted.includes('READ_ENVIRONMENT = "intake-read"'));
   assert.deepEqual(all.map((name) => jobs[name].environment), ['intake-read', undefined, 'intake']);
-  for (const [name, paths] of [['intake-read', ['queue.json']], ['intake-check', ['entries.json', 'result.json']]]) {
+  for (const [name, paths] of [['intake-read', ['queue.json']], ['intake-check', ['result.json']]]) {
     const handed = jobs[name].steps.filter(({ uses }) => uses?.startsWith('actions/upload-artifact@'));
     assert.deepEqual(handed.map((step) => [step.with.path, step.with['retention-days']]), paths.map((path) => [path, 1]), 'one day is the shortest there is');
   }
-  // The entries are read and handed over before the first document from outside, and a check that fails later leaves them.
-  const names = jobs['intake-check'].steps.map(({ name, uses }) => name ?? uses.split('@')[0]);
-  assert.deepEqual(names.slice(-5), ['Read the entries', 'Hand the entries over', 'actions/download-artifact', 'Check the registrations', 'Hand the result over']);
-  const taken = jobs['intake-publish'].steps.find((step) => step.with?.name === 'intake-entries');
-  assert.equal(taken['continue-on-error'], true);
+  // Nothing but the result comes from the job that reads documents from outside, and publish goes on without it.
+  const taken = jobs['intake-publish'].steps.filter(({ uses }) => uses?.startsWith('actions/download-artifact@'));
+  assert.deepEqual(taken.map((step) => [step.with.name, step['continue-on-error']]), [['intake-result', true]]);
   // The longest time a merged Thing can wait for these jobs is in the docs.
   const minutes = all.reduce((sum, name) => sum + jobs[name]['timeout-minutes'], 0);
   assert.ok(readFileSync(new URL('../docs/intake.md', import.meta.url), 'utf8').replace(/\s+/g, ' ').includes(`at most ${minutes} minutes for them`), String(minutes));
@@ -860,27 +857,77 @@ const removals = (w) => w.github.pulls.filter((p) => p.title.startsWith('Remove'
 const entry = (w) => w.github.branches.get('main');
 const NEW = `collection: "${urlOf(FIXED).replace('store.example', 'new.example')}"\ncontact_private: true\n`;
 
-for (const [what, change] of [['with another address', NEW], ['with other notes', entryText({ collection: urlOf(FIXED), notes: 'By hand' })], ['with no notes', entryText({ collection: urlOf(FIXED) })]]) {
-  test(`an entry a maintainer replaced ${what} is not removed for the old row`, async (t) => {
-    // Corrected after the row was listed, or before the job saw the merge.
-    for (const [early, asks] of [[false, true], [false, false], [true, true], [true, false]]) {
-      const w = await listed(t);
-      if (!early) { await w.run(); assert.equal(w.state(FIXED), 'listed'); }
-      entry(w).set(fileOf(FIXED), change);
-      if (asks) await w.own('DELETE', FIXED);
+const contactOf = (w) => w.db.prepare('SELECT contact FROM registration').get().contact;
+
+test('an entry a maintainer replaced with another address is not removed for the old row, and its contact stays', async (t) => {
+  // Corrected after the row was listed, or before the job saw the merge.
+  for (const [early, asks] of [[false, true], [false, false], [true, true], [true, false]]) {
+    const w = await listed(t);
+    if (!early) { await w.run(); assert.equal(w.state(FIXED), 'listed'); }
+    const old = entry(w).get(fileOf(FIXED));
+    entry(w).set(fileOf(FIXED), NEW);
+    if (asks) await w.own('DELETE', FIXED);
+    await w.run();
+    assert.deepEqual([(await w.own('GET', FIXED)).state, removals(w).length, entry(w).size], ['replaced', 0, 1]);
+    assert.equal(contactOf(w), asks ? null : EMAIL, 'only the owner has it deleted');
+    if (!asks) {
+      entry(w).set(fileOf(FIXED), old);
       await w.run();
-      assert.deepEqual([(await w.own('GET', FIXED)).state, removals(w).length, entry(w).size], ['replaced', 0, 1]);
-      assert.equal(w.db.prepare('SELECT contact FROM registration').get().contact, null);
+      assert.deepEqual([w.state(FIXED), contactOf(w)], ['listed', EMAIL], 'it heals with nothing lost');
+      entry(w).set(fileOf(FIXED), NEW);
+      await w.run();
+    }
+    await w.own('DELETE', FIXED);
+    await w.run();
+    await w.run();
+    assert.deepEqual([w.state(FIXED), removals(w).length], ['replaced', 0], 'asking again changes nothing');
+    entry(w).clear();
+    await w.run();
+    assert.equal(w.state(FIXED), undefined);
+  }
+});
+
+test('other notes by a maintainer leave the row listed, and its owner can still remove it', async (t) => {
+  for (const notes of ['By hand', undefined]) {
+    // After the row was listed, on main before the job saw the merge, or in the pull request itself.
+    for (const when of ['listed', 'merged', 'open', 'unreported']) {
+      const w = world(t);
+      w.good(FIXED);
+      await w.register(FIXED, { notes: 'On the roof' });
+      w.reportsFail = when === 'unreported';
+      await w.run();
+      w.reportsFail = false;
+      const text = entryText({ collection: urlOf(FIXED), notes });
+      if (['open', 'unreported'].includes(when)) w.github.branches.get(`intake/add-${FIXED}`).set(fileOf(FIXED), text);
+      w.github.merge(1);
+      if (when === 'listed') await w.run();
+      entry(w).set(fileOf(FIXED), text);
+      await w.run();
+      await w.run();
+      assert.deepEqual([w.state(FIXED), contactOf(w)], ['listed', EMAIL], when);
       await w.own('DELETE', FIXED);
       await w.run();
-      await w.run();
-      assert.deepEqual([w.state(FIXED), removals(w).length], ['replaced', 0], 'asking again changes nothing');
-      entry(w).clear();
-      await w.run();
-      assert.equal(w.state(FIXED), undefined);
+      assert.deepEqual([w.state(FIXED), removals(w).length], ['removing', 1], when);
     }
-  });
-}
+  }
+});
+
+test('a row that does not know what it listed is compared by the address too', async (t) => {
+  for (const column of ['listed_collection = NULL', 'listed_collection = NULL, listed_pull = NULL']) {
+    const w = await listed(t);
+    await w.run();
+    for (const state of ['outdated', 'listed']) {
+      w.db.exec(`UPDATE registration SET state = '${state}', ${column}`);
+      await w.run();
+      assert.deepEqual([w.state(FIXED), contactOf(w)], [state, EMAIL]);
+    }
+    assert.deepEqual({ ...w.db.prepare('SELECT listed_pull, listed_collection FROM registration').get() }, { listed_pull: 1, listed_collection: urlOf(FIXED) });
+    w.db.exec(`UPDATE registration SET ${column}`);
+    entry(w).set(fileOf(FIXED), NEW);
+    await w.run();
+    assert.deepEqual([w.state(FIXED), contactOf(w)], ['replaced', EMAIL]);
+  }
+});
 
 test('an entry added after the removal was merged, and one a refused row never listed, are not removed', async (t) => {
   const w = await listed(t);
@@ -970,8 +1017,7 @@ test('comments, quotes and order in an entry change nothing for its row', async 
   for (const text of [
     `collection: "${address}"\ncontact_private: true # the form\nnotes: "On the roof"\n`,
     `# By hand\nnotes: On the roof\ncontact_private:   true\ncollection: ${address}\n`,
-    `collection: '${address}'\r\ncontact_private: true\r\nnotes: >-\r\n  On the\r\n  roof\r\n`,
-    `{collection: "${address}", contact_private: true, notes: "On the roof"}`,
+    `collection: '${address}'\r\ncontact_private: true\r\n\r\nnotes: 'On the roof' # x\r\n`,
   ]) {
     // Written after the row was listed, or in the pull request itself.
     for (const early of [false, true]) {
@@ -996,49 +1042,159 @@ test('comments, quotes and order in an entry change nothing for its row', async 
   }
 });
 
-test('an entry nobody has read yet leaves its row as it is', async (t) => {
-  for (const asks of [false, true]) {
-    const w = await listed(t);
-    await w.run();
-    const text = `${entry(w).get(fileOf(FIXED))}# x\n`;
-    if (asks) await w.own('DELETE', FIXED);
-    const before = w.state(FIXED);
-    await w.checkout();
-    // Merged after the checkout of this run, or the list is missing, or the entry on main is not valid.
-    entry(w).set(fileOf(FIXED), text);
-    await w.end();
-    assert.deepEqual([w.state(FIXED), removals(w).length], [before, 0]);
-    rmSync(w.entries);
-    await w.end();
-    assert.deepEqual([w.state(FIXED), removals(w).length], [before, 0]);
-    entry(w).set(fileOf(FIXED), 'x: [');
-    await w.run();
-    assert.deepEqual([w.state(FIXED), removals(w).length], [before, 0]);
+test('an entry in a form the job does not read leaves its row as it is', async (t) => {
+  const address = urlOf(FIXED);
+  const forms = [
+    `{collection: "${address}", contact_private: true}`, `collection: >-\n  ${address}\ncontact_private: true\n`, 'x: [', '',
+    `collection: &a ${NEW.split('"')[1]}\ncontact_private: true\n`, `${NEW}x: 1\n`,
+  ];
+  for (const text of forms) {
+    for (const when of ['waiting', 'review', 'listed', 'outdated', 'replaced', 'removing']) {
+      const w = await listed(t);
+      if (!['waiting', 'review'].includes(when)) await w.run();
+      if (when === 'waiting') w.db.exec("UPDATE registration SET state = 'waiting', pull = NULL");
+      if (['outdated', 'replaced'].includes(when)) w.db.prepare('UPDATE registration SET state = ?').run(when);
+      if (when === 'removing') await w.own('DELETE', FIXED);
+      const before = { ...w.db.prepare('SELECT * FROM registration').get() };
+      entry(w).set(fileOf(FIXED), text);
+      assert.equal(await w.run(), 0);
+      assert.deepEqual([{ ...w.db.prepare('SELECT * FROM registration').get() }, removals(w).length], [before, 0], `${when} ${text}`);
+      assert.ok(w.log.some((line) => line.includes('has a form this job does not read')));
+    }
   }
 });
 
-test('the list of the entries has hashes only, and a wrong one is refused', () => {
-  const at = mkdtempSync(join(scratch, 'entries-list-'));
-  const files = { [idOf(1)]: `# x\ncollection: ${urlOf(idOf(1))}\ncontact_private: true\n`, [idOf(2)]: `collection: ${urlOf(idOf(2))}\ncontact: person@example.org\n`, [idOf(3)]: 'x: 1\n' };
-  for (const [thing, text] of Object.entries(files)) writeFileSync(join(at, `${thing}.yaml`), text);
-  const list = entriesOf(at);
-  assert.deepEqual(list, { entries: [
-    { thing: idOf(1), file: sha256(files[idOf(1)]), entry: entryHash({ collection: urlOf(idOf(1)) }) },
-    { thing: idOf(2), file: sha256(files[idOf(2)]), entry: null },
-  ] });
-  assert.equal(readEntries(list).size, 2);
-  const [one] = list.entries;
-  for (const entries of [undefined, {}, [null], [one, one], [{ ...one, thing: '../x' }], [{ ...one, file: 'x' }], [{ ...one, entry: 'x' }], [{ ...one, entry: undefined }]]) assert.throws(() => readEntries({ entries }));
+test('the reader of the job and the parser of the entry check never disagree, and it reads what the job and the registry write', () => {
+  const [address, id] = [urlOf(FIXED), 'contact_private: true'];
+  const values = ['On the roof', 'a  b', "it's", '"q"', '"a\\"b"', '"\\u00e9"', '"\\ud83d\\ude00"', '"\\x41"', '"\\/"', '"a\\', "'it''s'", "'a'b'", "'a' x", '"a" # x', '"a"#x', 'a # x', 'a#x', 'a: b', 'a:', 'a:b', '- a', '-a', '?a', '!!str a', '!a b',
+    '&a b', '*a', '| ', '>-', '[a]', '{a: b}', '@a', '`a`', '%a', '#a', '# a', 'yes', 'true', 'True', 'null', '~', '1', '1e3', '0x1f', '1_0', '1 2', '2026-12-25', '2026-12-25 10:00:00', 'NaN', '.nan', '.inf', '12:30', 'a, b', 'a]', '\u00e9', '\t a', 'a\tb', 'a\t# x', '', '""', "''", 'a@b', '=', '<<', '...', '---', '\ufeffa', 'a\u2028b'];
+  const texts = [
+    ...values.flatMap((value) => [`collection: ${address}\n${id}\nnotes: ${value}\n`, `notes:  ${value}  \ncollection: "${address}"\n${id}`]),
+    ...values.map((value) => `collection: ${value}\n${id}\n`), ...values.map((value) => `collection: ${address}\ncontact: ${value}\n`), ...values.map((value) => `collection: ${address}\ncontact_private: ${value}\n`),
+    `collection: ${address}\n`, `collection: ${address}\n${id}\ncontact: octocat\n`, `collection: ${address}\n${id}\n${id}\n`, `collection: ${address}\n${id}\nnotes: a\n  b\n`,
+    `collection: ${address}\n${id}\nx: 1\n`, ` collection: ${address}\n ${id}\n`, `---\ncollection: ${address}\n${id}\n`, `collection: ${address}\n${id}\n---\n`, `"collection": ${address}\n${id}\n`, `collection : ${address}\n${id}\n`, `collection:${address}\n${id}\n`,
+    `\ufeffcollection: ${address}\n${id}\n`, `collection: ${address}\r${id}\r`, `collection: ${address}\n${id}\n# ${'x'.repeat(4096)}\n`, `collection: ${address}\n${id}\n  # x\n\n`,
+  ];
+  let read = 0;
+  for (const text of texts) {
+    const mine = readSimpleEntry(text);
+    if (!mine) continue;
+    read += 1;
+    const { entry: theirs, errors } = parseEntry(text);
+    assert.deepEqual([mine, errors], [{ collection: theirs?.collection, notes: theirs?.notes, hidden: theirs?.contact_private === true }, []], text);
+  }
+  assert.ok(read > 30, String(read));
+  for (const text of texts.slice(-15, -2)) assert.equal(readSimpleEntry(text), undefined, text);
+  for (const notes of [undefined, 'On the roof', '\\ "x" \'y\' # z: 1', '\\ud83d', '\\\\x', '\u{1f6f0} caf\u00e9', '- a']) {
+    assert.deepEqual(readSimpleEntry(entryText({ collection: address, notes })), { collection: address, notes, hidden: true });
+  }
+  for (const name of readdirSync(join(ROOT, 'things'))) assert.ok(readSimpleEntry(readFileSync(join(ROOT, 'things', name), 'utf8')), name);
 });
 
-test('the first question to the Worker is asked again after a 401, and only then', async () => {
-  const ask = async (statuses) => {
-    let calls = 0;
-    const fetcher = async () => { calls += 1; return Response.json({ registrations: [] }, { status: statuses[calls - 1] }); };
-    const worker = workerClient({ url: 'https://intake.example', oidc: async () => 'x', fetcher, waitMs: 0 });
-    return [await worker.rows().then(() => 'ok', (e) => e.message), calls];
+// Everything the hostile job can hand over, against one row in each state.
+test('nothing the job of the check hands over decides a removal, a state or a contact', async (t) => {
+  const states = ['waiting', 'review', 'listed', 'outdated', 'replaced', 'refused', 'removing'];
+  const make = async () => {
+    const w = world(t);
+    for (const [n, state] of states.entries()) {
+      const thing = idOf(n + 1);
+      await w.register(thing);
+      const own = !['waiting', 'review', 'refused'].includes(state);
+      const address = urlOf(thing);
+      // The entry of the removal and the one of the replaced row have another address, so neither may be touched.
+      if (own) w.github.main.set(fileOf(thing), entryText({ collection: ['removing', 'replaced'].includes(state) ? address.replace('store.example', 'new.example') : address }));
+      if (state === 'review') w.github.answer('POST', 'git/refs', undefined, { ref: `refs/heads/intake/add-${thing}`, sha: 'main-sha' });
+      if (state === 'review') w.github.answer('POST', 'pulls', undefined, { base: 'main', head: `intake/add-${thing}`, title: 'x', body: 'x' });
+      w.db.prepare('UPDATE registration SET state = ?, pull = ?, listed_pull = ?, listed_collection = ? WHERE thing = ?').run(state, state === 'review' ? 1 : null, own ? 77 : null, own ? address : null, thing);
+      if (['refused', 'removing'].includes(state)) w.db.prepare('UPDATE registration SET contact = NULL WHERE thing = ?').run(thing);
+    }
+    w.checkout();
+    return w;
   };
-  assert.deepEqual(await ask([401, 200]), ['ok', 2]);
-  assert.deepEqual(await ask([401, 401, 200]), ['the intake Worker answered HTTP 401', 2]);
-  assert.deepEqual(await ask([503, 200]), ['the intake Worker answered HTTP 503', 1]);
+  const seen = (w) => Object.fromEntries(w.db.prepare('SELECT thing, state, contact FROM registration ORDER BY thing').all().map((row) => [row.thing, [row.state, row.contact]]));
+  // What an honest run without any result does.
+  const honest = await make();
+  assert.equal(await honest.end(), 0);
+  const wanted = seen(honest);
+  assert.deepEqual(Object.values(wanted).map(([state]) => state), ['waiting', 'review', 'listed', 'outdated', 'replaced', 'refused', 'replaced']);
+  const words = ['valid', 'invalid', 'unreachable', 'removed', 'replaced', 'listed'];
+  const lie = (w, status, more = {}) => ({ results: w.db.prepare('SELECT thing, version FROM registration').all().map((row) => ({ ...row, status, ...more })) });
+  const files = [
+    ...words.map((status) => (w) => JSON.stringify(lie(w, status))),
+    (w) => JSON.stringify({ ...lie(w, 'valid', { state: 'removing', pull: 1, collection: 'https://evil.example/collection.json', contact: null, listed_collection: urlOf(FIXED) }), entries: [{ thing: idOf(7), file: 'x', entry: 'x' }] }),
+    () => '', () => 'x', () => 'null', () => '[]', () => '{}', () => '{"results":null}', () => '{"results":[null]}', () => '{"results":[{"__proto__":null}]}', () => `"${'x'.repeat(2 ** 20)}"`,
+  ];
+  for (const file of files) {
+    const w = await make();
+    const text = file(w);
+    writeFileSync(w.result, text);
+    // A file with another name is not read at all.
+    writeFileSync(join(w.folder, 'entries.json'), JSON.stringify({ entries: [{ thing: idOf(7), entry: null }] }));
+    assert.equal(await w.end(), 0, text.slice(0, 80));
+    const { [idOf(1)]: waiting, ...others } = seen(w);
+    const { [idOf(1)]: before, ...rest } = wanted;
+    assert.deepEqual(others, rest, text.slice(0, 80));
+    assert.equal(removals(w).length, 0);
+    assert.equal(w.github.branches.get('main').size, 4);
+    // The waiting row can go to review or be refused, and a refused one has no contact.
+    assert.deepEqual(waiting, { valid: ['review', EMAIL], invalid: ['refused', null] }[JSON.parse(/^\{.*\}$/s.test(text) ? text : '{}').results?.[0]?.status] ?? before, text.slice(0, 80));
+  }
+  // A folder and a link in the place of the file.
+  for (const put of [(at) => mkdirSync(at), (at) => symlinkSync('/dev/zero', at)]) {
+    const w = await make();
+    put(w.result);
+    assert.equal(await w.end(), 0);
+    assert.deepEqual(seen(w), wanted);
+  }
+});
+
+test('a broken result stops new Things only, a removal goes on', async (t) => {
+  for (const text of ['', 'x', '{"results":[null]}', '{"results":[{"thing":"../x"}]}']) {
+    const w = await listed(t);
+    await w.run();
+    await w.own('DELETE', FIXED);
+    w.good(idOf(2));
+    await w.register(idOf(2));
+    writeFileSync(w.result, text);
+    assert.equal(await w.end(), 0);
+    assert.deepEqual([removals(w).length, w.state(idOf(2))], [1, 'waiting']);
+    // A broken queue stops the check of this run and nothing else.
+    writeFileSync(w.queue, text);
+    await w.check();
+    assert.deepEqual(JSON.parse(readFileSync(w.result, 'utf8')), { results: [] });
+  }
+});
+
+test('a store that is silent is refused on day 14, with one and with two runs a day', async (t) => {
+  for (const runs of [1, 2]) {
+    const w = world(t);
+    await w.register(FIXED);
+    let last;
+    for (let day = 1; day <= 20 && w.state(FIXED) === 'waiting'; day += 1) {
+      for (let n = 0; n < runs; n += 1) await w.run();
+      last = day;
+      w.later(DAY);
+    }
+    assert.deepEqual([w.state(FIXED), last], ['refused', SILENT_DAYS], `${runs} runs a day`);
+  }
+});
+
+test('each question and each report to the Worker is sent again once after a 401, and only then', async () => {
+  const [row] = [{ thing: FIXED, version: 'v' }];
+  for (const what of ['rows', 'report']) {
+    const ask = async (statuses) => {
+      let calls = 0;
+      const fetcher = async () => { calls += 1; return Response.json({ registrations: [], applied: true }, { status: statuses[calls - 1] }); };
+      const worker = workerClient({ url: 'https://intake.example', oidc: async () => 'x', fetcher, waitMs: 0 });
+      return [await (what === 'rows' ? worker.rows() : worker.report(row, 'listed', 1)).then(() => 'ok', (e) => e.message), calls];
+    };
+    assert.deepEqual(await ask([401, 200]), ['ok', 2]);
+    assert.deepEqual(await ask([401, 401, 200]), ['the intake Worker answered HTTP 401', 2]);
+    assert.deepEqual(await ask([503, 200]), ['the intake Worker answered HTTP 503', 1]);
+  }
+  // The waits of one run have a limit, so the job ends in its time.
+  let calls = 0;
+  const worker = workerClient({ url: 'https://intake.example', oidc: async () => 'x', fetcher: async () => { calls += 1; return new Response('no', { status: 401 }); }, waitMs: 0 });
+  for (let n = 0; n < 20; n += 1) await assert.rejects(worker.report(row, 'listed', 1), /401/);
+  assert.equal(calls, 25);
 });

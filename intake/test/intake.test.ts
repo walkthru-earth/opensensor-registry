@@ -293,6 +293,11 @@ test('a refused Thing has no contact, one that is waiting, in review or listed h
   assert.equal(contact(), EMAIL);
   await report(env, db, 'listed', 7);
   assert.equal(contact(), EMAIL);
+  // Each of these can turn back into listed.
+  for (const state of ['replaced', 'outdated', 'replaced', 'listed']) {
+    assert.deepEqual(await report(env, db, state), { applied: true });
+    assert.equal(contact(), EMAIL, state);
+  }
 });
 
 test('only the hash of the receipt is stored', async () => {
@@ -423,6 +428,33 @@ test('an answer without a usable key is not kept, and failed questions keep the 
   }
 });
 
+test('a request that comes while GitHub is asked for the keys waits for that answer', async () => {
+  const { env } = setup();
+  for (const [status, wanted] of [[200, 200], [503, 401]]) {
+    const keys = noKeys();
+    let calls = 0;
+    let answer = () => {};
+    const open = new Promise<void>((done) => { answer = done; });
+    const fetcher = (async () => { calls += 1; await open; return Response.json({ keys: [jwk] }, { status }); }) as typeof fetch;
+    const asked = [NOW, NOW, NOW + 1].map(async (now) => (await send(env, job(await sign(now)), fetcher, now, keys))[0]);
+    await new Promise((done) => { setTimeout(done, 50); });
+    answer();
+    assert.deepEqual([await Promise.all(asked), calls], [[wanted, wanted, wanted], 1]);
+    assert.equal(keys.asking, undefined);
+  }
+});
+
+test('a request does not wait for ever for a question that never ends', async (t) => {
+  const { env } = setup();
+  const keys = { ...noKeys(), tried: NOW, asking: new Promise<void>(() => {}) };
+  const request = job(await sign(NOW));
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const answer = send(env, request, net().fetcher, NOW, keys);
+  for (let n = 0; n < 20; n += 1) await new Promise((done) => { setImmediate(done); });
+  t.mock.timers.tick(10_000);
+  assert.equal((await answer)[0], 401);
+});
+
 test('the keys come only from GitHub itself, never through a redirect', async () => {
   const { env } = setup();
   const { calls, fetcher } = net();
@@ -455,7 +487,7 @@ test('the job reads all rows in pages, and never a contact or a receipt', async 
   const first = (await send(env, job(await sign(NOW))))[1].registrations;
   const second = (await send(env, job(await sign(NOW), undefined, `?after=${first.at(-1).thing}`)))[1].registrations;
   assert.deepEqual([first.length, second.length], [200, 51]);
-  assert.deepEqual(Object.keys(second.at(-1)).sort(), ['changed', 'collection', 'created', 'listed_hash', 'listed_pull', 'notes', 'pull', 'silent', 'state', 'thing', 'version']);
+  assert.deepEqual(Object.keys(second.at(-1)).sort(), ['changed', 'collection', 'created', 'listed_collection', 'listed_pull', 'notes', 'pull', 'silent', 'state', 'thing', 'version']);
   assert.equal(second.at(-1).thing, THING);
   // The next page starts after the last row of this one, so a page without an order could leave rows out.
   assert.match(asked.at(-1)!, /WHERE thing > \? ORDER BY thing LIMIT 200$/);
@@ -473,7 +505,7 @@ test('a report counts only for the version and the state the job read', async ()
   assert.deepEqual(await report(env, db, 'waiting'), { applied: true }, 'the store answered and there was no room');
   assert.deepEqual(await report(env, db, 'review', 7), { applied: true });
   for (const body of [{ thing: THING, version, state: 'other' }, { thing: THING, version, state: 'toString' }, { thing: 'x', version, state: 'review' },
-    { thing: THING, version, state: 'review', pull: '7' }, { thing: THING, version, state: 'review', pull: 1e9 + 1 }, { thing: THING, version, state: 'listed', listed_pull: '7' }, { thing: THING, version, state: 'listed', listed_hash: 'x' }, { thing: THING, version, state: 'waiting', silent: '1' }, { thing: THING, state: 'review' }, []]) {
+    { thing: THING, version, state: 'review', pull: '7' }, { thing: THING, version, state: 'review', pull: 1e9 + 1 }, { thing: THING, version, state: 'listed', listed_pull: '7' }, { thing: THING, version, state: 'listed', listed_collection: 'x' }, { thing: THING, version, state: 'listed', listed_collection: `${good.collection}?x` }, { thing: THING, version, state: 'listed', listed_collection: [good.collection] }, { thing: THING, version, state: 'waiting', silent: '1' }, { thing: THING, state: 'review' }, []]) {
     assert.deepEqual(await send(env, job(await sign(NOW), body)), [400, { error: 'input' }]);
   }
 });

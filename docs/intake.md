@@ -95,7 +95,7 @@ them. A wrong receipt and an unknown Thing both give `404`.
 | `review` | The check passed and the pull request is open, see `pull_url` | Until it is merged or closed | Yes |
 | `listed` | The pull request was merged | While the entry exists | Yes, unless it was deleted before |
 | `outdated` | An older version of what the owner sent is listed, since its pull request was merged after a newer one was sent. To change it, remove it and send it again | While the entry exists | Yes, unless it was deleted before |
-| `replaced` | The Thing is listed with an entry that is not the one of this registration, for example after a maintainer corrected it or made its contact public. The receipt cannot remove it. Ask a maintainer | While the Thing has an entry | **Deleted** |
+| `replaced` | The Thing is listed with an entry that is not the one of this registration, for example after a maintainer changed its address or made its contact public. The receipt cannot remove it. Ask a maintainer. It turns back when the listed entry is there again | While the Thing has an entry | Yes, unless it was deleted before |
 | `refused` | The check failed, the store was silent on 14 days, a maintainer closed the pull request, or the Thing has an entry already | 14 days | **Deleted** |
 | `removing` | Removal was asked. If the Thing is listed, a pull request takes the entry out | Until the daily job sees that the entry is not on main | **Deleted** |
 
@@ -103,7 +103,11 @@ After a finished removal `GET` gives `404`. So a `404` after `removing` means th
 entry. A `replaced` row says that it still has one. The Worker never says that a Thing is removed,
 since it cannot see `main`. Only the daily job can, and it ends the row then.
 
-The contact is kept only while the Thing is waiting, in review, listed or outdated. The days are in
+The contact is deleted when the owner asks for removal, when the Thing is refused and when the
+row ends. No other change deletes it, since a state can turn back and a deleted address cannot.
+
+A row counts as listed while the entry on main has the Collection address that the row listed.
+Other notes by a maintainer change nothing. The days are in
 one place, `SILENT_DAYS` and `KEEP_REFUSED` in `scripts/lib/intake.mjs`, and only the daily job ends a row by its age.
 When a maintainer closes a removal without merging, the state goes back to `listed`
 or `outdated`, with that pull request as `pull_url` and without a contact. The owner can ask again.
@@ -144,7 +148,8 @@ are on the same page. The client learns nothing about the registration.
    yet. Ask when the person opens the screen and not more than once an hour, since most
    states change once a day. Offer `pull_url` as a link.
 4. Offer **Remove from the registry**, which sends `DELETE`. A `404` after `removing` means
-   it is done, so delete the receipt then. After `replaced` the receipt can do nothing more.
+   it is done, so delete the receipt then. While the state is `replaced` the receipt
+   cannot remove the Thing, but keep it, since the state can turn back.
 
 For both.
 
@@ -177,19 +182,23 @@ that a hostile Collection is never read where something can sign in.
 | `intake-check` | **Nothing** | **Yes** | Runs the checks of this registry on each row |
 | `intake-publish` | The Worker, and GitHub as the App `opensensor-space-bot` | No | Opens at most 5 pull requests in a run, removals first and then the oldest registrations. Reports each one to the Worker at once |
 
-- The result of `intake-check` counts as hostile. `intake-publish` reads the rows from the
-  Worker again and takes only how the check of one version of a row ended. It checks each
-  value of a row against a strict pattern and writes the file for the pull request itself.
-- `intake-check` also reads the entries on main, with the parser of the entry check, before it
-  reads any document from outside. `intake-publish` has no parser and takes only a list of
-  hashes from it. An entry that is not in that list, since it is newer or not valid, makes its
-  row wait for the next run.
-- When `intake-check` fails, new Things wait for the next run. Removals go on.
+- **Nothing that `intake-check` hands over may decide a removal, a state of a listed row or the
+  deletion of its contact.** Its result counts as hostile. `intake-publish` reads the rows from the
+  Worker again and takes only how the check of one version of a waiting row ended. A false word can at worst
+  refuse a good Thing, which its owner can send again, or open a pull request that the check
+  **Entries** looks at again. The job checks each value of a row against a strict pattern and
+  writes the file for the pull request itself.
+- `intake-publish` reads each entry itself from `main`, with the small reader in
+  `scripts/lib/entry-reader.mjs`. That is not a second copy of the entry check. It only reads, and it
+  knows one key on each line, with a plain or quoted value and comments. Any other form makes
+  the row wait and changes nothing, and the log says so. To let the row go on, write the entry in the simple form.
+  When the merged pull request itself had the other form, remove the entry by hand.
+- When `intake-check` fails, or its result is missing or broken, new Things wait for the next run.
+  Removals go on.
 - The jobs hand files over as artifacts, and anyone can read those of a public repository [4].
   So they are kept for 1 day, the shortest time there is, and hold only what the next job
   needs. `queue.json` has the UUID, the version of the row and the address. `result.json` has
-  the UUID, the version and one word. `entries.json` has the UUID and two hashes of each entry on
-  main, which is public. **Never** put a contact or notes in one.
+  the UUID, the version and one word. **Never** put a contact or notes in one.
 - **The queue.** At most 100 rows wait and a run opens at most 5 pull requests, so the last
   of 100 good rows gets its turn after 20 runs. Removals come first and can make that longer.
   A good row has no end while it waits. Only a day on which the check ran and the store gave
@@ -204,13 +213,13 @@ that a hostile Collection is never read where something can sign in.
 - The log has the UUID and the result, not the errors of a check. To see them, write the
   entry in a file and run `npm run validate -- <file>`.
 - When the owner takes a Thing back, its open pull request is closed.
-- **It opens a removal only for the very entry the same row listed.** The row keeps the number of
-  the pull request that listed it and a hash of the values that pull request put on main. If
+- **It opens a removal only for the entry the same row listed.** The row keeps the number of
+  the pull request that listed it and the Collection address that pull request put on main. If
   that report was lost, the job takes them from a merged pull request on the branch of the
-  Thing that is not older than the row. The entry on main must have the same values. A comment
-  or other quotes do not matter. When a maintainer corrected the entry, added another one by
-  hand or gave it a public contact, no removal is opened. The state becomes `replaced` and the
-  email address is deleted. When the entry is gone, the row is deleted too.
+  Thing that is not older than the row. The entry on main must have the same address and a private
+  contact. When a maintainer changed the address, added another entry by hand or gave it a
+  public contact, no removal is opened and the state becomes `replaced`. When the entry is gone,
+  the row is deleted too.
 - When a maintainer closes a removal without merging, the Thing stays listed. The job does
   not open the same removal again by itself.
 
@@ -219,7 +228,8 @@ that a hostile Collection is never read where something can sign in.
 GitHub signs a token for the job. The Worker checks the signature with the public keys
 of GitHub, the issuer, the audience, the times, the id of this repository, the workflow
 file, the branch, the environment and the event [1]. It keeps those keys for 10 minutes and asks
-for them at most every 30 seconds. The App checks the same
+for them at most every 30 seconds. After a `401` the job asks once more, 35 seconds later and at
+most 5 times in a run. The App checks the same
 kind of token through workload federation [2]. So by default no key is stored for either.
 
 The two jobs have an environment each. With `intake-read` a job can only read the rows, and

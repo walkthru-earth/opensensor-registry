@@ -1,13 +1,11 @@
 // Turns the registrations of the intake Worker into pull requests, docs/intake.md. Three jobs of daily.yml run it.
 //   read     signs in to the Worker and hands over the waiting rows
-//   check    lib/intake-check.mjs, reads documents from outside and cannot sign in anywhere
+//   check    lib/intake-check.mjs, reads documents from outside and cannot sign in anywhere. All that publish takes from
+//            it is one word about the check of a waiting row
 //   publish  signs in to the Worker and to GitHub, and reads no document from outside
 // This file uses no package, since a job that can sign in installs none.
 // Every text of a row is hostile. It goes only into the YAML file, never in a title, a branch name or a log line.
-import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { ROOT } from './spec.mjs';
+import { isAddress, isNotes, readSimpleEntry } from './entry-reader.mjs';
 import { say } from './text.mjs';
 
 export const MAX_PULLS = 5;
@@ -20,11 +18,6 @@ const dayOf = (seconds) => Math.floor(seconds / 86_400);
 export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const STATES = ['removing', 'review', 'refused', 'listed', 'outdated', 'replaced', 'waiting'];
 const MAX_PULL = 1_000_000_000;
-const SHA256 = /^[0-9a-f]{64}$/;
-const HIDDEN = /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u;
-const { collection: ADDRESS, notes: NOTES } = JSON.parse(readFileSync(join(ROOT, 'schema/entry.schema.json'), 'utf8')).properties;
-const isAddress = new RegExp(ADDRESS.pattern);
-const isEmail = new RegExp(NOTES.not.pattern);
 const fileOf = (thing) => `things/${thing}.yaml`;
 const addBranch = (thing) => `intake/add-${thing}`;
 const removeBranch = (thing) => `intake/remove-${thing}`;
@@ -39,14 +32,12 @@ export const wrongValue = (row) => {
     state: STATES.includes(row.state),
     pull: isPull(row.pull) && (row.state !== 'review' || row.pull !== null),
     listed_pull: isPull(row.listed_pull),
-    listed_hash: row.listed_hash === null || (typeof row.listed_hash === 'string' && SHA256.test(row.listed_hash)),
+    listed_collection: row.listed_collection === null || isAddress(row.listed_collection),
     silent: Number.isSafeInteger(row.silent) && row.silent >= 0,
     created: isTime(row.created),
     changed: isTime(row.changed),
-    collection: typeof row.collection === 'string' && row.collection.length <= ADDRESS.maxLength && !HIDDEN.test(row.collection)
-      && isAddress.test(row.collection) && row.collection.endsWith(`/thing=${row.thing}/collection.json`),
-    notes: row.notes === null || (typeof row.notes === 'string' && row.notes !== '' && row.notes.length <= NOTES.maxLength
-      && !HIDDEN.test(row.notes) && !isEmail.test(row.notes)),
+    collection: isAddress(row.collection) && row.collection.endsWith(`/thing=${row.thing}/collection.json`),
+    notes: row.notes === null || (row.notes !== '' && isNotes(row.notes)),
   };
   return Object.keys(good).find((name) => !good[name]);
 };
@@ -56,37 +47,20 @@ export const wrongValue = (row) => {
 export const entryText = ({ collection, notes }) =>
   `collection: ${JSON.stringify(collection)}\ncontact_private: true\n${notes ? `notes: ${JSON.stringify(notes)}\n` : ''}`;
 
-export const sha256 = (text) => createHash('sha256').update(text).digest('hex');
-// Two entries are the same when their values are, whatever their comments and quotes. This hash stands for the values.
-export const entryHash = (entry) => sha256(entryText(entry));
-// A file that entryText wrote needs no parser. Every other one gives undefined here.
-const ownHash = (text) => {
-  const [, collection, notes] = /^collection: (".*")\ncontact_private: true\n(?:notes: (".*")\n)?$/.exec(text) ?? [];
-  try {
-    return entryText({ collection: JSON.parse(collection), notes: notes && JSON.parse(notes) }) === text ? sha256(text) : undefined;
-  } catch { return undefined; }
-};
-
-// What intake-check read in the entries on main with the parser of the entry check, since a job that can sign in has no
-// parser. file is the hash of the whole file, entry the one of its values, or null for an entry with a public contact.
-export const readEntries = (list) => {
-  const wrong = () => new Error('the list of the entries has a wrong form');
-  if (!Array.isArray(list?.entries)) throw wrong();
-  const entries = new Map();
-  for (const { thing, file, entry } of list.entries) {
-    if (typeof thing !== 'string' || !UUID.test(thing) || entries.has(thing) || typeof file !== 'string' || !SHA256.test(file)
-      || !(entry === null || (typeof entry === 'string' && SHA256.test(entry)))) throw wrong();
-    entries.set(thing, { file, entry });
-  }
-  return entries;
-};
-
 // Only what the check needs. Anyone can read an artifact of a public repository, so the notes stay out.
 export const waitingOf = (rows) => rows.filter((row) => row.state === 'waiting' && !wrongValue(row))
   .map(({ thing, version, collection }) => ({ thing, version, collection }));
 
+export const readQueue = (rows) => {
+  const seen = new Set();
+  if (!Array.isArray(rows) || rows.some(({ thing, version, collection }) => typeof thing !== 'string' || !UUID.test(thing) || seen.size === seen.add(thing).size
+    || typeof version !== 'string' || !isAddress(collection))) throw new Error('the queue has a wrong form');
+  return rows;
+};
+
 // The job of the check reads hostile documents, so its result counts as hostile too. It can only say how the check of
-// one version of a row ended. The rows themselves come from the Worker again.
+// one version of a waiting row ended. The rows themselves come from the Worker again. A false word can refuse a good row
+// or open a pull request that the check Entries looks at again, and nothing else.
 export const readResults = (file) => {
   const wrong = () => new Error('the result of the check has a wrong form');
   if (!Array.isArray(file?.results)) throw wrong();
@@ -103,26 +77,28 @@ export const readResults = (file) => {
 export const workerClient = ({ url, oidc, fetcher = fetch, waitMs = 35_000 }) => {
   const { origin, protocol, href } = new URL(url);
   if (protocol !== 'https:' || href !== `${origin}/`) throw new Error('INTAKE_URL is not an https address without a path');
-  const call = async (path, body) => {
+  // The Worker asks GitHub for its keys at most every 30 seconds, so after a 401 it is asked once more. The number of
+  // waits in one run has a limit, so the job ends in its time.
+  let waits = 5;
+  const call = async (path, body, again = true) => {
     const response = await fetcher(`${origin}/v1/job${path}`, {
       method: body ? 'POST' : 'GET', redirect: 'error', signal: AbortSignal.timeout(30_000),
       headers: { authorization: `Bearer ${await oidc(origin)}`, ...(body ? { 'content-type': 'application/json' } : {}) },
       ...(body ? { body: JSON.stringify(body) } : {}),
     });
-    if (!response.ok) throw Object.assign(new Error(`the intake Worker answered HTTP ${response.status}`), { status: response.status });
+    if (response.status === 401 && again && waits > 0) {
+      waits -= 1;
+      await new Promise((done) => { setTimeout(done, waitMs); });
+      return call(path, body, false);
+    }
+    if (!response.ok) throw new Error(`the intake Worker answered HTTP ${response.status}`);
     return response.json();
   };
   return {
     rows: async () => {
       const all = [];
       for (let after = ''; ;) {
-        const page = () => call(after ? `?after=${after}` : '');
-        // The Worker asks GitHub for its keys at most every 30 seconds, so one that just failed to get them is asked again.
-        const { registrations } = await page().catch(async (e) => {
-          if (after || e.status !== 401) throw e;
-          await new Promise((done) => { setTimeout(done, waitMs); });
-          return page();
-        });
+        const { registrations } = await call(after ? `?after=${after}` : '');
         if (!Array.isArray(registrations)) throw new Error('the intake Worker sent no list of rows');
         if (registrations.length === 0) return all;
         // The row names files and branches below, so its id is checked here. The order proves that no row is left out.
@@ -133,7 +109,7 @@ export const workerClient = ({ url, oidc, fetcher = fetch, waitMs = 35_000 }) =>
         }
       }
     },
-    // more can have listed_pull, listed_hash and silent.
+    // more can have listed_pull, listed_collection and silent.
     report: async ({ thing, version }, state, pull, more = {}) => (await call('', { thing, version, state, ...(pull ? { pull } : {}), ...more })).applied === true,
   };
 };
@@ -220,24 +196,19 @@ Merge to take the Thing out of the registry. The file stays in the git history. 
 
 // The rows follow what is on main. A report can be lost or come late, and a person can merge a pull request that was
 // refused, so each run compares the rows with the entries on main and with the pull requests of the job.
-// entries is the answer of readEntries. here gives the file of a Thing in the checkout, so an unchanged row needs no
-// request.
-export const publishQueue = async ({ results, entries = new Map(), worker, github, here = () => undefined, now = Math.floor(Date.now() / 1000) }) => {
+// Every entry is read here, from main itself. here gives the file of a Thing in the checkout of main, so an unchanged row
+// needs no request.
+export const publishQueue = async ({ results, worker, github, here = () => undefined, now = Math.floor(Date.now() / 1000) }) => {
   const all = await worker.rows();
   const pulls = await github.openPulls();
   let left = MAX_PULLS;
   let failed = 0;
-  // The hash of the values of an entry, null when its contact is public, and undefined when nobody has read this text.
-  // Then the file is new, or cannot be read, and the row waits for the next run.
-  const hashOf = (thing, text) => {
-    const known = entries.get(thing);
-    return ownHash(text) ?? (known?.file === sha256(text) ? known.entry : undefined);
-  };
+  // entry is undefined when the file has a form that the reader does not know. Then the row waits and nothing changes.
   const onMain = async (thing) => {
     const text = (await github.file(thing, 'main'))?.text;
-    const main = { exists: text !== undefined, text, hash: text === undefined ? undefined : hashOf(thing, text) };
-    if (main.exists && main.hash === undefined) say(`${thing} has an entry on main that was not read yet, so its row waits`);
-    return main;
+    const entry = text === undefined ? undefined : readSimpleEntry(text);
+    if (text !== undefined && !entry) say(`the entry of ${thing} on main has a form this job does not read, so its row waits`);
+    return { exists: text !== undefined, text, entry };
   };
   const close = async (thing, branch) => {
     if (!pulls.has(branch)) return;
@@ -261,41 +232,57 @@ export const publishQueue = async ({ results, entries = new Map(), worker, githu
   // The pull requests that add the Thing of this row. While a row exists no other receipt can send its Thing, so all that
   // were made since the row was created are its own.
   const addsOf = (row) => github.pullsOf(addBranch(row.thing), row.created);
-  // The merged pull request that put exactly the entry on main that is there now, or nothing.
-  const listedBy = async (row, adds, main) => {
-    for (const { number, sha, merged } of adds) {
+  // Whether the entry on main is the one that was listed. Its address says whose Thing it is, so other notes change nothing.
+  // An entry with a public contact belongs to that person, who can remove it on GitHub.
+  const isOwn = ({ entry }, listed) => entry.hidden && listed !== null && listed.listed_collection === entry.collection;
+  // What the row knows about its listing, or a merged pull request of the row with the address on main. null means that
+  // there is none, and undefined that a merged pull request has a form this job does not read.
+  const listingOf = async (row, main, adds) => {
+    if (row.listed_pull && row.listed_collection) return { listed_pull: row.listed_pull, listed_collection: row.listed_collection };
+    let unread = false;
+    for (const { number, sha, merged } of adds ?? await addsOf(row)) {
       if (!merged) continue;
-      const text = (await github.file(row.thing, sha))?.text ?? '';
-      const hash = text === main.text ? main.hash : hashOf(row.thing, text);
-      if (hash && hash === main.hash) return { listed_pull: number, listed_hash: hash };
+      const text = (await github.file(row.thing, sha))?.text;
+      const entry = text === undefined ? undefined : readSimpleEntry(text);
+      if (text !== undefined && !entry) unread = true;
+      const listed = entry && { listed_pull: number, listed_collection: entry.collection };
+      if (listed && isOwn(main, listed)) return listed;
     }
-    return undefined;
+    return unread ? undefined : null;
   };
-  // The owner can send new values while an older pull request is merged. Then the older ones are on main, and listed
+  // The owner can send a new address while an older pull request is merged. Then the older one is on main, and listed
   // alone would hide that.
-  const listedState = (row, hash) => (hash === entryHash(row) ? 'listed' : 'outdated');
+  const listedState = (row, { listed_collection: address }) => (address === row.collection ? 'listed' : 'outdated');
   // Lists a row whose pull request is merged and whose entry is on main, whatever the row says. True when the row is done.
   const listIfMerged = async (row, adds) => {
     if (!adds.some(({ merged }) => merged)) return false;
     const main = await onMain(row.thing);
     if (!main.exists) return false;
-    if (main.hash === undefined) return true;
-    const proof = await listedBy(row, adds, main);
-    if (!proof) return false;
-    await report(row, listedState(row, proof.listed_hash), proof.listed_pull, proof);
+    if (!main.entry) return true;
+    const listed = await listingOf(row, main, adds);
+    if (listed === undefined) return true;
+    if (!listed || !isOwn(main, listed)) return false;
+    // New notes that the owner sent after that pull request was made are not on main either. Notes that differ for
+    // another reason come from a maintainer, and the row is listed.
+    const late = row.state === 'waiting' && (main.entry.notes ?? null) !== row.notes
+      && adds.some(({ number, made }) => number === listed.listed_pull && made < row.changed);
+    await report(row, late ? 'outdated' : listedState(row, listed), listed.listed_pull, listed);
     return true;
   };
   // A row whose entry was on main. The comparison with the checkout needs no request.
   const follow = async (row) => {
     const text = here(row.thing);
-    if (row.state !== 'replaced' && row.listed_hash && text !== undefined && hashOf(row.thing, text) === row.listed_hash) return undefined;
+    const near = text === undefined ? undefined : readSimpleEntry(text);
+    if (row.state !== 'replaced' && row.listed_pull && near?.hidden && near.collection === row.listed_collection) return undefined;
     const main = await onMain(row.thing);
-    // The email address has no more use.
     if (!main.exists) return report(row, 'removed');
-    if (main.hash === undefined) return undefined;
-    const same = main.hash !== null && main.hash === row.listed_hash;
-    if (row.state === 'replaced') return same ? report(row, listedState(row, main.hash)) : undefined;
-    return same ? undefined : report(row, 'replaced');
+    if (!main.entry) return undefined;
+    const listed = await listingOf(row, main);
+    if (listed === undefined) return undefined;
+    if (!isOwn(main, listed)) return row.state === 'replaced' ? undefined : report(row, 'replaced');
+    // Back from replaced, or a row that did not know what it listed.
+    if (row.state !== 'replaced' && row.listed_collection) return undefined;
+    return report(row, row.state === 'outdated' ? 'outdated' : listedState(row, listed), undefined, listed);
   };
 
   const steps = {
@@ -307,11 +294,12 @@ export const publishQueue = async ({ results, entries = new Map(), worker, githu
         await github.deleteBranch(branch);
         return report(row, 'removed');
       }
-      if (main.hash === undefined) return undefined;
-      // Only the very entry that a pull request of this row put there. A maintainer can have corrected it, or added
+      if (!main.entry) return undefined;
+      // Only the entry that a pull request of this row put there. A maintainer can have changed its address, or added
       // another one by hand, and the owner of this row did not ask to remove that.
-      const proof = row.listed_pull && row.listed_hash ? { listed_pull: row.listed_pull, listed_hash: row.listed_hash } : await listedBy(row, await addsOf(row), main);
-      if (!proof || proof.listed_hash !== main.hash) {
+      const listed = await listingOf(row, main);
+      if (listed === undefined) return undefined;
+      if (!isOwn(main, listed)) {
         await close(row.thing, branch);
         return report(row, 'replaced');
       }
@@ -320,11 +308,11 @@ export const publishQueue = async ({ results, entries = new Map(), worker, githu
         if (state !== 'closed') return undefined;
         // A maintainer said no, or the entry came back after a merge. The owner sees the pull request and can ask again.
         await github.deleteBranch(branch);
-        return report(row, listedState(row, main.hash), row.pull, proof);
+        return report(row, listedState(row, listed), row.pull, listed);
       }
       const number = (await github.pullsOf(branch, row.changed))[0]?.number
         ?? await propose({ branch, thing: row.thing, title: `Remove Thing ${row.thing}`, body: REMOVE, was: main.text });
-      return number && report(row, 'removing', number, proof);
+      return number && report(row, 'removing', number, listed);
     },
     review: async (row) => {
       const { merged_at: merged, state, head } = await github.pull(row.pull);
@@ -332,13 +320,15 @@ export const publishQueue = async ({ results, entries = new Map(), worker, githu
       if (!merged) await report(row, 'refused', row.pull);
       else {
         const main = await onMain(row.thing);
-        if (main.exists && main.hash === undefined) return;
-        const text = (await github.file(row.thing, head.sha))?.text ?? '';
-        const proof = (main.exists && await listedBy(row, [{ number: row.pull, sha: head.sha, merged }], main))
-          || { listed_pull: row.pull, listed_hash: hashOf(row.thing, text) ?? sha256(text) };
+        if (main.exists && !main.entry) return;
         // When the entry is gone again already, the next run ends the row.
-        const same = !main.exists || proof.listed_hash === main.hash;
-        await report(row, same ? listedState(row, proof.listed_hash) : 'replaced', row.pull, proof);
+        if (!main.exists) await report(row, 'listed', row.pull, { listed_pull: row.pull });
+        else {
+          const listed = await listingOf(row, main, [{ number: row.pull, sha: head.sha, merged }]);
+          if (listed === undefined) return;
+          const own = isOwn(main, listed);
+          await report(row, own ? listedState(row, listed) : 'replaced', row.pull, own ? listed : {});
+        }
       }
       await github.deleteBranch(addBranch(row.thing));
     },
@@ -372,10 +362,10 @@ export const publishQueue = async ({ results, entries = new Map(), worker, githu
       const { status } = result;
       // Its pull request passed a check before, so a store that is silent today does not hold it back.
       if (status === 'unreachable' && !known) {
+        // A second run on the same day does not count, so it cannot refuse the row either.
+        if (row.silent > 0 && dayOf(row.changed) === dayOf(now)) return undefined;
         const silent = row.silent + 1;
-        if (silent >= SILENT_DAYS) return report(row, 'refused');
-        // A second run on the same day does not count.
-        return row.silent > 0 && dayOf(row.changed) === dayOf(now) ? undefined : report(row, 'waiting', undefined, { silent });
+        return silent >= SILENT_DAYS ? report(row, 'refused') : report(row, 'waiting', undefined, { silent });
       }
       if (status === 'invalid' || (await onMain(row.thing)).exists) {
         await closeAdd(row.thing);
