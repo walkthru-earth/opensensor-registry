@@ -47,7 +47,7 @@ export const sign = async (now: number, change: object = {}, header: object = {}
   return `${body}.${b64(await crypto.subtle.sign('RSASSA-PKCS1-v1_5', privateKey, new TextEncoder().encode(body)))}`;
 };
 
-export const noKeys = (): Keys => ({ list: [], at: 0 });
+export const noKeys = (): Keys => ({ list: [], at: 0, tried: 0 });
 export const PASS = { success: true, hostname: HOST, action: 'register' };
 export const net = (challenge: any = PASS, keys: any[] = [jwk]) => {
   const calls: { url: string; body: any; redirect?: string }[] = [];

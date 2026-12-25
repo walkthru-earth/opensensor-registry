@@ -632,7 +632,7 @@ test('the jobs that can sign in run no package and no check, and the settings th
   assert.deepEqual(loads('scripts/lib/intake.mjs'), ['./spec.mjs', './text.mjs']);
   assert.deepEqual([loads('scripts/lib/spec.mjs'), loads('scripts/lib/text.mjs')], [[], []]);
   assert.doesNotMatch(read('scripts/lib/intake.mjs'), /import\(/);
-  assert.equal(read('scripts/intake.mjs').split('import(').length, 3);
+  assert.equal(read('scripts/intake.mjs').split('import(').length, 4);
   assert.match(read('scripts/intake.mjs'), /if \(command === 'check'\) \{\n[^\n]*import\('\.\/lib\/intake-check\.mjs'\), import\('\.\/lib\/spec\.mjs'\)/);
   assert.ok(YAML.parse(read('.github/workflows/validate.yml')).on.pull_request.types.includes('edited'));
   // The last rule that matches a path wins, and one without an owner frees it.
@@ -676,7 +676,7 @@ test('no backup and no key is in the repository, and git ignores one that is put
 test('the store plan is kept out of the checkout and uploaded from where it was put', () => {
   const { jobs } = YAML.parse(readFileSync(join(ROOT, '.github/workflows/daily.yml'), 'utf8'));
   const downloads = Object.values(jobs).flatMap(({ steps }) => steps).filter((s) => s.uses?.startsWith('actions/download-artifact@'));
-  assert.deepEqual(downloads.map((s) => s.with), ['store-plan', 'intake-queue', 'intake-result']
+  assert.deepEqual(downloads.map((s) => s.with), ['store-plan', 'intake-queue', 'intake-result', 'intake-entries']
     .map((name) => ({ name, path: `\${{ runner.temp }}/${name}` })), 'nothing is downloaded into the checkout');
   const { steps } = jobs.store;
   assert.ok(steps.includes(downloads[0]));

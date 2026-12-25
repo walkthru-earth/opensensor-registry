@@ -1,12 +1,20 @@
 // Runs the checks of this registry on the waiting registrations, docs/intake.md. This is the part of the intake that
 // reads documents from outside, so daily.yml runs it in a job that cannot sign in anywhere.
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { checkThings } from './collection.mjs';
-import { readEntry } from './entry.mjs';
-import { UUID, entryText } from './intake.mjs';
+import { entryNames, readEntry } from './entry.mjs';
+import { UUID, entryHash, entryText, sha256 } from './intake.mjs';
 import { say } from './text.mjs';
+
+// Reads the entries of a checkout with the parser of the entry check, for the job that opens the pull requests, which has
+// no parser. It runs before any document from outside is read. An entry that is not valid is left out.
+export const entriesOf = (folder) => ({
+  entries: entryNames(folder).map((name) => readEntry(folder, name)).filter(({ entry }) => entry).map(({ name, id, entry }) => ({
+    thing: id, file: sha256(readFileSync(join(folder, name), 'utf8')), entry: entry.contact_private ? entryHash(entry) : null,
+  })),
+});
 
 // Enough for each row of a full queue to use all of its time, so no row is called silent without a try. The job in
 // daily.yml has more.

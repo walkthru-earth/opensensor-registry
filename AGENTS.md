@@ -95,7 +95,8 @@ Rules that hold in every repo.
   answer depend on it. Notes stay out of artifacts too. A backup or a key file never lies
   in a repository folder.
 - What the intake tells an owner follows what is on main. Only the daily job ends a row,
-  and it removes only an entry that a pull request of the same row listed.
+  and it opens a removal only for an entry with the very values a pull request of the same
+  row put on main. Entries are read by the parser of the entry check, in `intake-check`.
 - The intake Worker holds no GitHub credential and never fetches a submitted address.
   Its rules in `intake/src/check.ts` follow `schema/entry.schema.json`, and tests compare
   them and `intake/registration.schema.json`. A new consent text needs a new version in

@@ -191,7 +191,7 @@ test('no answer depends on whether a sent contact is the stored one', async () =
     ['refused', undefined, [202, { thing: THING, state: 'waiting', pull_url: null }]],
     ['review', 7, [409, { error: 'in_review' }]],
     ['listed', 7, [409, { error: 'in_review' }]],
-    ['removing', 7, [409, { error: 'in_review' }]],
+    ...['outdated', 'replaced', 'removing'].map((state): [string, any, [number, any]] => [state, 7, [409, { error: 'in_review' }]]),
   ];
   for (const [state, pull, wanted] of states) {
     for (const body of [good, hashed()]) {
@@ -218,7 +218,7 @@ test('two requests at once cannot take the row of another receipt', async () => 
     hook.afterRead = () => {
       hook.afterRead = undefined;
       db.exec('DELETE FROM registration');
-      db.prepare("INSERT INTO registration VALUES (?, 'u', 'other@example.org', NULL, 'v', 'other', 'waiting', NULL, NULL, 'v', ?, ?)").run(THING, NOW, NOW);
+      db.prepare("INSERT INTO registration VALUES (?, 'u', 'other@example.org', NULL, 'v', 'other', 'waiting', NULL, NULL, NULL, 0, 'v', ?, ?)").run(THING, NOW, NOW);
     };
     assert.ok((await send(env, request))[0] >= 400);
     const { receipt, contact, state } = db.prepare('SELECT * FROM registration').get() as any;
@@ -313,7 +313,7 @@ test('a refused Thing can be sent again', async () => {
 
 const fill = (db: any, n: number) => {
   for (let i = 0; i < n; i += 1) {
-    db.prepare("INSERT INTO registration VALUES (?, 'u', 'c', NULL, 'v', 'r', 'waiting', NULL, NULL, 'v', ?, ?)").run(`${String(i).padStart(8, '0')}-0000-4000-8000-000000000000`, NOW, NOW);
+    db.prepare("INSERT INTO registration VALUES (?, 'u', 'c', NULL, 'v', 'r', 'waiting', NULL, NULL, NULL, 0, 'v', ?, ?)").run(`${String(i).padStart(8, '0')}-0000-4000-8000-000000000000`, NOW, NOW);
   }
 };
 test('the queue has a limit, and a waiting row can still be corrected when it is full', async () => {
@@ -399,6 +399,30 @@ test('the keys of GitHub are kept for a short time, and an unknown key id asks a
   assert.equal(await ask(NOW + 640, { kid: 'k1' }, rotated.fetcher), 401);
 });
 
+test('an answer without a usable key is not kept, and failed questions keep the limit too', async () => {
+  const { env } = setup();
+  const good = JSON.stringify({ keys: [jwk] });
+  for (const body of ['{}', '{"keys":null}', '{"keys":{}}', '{"keys":[]}', '{"keys":[null,{"kid":"k1","kty":"EC"},{"kid":"k1","kty":"RSA"}]}', '[]', 'null', 'x', undefined]) {
+    const keys = noKeys();
+    let calls = 0;
+    let answer = body;
+    const fetcher = (async () => {
+      calls += 1;
+      return new Response(answer ?? good, { status: answer === undefined ? 503 : 200 });
+    }) as typeof fetch;
+    const ask = async (now: number) => (await send(env, job(await sign(now)), fetcher, now, keys))[0];
+    assert.deepEqual([await ask(NOW), await ask(NOW + 1), await ask(NOW + 29), calls], [401, 401, 401, 1], body);
+    assert.deepEqual([keys.list, keys.at], [[], 0]);
+    // GitHub answers well again, and the same running copy of the Worker goes on.
+    answer = good;
+    assert.deepEqual([await ask(NOW + 30), calls], [200, 2], body);
+    // Good keys survive an odd answer, but not their time.
+    answer = '{}';
+    assert.deepEqual([await ask(NOW + 100), calls], [200, 2]);
+    assert.deepEqual([await ask(NOW + 30 + 600), await ask(NOW + 30 + 601), calls], [401, 401, 3]);
+  }
+});
+
 test('the keys come only from GitHub itself, never through a redirect', async () => {
   const { env } = setup();
   const { calls, fetcher } = net();
@@ -431,7 +455,7 @@ test('the job reads all rows in pages, and never a contact or a receipt', async 
   const first = (await send(env, job(await sign(NOW))))[1].registrations;
   const second = (await send(env, job(await sign(NOW), undefined, `?after=${first.at(-1).thing}`)))[1].registrations;
   assert.deepEqual([first.length, second.length], [200, 51]);
-  assert.deepEqual(Object.keys(second.at(-1)).sort(), ['changed', 'collection', 'created', 'listed_pull', 'notes', 'pull', 'state', 'thing', 'version']);
+  assert.deepEqual(Object.keys(second.at(-1)).sort(), ['changed', 'collection', 'created', 'listed_hash', 'listed_pull', 'notes', 'pull', 'silent', 'state', 'thing', 'version']);
   assert.equal(second.at(-1).thing, THING);
   // The next page starts after the last row of this one, so a page without an order could leave rows out.
   assert.match(asked.at(-1)!, /WHERE thing > \? ORDER BY thing LIMIT 200$/);
@@ -449,9 +473,22 @@ test('a report counts only for the version and the state the job read', async ()
   assert.deepEqual(await report(env, db, 'waiting'), { applied: true }, 'the store answered and there was no room');
   assert.deepEqual(await report(env, db, 'review', 7), { applied: true });
   for (const body of [{ thing: THING, version, state: 'other' }, { thing: THING, version, state: 'toString' }, { thing: 'x', version, state: 'review' },
-    { thing: THING, version, state: 'review', pull: '7' }, { thing: THING, version, state: 'review', pull: 1e9 + 1 }, { thing: THING, version, state: 'listed', listed_pull: '7' }, { thing: THING, state: 'review' }, []]) {
+    { thing: THING, version, state: 'review', pull: '7' }, { thing: THING, version, state: 'review', pull: 1e9 + 1 }, { thing: THING, version, state: 'listed', listed_pull: '7' }, { thing: THING, version, state: 'listed', listed_hash: 'x' }, { thing: THING, version, state: 'waiting', silent: '1' }, { thing: THING, state: 'review' }, []]) {
     assert.deepEqual(await send(env, job(await sign(NOW), body)), [400, { error: 'input' }]);
   }
+});
+
+test('the days a store is silent are kept with the row, and a good answer or a new registration clears them', async () => {
+  const { db, env } = setup();
+  await send(env, post(good));
+  const say = async (body: object) => {
+    const { version } = db.prepare('SELECT version FROM registration').get() as any;
+    await send(env, job(await sign(NOW), { thing: THING, version, state: 'waiting', ...body }));
+    return (db.prepare('SELECT silent FROM registration').get() as any).silent;
+  };
+  assert.deepEqual([await say({ silent: 3 }), await say({}), await say({ silent: 5 })], [3, 0, 5]);
+  await send(env, post(good));
+  assert.equal((db.prepare('SELECT silent FROM registration').get() as any).silent, 0);
 });
 
 test('the owner follows the state and removes the Thing with the receipt', async () => {
@@ -479,7 +516,7 @@ test('the owner follows the state and removes the Thing with the receipt', async
 });
 
 test('a Thing that is taken back never shows as removed before the daily job looked at main', async () => {
-  for (const state of ['waiting', 'refused', 'review', 'listed']) {
+  for (const state of ['waiting', 'refused', 'review', 'listed', 'outdated', 'replaced']) {
     const { db, env } = setup();
     await send(env, post(good));
     db.prepare('UPDATE registration SET state = ?').run(state);

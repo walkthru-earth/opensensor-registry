@@ -3,4 +3,4 @@
 // Rows that wait for the daily job, also those their owner took back before they were listed.
 export const MAX_WAITING = 100;
 // The states that may hold an email address. In every other state it is NULL.
-export const WITH_CONTACT = ['waiting', 'review', 'listed'];
+export const WITH_CONTACT = ['waiting', 'review', 'listed', 'outdated'];

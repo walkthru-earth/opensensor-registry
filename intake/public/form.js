@@ -4,10 +4,12 @@ const API = '/v1/registrations';
 const RECEIPT = /^osr_[A-Za-z0-9_-]{43}$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const STATES = {
-  waiting: 'Received. The daily job checks your Thing within about a day. If your store does not answer for 14 days, it is refused and you can send it again.',
+  waiting: 'Received. The daily job checks your Thing within about a day. If your store does not answer on 14 days in a row, it is refused and you can send it again.',
   review: 'Your Thing passed the check. A maintainer looks at it now.',
   listed: 'Your Thing is listed. A new one is on the network page after the next daily run.',
-  refused: 'Not accepted, and your email address is deleted. The collection.json did not pass the check, or your store did not answer for 14 days, or a maintainer said no, or the Thing is already listed. You can correct it and send it again.',
+  outdated: 'Your Thing is listed, but not with what you sent last. Remove it and send it again if you want to change it.',
+  replaced: 'The Thing is listed with an entry that is not the one of this registration, so your receipt cannot remove it. Your email address is deleted. Ask a maintainer at the address above.',
+  refused: 'Not accepted, and your email address is deleted. The collection.json did not pass the check, or your store did not answer on 14 days, or a maintainer said no, or the Thing is already listed. You can correct it and send it again.',
   removing: 'You asked for removal, and your email address is deleted. The daily job ends your registration. If the Thing is listed, a maintainer takes it out first.',
 };
 const ERRORS = {
