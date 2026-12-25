@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Worker } from 'node:worker_threads';
 import { Unreachable, fetchDocument } from './fetch.mjs';
-import { checkStore } from './store.mjs';
+import { checkStore, notChecked } from './store.mjs';
 
 // A check can take the square of the length of a list, so a document of 1 MiB could run for hours. The largest known
 // Collection has about 1500 values, and 50 in its longest list. A document that stays under these numbers and is still
@@ -89,6 +89,15 @@ const checkDocument = async (id, url, doc, spec, ms) => {
   }
 };
 
+// A fault of the check itself is ours and never marks the Thing.
+const storeOf = async (store, url, spec, options, collection) => {
+  try {
+    return await store(url, spec, { deadline: options?.deadline, thumbnail: collection.assets?.thumbnail?.href });
+  } catch (e) {
+    return notChecked(e.message);
+  }
+};
+
 const readThing = async ({ name, id, entry, errors }, spec, options) => {
   const result = { name, id, url: entry?.collection, status: 'invalid', errors: [...errors] };
   if (errors.length > 0) return result;
@@ -111,8 +120,8 @@ const readThing = async ({ name, id, entry, errors }, spec, options) => {
   // The deeper check of the store, its File Items and Parquet files. The pull request check and the daily build use it.
   // It has its own process and time limit. options.store is false in the intake, and a stand in in most tests.
   const store = options?.store ?? checkStore;
-  const { status, errors: broken, warnings } = store ? await store(entry.collection, spec, { deadline: options?.deadline }) : { status: 'valid', errors: [], warnings: [] };
-  const checked = { ...result, status, errors: broken, warnings };
+  const { status, errors: broken, warnings, complete } = store ? await storeOf(store, entry.collection, spec, options, collection) : { status: 'valid', errors: [], warnings: [] };
+  const checked = { ...result, status, errors: broken, warnings, storeChecked: complete === true };
   return status === 'valid' ? { ...checked, collection, facts, notes } : checked;
 };
 
@@ -136,8 +145,8 @@ export const PARALLEL = 8;
 // Checks all entries, a few at a time. No read of a Collection goes on after the budget. The checks of one read just
 // before that can still add ms and stacMs of CHECK_LIMITS. A check of a store that runs at that time ends within graceMs
 // of STORE_LIMITS, and none starts later. A Collection not read in time makes its Thing unreachable for this run, and
-// like any failing Thing it keeps its history and stays linked. A store not checked in time is a warning. shuffle is a text such as the day. It gives another order for
-// each value, so the same slow stores cannot take the time of the same others every day.
+// like any failing Thing it keeps its history and stays linked. A store not checked in time is a warning.
+// shuffle is a text such as the day. It gives another order for each value, so the same slow stores cannot take the time of the same others every day.
 export const checkThings = async (entries, spec, { budgetMs = BUDGET_MS, shuffle, ...options } = {}) => {
   const deadline = Date.now() + budgetMs;
   const results = [];

@@ -123,33 +123,52 @@ data files, each with its File Item and Parquet footer. Its
 [RULES.md](https://github.com/walkthru-earth/opensensor-validator/blob/main/RULES.md)
 explains each rule id.
 
-| Rule | Meaning | Effect here |
+A Thing is marked only for what its board wrote, which is `collection.json` with its two
+guides, the File Items and the Parquet files. A finding about anything else is at most a
+warning, whatever its rule. That holds for the root, year and month Catalogs with their
+guides and for `items.parquet`, which the catalog host writes later, for the thumbnail,
+and for a listing. A month Catalog that links a File Item which is gone is an error, since
+the missing document is one of the board.
+
+| Rule | Reason | Effect here |
 | --- | --- | --- |
-| `OST-FIL-001` | The thumbnail that the Collection names is not in the store | A warning |
-| `OST-LNK-002` | A File Item is not linked by its month Catalog | A warning |
-| `OST-CRL-001` | A document or a file could not be read, such as by an HTTP 403, 429 or 500 | `unreachable` |
-| `OST-CRL-002`, `OST-CRL-008` | A limit stopped the check, or one file is beyond a limit | A warning, so a good store that grows stays listed |
-| `OST-CRL-009` | There is no data file that the check can find | A warning |
-| `OST-CRL-010`, `OST-CRL-011` | The check met a value or a file it cannot handle | `unreachable` |
-| `OST-PQT-015` | A file names another board template than the Collection | Not shown |
-| Any other with severity error | | `invalid` |
+| `OST-FIL-001` | No thumbnail in the store. The host draws it, and it is optional | A warning |
+| `OST-LNK-002` | A month Catalog does not link a File Item yet. The host writes it | A warning |
+| `OST-LNK-004` | The root Catalog does not link the Thing. The host writes it | A warning |
+| `OST-CRL-001` | A read failed, such as by an HTTP 403, 429 or 500 | `unreachable` for a document of the board, otherwise a warning |
+| `OST-CRL-002` | A limit of ours stopped the check. A good store that grows can meet it | A warning |
+| `OST-CRL-008` | Something is beyond a limit of the validator, which says nothing bad about it | A warning |
+| `OST-CRL-009` | No data file was found. The Thing can be new | A warning |
+| `OST-CRL-010` | A gap in the validator, not a fault of the store | A warning |
+| `OST-CRL-011` | A symbolic link or a special file, only in a local folder | A warning |
+| `OST-PQT-015` | A file names another board template than the Collection, which is right after an update | Not shown |
+| Any other with severity error | The board wrote it wrongly | `invalid`, and a warning when it is not about a document of the board |
 | Any other with severity warning | | A warning |
 
-A warning is shown and never marks a Thing. The table in `scripts/lib/store.mjs` sets this.
+A warning never starts the 30 days after which a Thing leaves the Catalog. The check of the
+store gives `unreachable` only when a document of the board could not be read. The table in
+`scripts/lib/store.mjs` sets this.
 
 - One Thing costs about 60 requests and 0.5 MB, measured on two Things with 24 files each
   in one month. Each file costs two requests and each further month three.
 - The daily check reads the newest files only. It covers about 6 hours of a Thing that
   writes a file every 15 minutes, and an older file is not checked again.
+- A listing of more than 20,000 names is given up, so the cost does not grow with it. The
+  year and month Catalogs then lead to the newest files they link. When those Catalogs are
+  more than two days behind the Collection, the store counts as not checked in full.
 - The check runs in a process of its own. It starts no read after 60 seconds or 64 MiB, and
-  gives a warning then. A process that still runs after 90 seconds is stopped and the Thing is
-  `unreachable`. When it crashes the Thing is `invalid`. The others go on.
+  a process that still runs after 90 seconds is stopped.
+- A limit, a crash or a report that cannot be read is no fault of the store. The Thing keeps
+  what its Collection gave, with a warning that the store was not checked. `store_checked`
+  in `index.json` says when it last was.
+- Both commands first run the validator once on a small good store from its own tests. When
+  that fails they stop before they read any Thing.
 - In the worst case one Thing takes 234 seconds. That is 64 for three tries to read the
   Collection, 80 for its checks and 90 for its store. So at least 16 Things get every check in
   the 10 minutes, eight at a time and two after each other. At about 15 seconds for one
   Thing, as measured on two, about 320 fit.
-- A store whose turn comes after the 10 minutes is not checked in that run. Its Thing gets a
-  warning and stays `valid`, since its Collection was good.
+- A store whose turn comes after the 10 minutes is not checked in that run, which is a
+  warning too.
 
 Run the same check yourself with Node.js 22 or newer and git.
 
@@ -184,6 +203,7 @@ stale.
 | `status` | `valid`, `invalid` when a rule is broken, `unreachable` when the store gave no good answer |
 | `errors`, `last_checked` | What is wrong, at most 5 lines, and when the check ran. `npm run validate` shows more |
 | `warnings` | What the check of the store found that does not mark the Thing, at most 5 lines |
+| `store_checked` | When the newest files of the store were last all found and read, whatever was wrong with them, or `null`. A new address starts again |
 | `title`, `mobility`, `bbox`, `temporal`, `updated` | As in the Collection, with the title cut at 200 characters. `temporal` is start and end, and the end is `null` while it runs |
 | `grid_code` | `H3-` and the cell of a fixed Thing. The Collection does not name the cell, so it comes from the bbox, and only when the bbox is exactly that of one cell. Otherwise `null` |
 

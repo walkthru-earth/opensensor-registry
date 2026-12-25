@@ -14,6 +14,7 @@ import { checkThings } from './lib/collection.mjs';
 import { changedNames, entryNames, readEntry } from './lib/entry.mjs';
 import { authorOf, mixErrors, ownershipErrors, pathErrors } from './lib/ownership.mjs';
 import { ROOT, loadSpec } from './lib/spec.mjs';
+import { selfTest } from './lib/store.mjs';
 import { complain, say } from './lib/text.mjs';
 
 const from = process.env.INIT_CWD ?? process.cwd();
@@ -66,6 +67,7 @@ try {
 }
 let failed = 0;
 const spec = chosen.entries.length > 0 ? await loadSpec() : undefined;
+if (spec) await selfTest(spec);
 for (const error of chosen.refused ?? []) {
   failed += 1;
   say(`refused ${error}`);

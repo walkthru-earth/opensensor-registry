@@ -123,11 +123,16 @@ and Parquet files of a store. The pull request check and the daily build both us
   Thing. README has the same table for owners.
 - The validator runs in a process of its own for each Thing, with limits on time, memory
   and output. Keep it so, since it reads hostile files.
+- That process has an empty working folder of its own, and the pinned checkouts are read only
+  for it by convention.
+- A Thing is marked only for what its board wrote. `writerOf` tells that by the path of a
+  finding. A fault on our side is a warning, never a mark.
 
 ## Later work
 
 Not built, on purpose.
 
+- A listing of a store by month, newest first. It needs a change in opensensor-validator.
 - Group the children in sub Catalogs at 20 Things or more, as PORTO-CORE-078 of the
   Portolan specification asks. A moving Thing has no cell and no Collection names a
   country, so the grouping needs a decision first.
