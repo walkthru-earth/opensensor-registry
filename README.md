@@ -140,7 +140,7 @@ plain file name that ends in `.png`, `.jpg`, `.jpeg` or `.webp`, in lower case.
 | `OST-LNK-001` | A Catalog links a document that is gone or not written yet. The stale document is the one of the host | A warning |
 | `OST-LNK-002` | A month Catalog does not link a File Item yet. The host writes it | A warning |
 | `OST-LNK-004` | The root Catalog does not link the Thing. The host writes it | A warning |
-| `OST-CRL-001` | A read failed, such as by an HTTP 403, 429 or 500 | `unreachable` for a document of the board, otherwise a warning |
+| `OST-CRL-001` | A read failed, such as by an HTTP 403, 429 or 500 | `unreachable` for a document of the board when no File Item was read with its Parquet file, otherwise a warning |
 | `OST-CRL-002` | A limit of ours stopped the check. A good store that grows can meet it | A warning |
 | `OST-CRL-008` | Something is beyond a limit of the validator, which says nothing bad about it | A warning |
 | `OST-CRL-009` | No data file was found. The Thing can be new | A warning |
@@ -151,7 +151,10 @@ plain file name that ends in `.png`, `.jpg`, `.jpeg` or `.webp`, in lower case.
 | Any other with severity warning | | A warning |
 
 A warning never starts the 30 days after which a Thing leaves the Catalog. The check of the
-store gives `unreachable` only when a document of the board could not be read. The table in
+store gives `unreachable` only when the Collection could not be read, or when a document of the
+board could not be read and none of the newest File Items was read together with its Parquet
+file. When one was, the store counts as not checked in full and the Thing is not marked, since
+some stores answer 403 for a file that its owner deleted. The table in
 `scripts/lib/store.mjs` sets this.
 
 - One Thing costs about 60 requests and 0.5 MB, measured on two Things with 24 files each

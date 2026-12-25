@@ -9,7 +9,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 // A Thing is marked only for what its board wrote wrongly, or when what the board wrote could not be read.
 //   error         the board wrote it wrongly. It marks the Thing as invalid
-//   unreachable   a document of the board could not be read. It marks the Thing like a store that does not answer
+//   unreachable   a document of the board could not be read. It marks the Thing like a store that does not answer, but
+//                 only when no File Item was read together with its Parquet file. Otherwise it is a warning
 //   warning       it is shown and never marks the Thing
 //   info          it is not shown
 // A rule that is not here keeps the severity of the validator.
@@ -18,7 +19,7 @@ export const POLICY = {
   'OST-LNK-001': 'warning', // A Catalog links a document that is gone. The host has not written it since, or not yet
   'OST-LNK-002': 'warning', // The month Catalog does not link a File Item. The host has not written it since the upload
   'OST-LNK-004': 'warning', // The root Catalog does not link a Thing. The host writes the root
-  'OST-CRL-001': 'unreachable', // A read failed, such as by an HTTP 403, 429 or 500. It counts for a board document only
+  'OST-CRL-001': 'unreachable', // A read failed, such as by an HTTP 403, 429 or 500. Some stores say 403 for a deleted file
   'OST-CRL-002': 'warning', // A limit of ours stopped the run. A good store that grows can meet it
   'OST-CRL-008': 'warning', // Something is beyond a limit of the validator, which says nothing bad about it
   'OST-CRL-009': 'warning', // No data file was found. A new Thing, or no Catalog and no listing yet
@@ -62,6 +63,17 @@ const missed = ({ rule, path, expected, actual }, { thumbnail, listing }) => {
   return NOT_READ.includes(rule) && writerOf(path, thumbnail) !== 'thumbnail';
 };
 
+// How many File Items were read together with their Parquet file. The report counts the Parquet files that were read, so
+// those with no File Item that was read are taken off.
+const NO_ITEM = { json: ['OST-CRL-001', 'OST-CRL-008', 'OST-DOC-001'], parquet: ['OST-PAR-002', 'OST-PAR-003'] };
+const NO_DATA = ['OST-CRL-001', 'OST-CRL-008'];
+const pairsOf = (findings, counts) => {
+  const stems = (end, rules) => new Set(findings.filter(({ rule, path }) => rules.includes(rule) && path.endsWith(`.${end}`) && writerOf(path) === 'board')
+    .map(({ path }) => path.slice(0, -end.length - 1)));
+  const alone = stems('json', NO_ITEM.json).union(stems('parquet', NO_ITEM.parquet)).difference(stems('parquet', NO_DATA));
+  return counts.data_files - alone.size;
+};
+
 // A report of the validator in a few entries, one for each rule and writer, with how often and the first place.
 // The report leaves findings out above 1000 of one rule, and those count for the first entry of the rule.
 export const summaryOf = ({ findings, findings_left_out: more = {}, counts, listing }, RULES, thumbnail) => {
@@ -74,19 +86,20 @@ export const summaryOf = ({ findings, findings_left_out: more = {}, counts, list
     else rules.set(key, { rule, writer, severity, title: RULES.get(rule)?.title, count: 1, path, message });
   }
   for (const [rule, count] of Object.entries(more)) [...rules.values()].find((r) => r.rule === rule).count += count;
-  return { rules: [...rules.values()], complete: counts.data_files > 0 && !findings.some((f) => missed(f, { thumbnail, listing })) };
+  return { rules: [...rules.values()], pairs: pairsOf(findings, counts), complete: counts.data_files > 0 && !findings.some((f) => missed(f, { thumbnail, listing })) };
 };
 
-const levelOf = ({ rule, severity, writer }) => {
+const levelOf = ({ rule, severity, writer }, pairs) => {
   if (!SEVERITIES.includes(severity) || !WRITERS.includes(writer)) throw new Error('an entry of the report has an unknown form');
   const level = Object.hasOwn(POLICY, rule) ? POLICY[rule] : severity;
+  if (level === 'unreachable' && pairs > 0) return 'warning';
   return writer !== 'board' && ['error', 'unreachable'].includes(level) ? 'warning' : level;
 };
 
 // complete says that the newest files were found and read, whatever is wrong with them.
-export const verdictOf = ({ rules, complete }) => {
+export const verdictOf = ({ rules, pairs, complete }) => {
   if (typeof complete !== 'boolean') throw new Error('the report does not say whether it is complete');
-  const levels = rules.map((r) => ({ ...r, level: levelOf(r) }));
+  const levels = rules.map((r) => ({ ...r, level: levelOf(r, pairs) }));
   const lines = (level) => levels.filter((f) => f.level === level)
     .map(({ rule, title, count, path, message }) => `${rule} ${title}, ${count} found, first ${path || 'the store'}, ${message}`.slice(0, MAX_TEXT));
   const [broken, unread] = [lines('error'), lines('unreachable')];

@@ -170,7 +170,10 @@ test('a dead link to a File Item is a warning, and without a listing the store w
   assert.ok(ids(closed.warnings).includes('OST-LNK-001'));
 });
 
-test('a read that fails marks the Thing only for a document of the board, and never as invalid', async () => {
+const finding = (rule, change) => ({ rule, severity: 'error', path: 'collection.json', message: 'text', ...change });
+const verdict = (findings, counts = { data_files: 1 }) => verdictOf(summaryOf({ findings, counts }, real.RULES, './thumbnail.png'));
+
+test('one read that fails never marks the Thing while a File Item and its data file were read', async () => {
   const root = storeWith(updated);
   const { asked } = await readsOf({ root });
   const { asked: closed } = await readsOf({ root, listing: false });
@@ -182,12 +185,55 @@ test('a read that fails marks the Thing only for a document of the board, and ne
       for (const listing of [true, false]) {
         const result = await readsOf({ root, listing, busy: { [path]: status } });
         const board = /^(README|AGENTS)\.md$|day=/.test(path);
-        assert.equal(result.status, board ? 'unreachable' : 'valid', `${status} ${path} ${listing}`);
+        assert.deepEqual([result.status, result.errors], ['valid', []], `${status} ${path} ${listing}`);
         if (board) assert.equal(result.complete, false);
         if (path === 'thumbnail.png') assert.equal(result.complete, true);
       }
     }
   }
+});
+
+test('a store is unreachable when no File Item was read together with its data file', async () => {
+  const root = storeWith(updated);
+  const { asked } = await readsOf({ root });
+  const files = [...new Set(asked)].map((path) => path.replace(/^thing=[^/]*\//, '')).filter((path) => path.includes('/day='));
+  const [items, data] = ['.json', '.parquet'].map((end) => files.filter((path) => path.endsWith(end)).sort());
+  assert.deepEqual([items.length, data.length], [3, 3]);
+  for (const listing of [true, false]) {
+    for (const status of [403, 503]) {
+      const check = (paths) => readsOf({ root, listing, busy: Object.fromEntries(paths.map((path) => [path, status])) });
+      // The Collection is there each time. The last one has a File Item and a data file, but not of the same name.
+      for (const refused of [[...items, ...data], data, items, [items[0], items[1], data[2]]]) {
+        const { status: result, errors, complete } = await check(refused);
+        assert.deepEqual([result, ids(errors), complete], ['unreachable', ['OST-CRL-001'], false], refused.join());
+      }
+      for (const refused of [[items[2]], [items[0], data[1]], [...data.slice(1), items[1]]]) {
+        const { status: result, errors, warnings, complete } = await check(refused);
+        assert.deepEqual([result, errors, complete, warnings[0]], ['valid', [], false, 'the store was not checked in full'], refused.join());
+        assert.ok(ids(warnings).includes('OST-CRL-001'));
+      }
+    }
+  }
+  // An owner deleted the newest File Item in a store that answers 403 for a missing file.
+  const deleted = await readsOf({ root: storeWith((at) => { without(`${ITEM}.json`, `${ITEM}.parquet`)(at); updated(at); }), listing: false, missing: 403 });
+  assert.deepEqual([deleted.status, deleted.errors, deleted.complete], ['valid', [], false]);
+});
+
+test('of 24 files one that cannot be read is a warning, and all of them are not', () => {
+  const day = (n, end) => `${MONTH}/day=23/data_${String(n).padStart(4, '0')}.${end}`;
+  const refused = (many, end) => Array.from({ length: many }, (_, n) => finding('OST-CRL-001', { path: day(n, end) }));
+  const status = (findings, items, data_files) => verdict(findings, { items, data_files }).status;
+  assert.equal(status(refused(1, 'json'), 23, 24), 'valid');
+  assert.equal(status(refused(1, 'parquet'), 24, 23), 'valid');
+  assert.equal(status(refused(23, 'json'), 1, 24), 'valid');
+  assert.equal(status(refused(24, 'json'), 0, 24), 'unreachable');
+  assert.equal(status(refused(24, 'parquet'), 24, 0), 'unreachable');
+  assert.equal(status([...refused(24, 'json'), ...refused(24, 'parquet')], 0, 0), 'unreachable');
+  // A data file that needs no File Item is no pair, and a File Item that is too large was not read.
+  assert.equal(status([finding('OST-PAR-003', { severity: 'info', path: day(9, 'parquet') }), ...refused(1, 'json')], 0, 2), 'unreachable');
+  assert.equal(status([finding('OST-CRL-008', { path: day(9, 'json') }), ...refused(1, 'json')], 0, 2), 'unreachable');
+  // Damage in what was read still marks the Thing.
+  assert.equal(status([...refused(1, 'json'), finding('OST-ITM-005', { path: day(5, 'json') })], 23, 24), 'invalid');
 });
 
 test('the default check of a Thing runs the validator in its own process on the store of the entry', async () => {
@@ -231,9 +277,6 @@ test('a run that a limit cuts short says that the store was not checked and mark
     assert.ok(ids(warnings).includes('OST-CRL-002'));
   }
 });
-
-const finding = (rule, change) => ({ rule, severity: 'error', path: 'collection.json', message: 'text', ...change });
-const verdict = (findings, counts = { data_files: 1 }) => verdictOf(summaryOf({ findings, counts }, real.RULES, './thumbnail.png'));
 
 test('a gap in the validator is a warning, and an unknown rule keeps its severity', () => {
   const gap = verdict([finding('OST-CRL-010')]);
