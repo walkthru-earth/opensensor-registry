@@ -132,7 +132,8 @@ and Parquet files of a store. The pull request check and the daily build both us
 
 Not built, on purpose.
 
-- A listing of a store by month, newest first. It needs a change in opensensor-validator.
+- A check of a store that starts from its newest month. It needs a change in
+  opensensor-validator, which now reads every month first.
 - Group the children in sub Catalogs at 20 Things or more, as PORTO-CORE-078 of the
   Portolan specification asks. A moving Thing has no cell and no Collection names a
   country, so the grouping needs a decision first.

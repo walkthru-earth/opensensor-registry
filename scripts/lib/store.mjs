@@ -15,6 +15,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 // A rule that is not here keeps the severity of the validator.
 export const POLICY = {
   'OST-FIL-001': 'warning', // No thumbnail in the store. The catalog host draws it, and it is optional
+  'OST-LNK-001': 'warning', // A Catalog links a document that is gone. The host has not written it since, or not yet
   'OST-LNK-002': 'warning', // The month Catalog does not link a File Item. The host has not written it since the upload
   'OST-LNK-004': 'warning', // The root Catalog does not link a Thing. The host writes the root
   'OST-CRL-001': 'unreachable', // A read failed, such as by an HTTP 403, 429 or 500. It counts for a board document only
@@ -31,16 +32,16 @@ const SEVERITIES = ['error', 'warning', 'info'];
 // document of the board can mark a Thing. All others are a warning at most, whatever the rule.
 //   board       collection.json with its README.md and AGENTS.md, the File Items and the Parquet files
 //   host        the root, year and month Catalogs with their README.md and AGENTS.md, and items.parquet
-//   thumbnail   the picture that the Collection names, which the host draws
+//   thumbnail   the picture that the Collection names, which the host draws. The owner writes that name, so only a plain
+//               image name in the folder of the Thing counts, which can never be the path of another document
 //   store       no document, such as the listing or the whole run
 const HOST = /^(catalog\.json|items\.parquet|year=\d{4}\/(month=\d{2}\/)?(catalog\.json|README\.md|AGENTS\.md))$/;
-const BOARD = new Set(['collection.json', 'README.md', 'AGENTS.md']);
+const PICTURE = /^\.\/[A-Za-z0-9_-][A-Za-z0-9._-]*\.(png|jpg|jpeg|webp)$/;
 const WRITERS = ['board', 'host', 'thumbnail', 'store'];
 export const writerOf = (path, thumbnail) => {
   if (path === '' || path.startsWith('https://')) return 'store';
   if (HOST.test(path)) return 'host';
-  // A Collection can name any file as its picture. That never frees a document of the board.
-  return !BOARD.has(path) && typeof thumbnail === 'string' && thumbnail === `./${path}` ? 'thumbnail' : 'board';
+  return typeof thumbnail === 'string' && PICTURE.test(thumbnail) && thumbnail === `./${path}` ? 'thumbnail' : 'board';
 };
 
 // The validator starts no read after totalMs, and one that runs then ends within its own 20 seconds. So only a check
@@ -50,10 +51,12 @@ export const STORE_LIMITS = { maxFiles: 24, totalMs: 60_000, graceMs: 30_000, to
 const [MAX_LINES, MAX_TEXT] = [20, 400];
 
 // The rules that say something was not read. OST-LNK-005 says without a listing how far the Catalogs are behind. The host
-// writes once a day, so more than two days mean that the newest files were not seen.
+// writes once a day, so more than two days mean that the newest files were not seen. Without a listing the validator asks
+// only for the newest File Items, so one that is gone was not checked, nor was its Parquet file.
 export const NOT_READ = ['OST-CRL-001', 'OST-CRL-002', 'OST-CRL-008', 'OST-CRL-009', 'OST-CRL-010', 'OST-CRL-011'];
 const BEHIND_MS = 2 * 86_400_000;
-const missed = ({ rule, path, expected, actual }, thumbnail) => {
+const missed = ({ rule, path, expected, actual }, { thumbnail, listing }) => {
+  if (rule === 'OST-LNK-001') return listing !== true && writerOf(path) === 'board';
   if (rule === 'OST-LNK-005') return !(Date.parse(expected) - Date.parse(actual) <= BEHIND_MS);
   if (rule === 'OST-CRL-008' && path === '') return false;
   return NOT_READ.includes(rule) && writerOf(path, thumbnail) !== 'thumbnail';
@@ -61,7 +64,7 @@ const missed = ({ rule, path, expected, actual }, thumbnail) => {
 
 // A report of the validator in a few entries, one for each rule and writer, with how often and the first place.
 // The report leaves findings out above 1000 of one rule, and those count for the first entry of the rule.
-export const summaryOf = ({ findings, findings_left_out: more = {}, counts }, RULES, thumbnail) => {
+export const summaryOf = ({ findings, findings_left_out: more = {}, counts, listing }, RULES, thumbnail) => {
   const rules = new Map();
   for (const { rule, severity, path, message } of findings) {
     const writer = writerOf(path, thumbnail);
@@ -71,7 +74,7 @@ export const summaryOf = ({ findings, findings_left_out: more = {}, counts }, RU
     else rules.set(key, { rule, writer, severity, title: RULES.get(rule)?.title, count: 1, path, message });
   }
   for (const [rule, count] of Object.entries(more)) [...rules.values()].find((r) => r.rule === rule).count += count;
-  return { rules: [...rules.values()], complete: counts.data_files > 0 && !findings.some((f) => missed(f, thumbnail)) };
+  return { rules: [...rules.values()], complete: counts.data_files > 0 && !findings.some((f) => missed(f, { thumbnail, listing })) };
 };
 
 const levelOf = ({ rule, severity, writer }) => {

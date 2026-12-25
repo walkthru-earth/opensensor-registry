@@ -127,12 +127,17 @@ A Thing is marked only for what its board wrote, which is `collection.json` with
 guides, the File Items and the Parquet files. A finding about anything else is at most a
 warning, whatever its rule. That holds for the root, year and month Catalogs with their
 guides and for `items.parquet`, which the catalog host writes later, for the thumbnail,
-and for a listing. A month Catalog that links a File Item which is gone is an error, since
-the missing document is one of the board.
+and for a listing. A month Catalog that links a File Item which is gone is a warning too,
+since the stale document is the one of the host. Lost data keeps its own rules. A File Item
+without its Parquet file is `OST-PAR-001`, and with a listing a Parquet file that lost its
+File Item is `OST-PAR-002`. Without a listing, a newest File Item that is gone means that the
+store was not checked in full. The thumbnail counts as one only when its `href` is `./` and a
+plain file name that ends in `.png`, `.jpg`, `.jpeg` or `.webp`, in lower case.
 
 | Rule | Reason | Effect here |
 | --- | --- | --- |
 | `OST-FIL-001` | No thumbnail in the store. The host draws it, and it is optional | A warning |
+| `OST-LNK-001` | A Catalog links a document that is gone or not written yet. The stale document is the one of the host | A warning |
 | `OST-LNK-002` | A month Catalog does not link a File Item yet. The host writes it | A warning |
 | `OST-LNK-004` | The root Catalog does not link the Thing. The host writes it | A warning |
 | `OST-CRL-001` | A read failed, such as by an HTTP 403, 429 or 500 | `unreachable` for a document of the board, otherwise a warning |
@@ -153,9 +158,16 @@ store gives `unreachable` only when a document of the board could not be read. T
   in one month. Each file costs two requests and each further month three.
 - The daily check reads the newest files only. It covers about 6 hours of a Thing that
   writes a file every 15 minutes, and an older file is not checked again.
-- A listing of more than 20,000 names is given up, so the cost does not grow with it. The
-  year and month Catalogs then lead to the newest files they link. When those Catalogs are
-  more than two days behind the Collection, the store counts as not checked in full.
+- A listing of more than 20,000 names is given up. The year and month Catalogs then lead to
+  the newest files they link. When those Catalogs are more than two days behind the
+  Collection, the store counts as not checked in full.
+- The cost grows with the number of months, since the validator reads the Catalog and the two
+  guides of every month before any data file. About 12 months can use up the 60 seconds, with
+  0.45 seconds for one read. After that the store counts as not checked, until the validator
+  can start from the newest month.
+- A store without a listing is only as fresh as the `updated` that its owner writes.
+- A check during an upload can mark a Thing for one day, which never removes it from the
+  Catalog, since that takes 30 days.
 - The check runs in a process of its own. It starts no read after 60 seconds or 64 MiB, and
   a process that still runs after 90 seconds is stopped.
 - A limit, a crash or a report that cannot be read is no fault of the store. The Thing keeps

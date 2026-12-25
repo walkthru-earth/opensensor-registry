@@ -102,8 +102,13 @@ test('the path of a finding says who writes the document', () => {
     board: ['collection.json', 'README.md', 'AGENTS.md', `${ITEM}.json`, `${ITEM}.parquet`, 'other.png', `${MONTH}/day=23/catalog.json`],
     host: ['catalog.json', 'items.parquet', ...guides(YEAR), ...guides(MONTH)], thumbnail: ['thumbnail.png'], store: ['', URL_OF_THING],
   })) for (const path of paths) assert.equal(writerOf(path, './thumbnail.png'), writer, path);
-  // The owner picks the name, and it cannot free a document of the board.
-  for (const path of ['collection.json', 'README.md', `${ITEM}.json`]) assert.equal(writerOf(path, './collection.json'), 'board', path);
+  for (const name of ['a.png', 'map-1_b.v2.jpg', 'a.jpeg', 'a.webp']) assert.equal(writerOf(name, `./${name}`), 'thumbnail', name);
+  // The owner writes the href, and it can never free another document. Each one names the very path of the finding.
+  for (const path of [
+    'collection.json', 'README.md', 'AGENTS.md', `${ITEM}.json`, `${ITEM}.parquet`, 'data_0315.parquet', 'sub/a.png', `${MONTH}/day=23/a.png`,
+    '../a.png', './a.png', '/a.png', '..png', '.a.png', '%2e%2e%2fa.png', 'sub%2Fa.png', 'a%2epng', 'a.png?x', 'a.png#x', 'a.PNG', 'a.Jpg', 'a.gif', 'a.png.json', 'a', 'a\\b.png', 'a.png\n',
+  ]) for (const href of [`./${path}`, path]) assert.equal(writerOf(path, href), 'board', JSON.stringify(href));
+  for (const path of ['catalog.json', 'items.parquet', ...guides(MONTH)]) assert.equal(writerOf(path, `./${path}`), 'host', path);
   for (const wrong of [undefined, null, 7, {}, ['./thumbnail.png']]) assert.equal(writerOf('thumbnail.png', wrong), 'board');
 });
 
@@ -142,7 +147,7 @@ for (const [what, change] of Object.entries(HOSTS)) {
 }
 
 for (const [what, change, status, rule] of [
-  ['a File Item that a month Catalog links and that is gone', without(`${ITEM}.json`, `${ITEM}.parquet`), 'invalid', 'OST-LNK-001'],
+  ['a data file whose File Item is gone', without(`${ITEM}.json`), 'invalid', 'OST-PAR-002'],
   ['a File Item whose data file is gone', without(`${ITEM}.parquet`), 'invalid', 'OST-PAR-001'],
   ['a Collection whose README is gone', without('README.md'), 'invalid', 'OST-FIL-002'],
   ['a File Item with a wrong row count', (at) => edit(join(at, `${ITEM}.json`), (d) => { d.assets.data['table:row_count'] += 1; }), 'invalid', 'OST-ITM-005'],
@@ -154,6 +159,16 @@ for (const [what, change, status, rule] of [
     assert.equal(result.complete, true);
   });
 }
+
+test('a dead link to a File Item is a warning, and without a listing the store was not checked in full', async () => {
+  // An owner deleted both files, and the month Catalog of the host still links them.
+  const root = storeWith((at) => { without(`${ITEM}.json`, `${ITEM}.parquet`)(at); updated(at); });
+  const listed = await readsOf({ root });
+  assert.deepEqual([listed.status, listed.errors, ids(listed.warnings), listed.complete], ['valid', [], ['OST-LNK-001'], true]);
+  const closed = await readsOf({ root, listing: false });
+  assert.deepEqual([closed.status, closed.errors, closed.complete, closed.warnings[0]], ['valid', [], false, 'the store was not checked in full']);
+  assert.ok(ids(closed.warnings).includes('OST-LNK-001'));
+});
 
 test('a read that fails marks the Thing only for a document of the board, and never as invalid', async () => {
   const root = storeWith(updated);
@@ -184,6 +199,12 @@ test('the default check of a Thing runs the validator in its own process on the 
   assert.deepEqual([good.status, good.errors, good.warnings, good.storeChecked, Boolean(good.facts)], ['valid', [], [], true, true]);
   const broken = await check(without(`${ITEM}.parquet`));
   assert.deepEqual([broken.status, ids(broken.errors), broken.facts, broken.storeChecked], ['invalid', ['OST-PAR-001'], undefined, true]);
+  // A Collection that names a broken data file as its picture hides nothing.
+  for (const path of [`${ITEM}.parquet`, `${ITEM}.json`]) {
+    const hidden = await check((at) => { writeFileSync(join(at, path), 'x'); edit(join(at, 'collection.json'), (d) => { d.assets.thumbnail.href = `./${path}`; }); });
+    assert.deepEqual([hidden.status, hidden.errors.length], ['invalid', 1], hidden.errors.join());
+    assert.match(hidden.errors[0], /^OST-(PQT|DOC)-001 /);
+  }
   // The Collection hands over the name of its picture.
   const picture = await check((at) => { without('thumbnail.png')(at); updated(at); }, { listing: false, missing: 403 });
   assert.deepEqual([picture.status, ids(picture.warnings), picture.storeChecked], ['valid', ['OST-CRL-001', 'OST-LNK-005'], true]);
@@ -224,8 +245,8 @@ test('a gap in the validator is a warning, and an unknown rule keeps its severit
 });
 
 test('one rule about documents of two writers gives two lines, and what a report leaves out is counted', () => {
-  const both = verdict([finding('OST-LNK-001', { path: `${YEAR}/catalog.json` }), finding('OST-LNK-001', { path: `${ITEM}.json` })]);
-  assert.deepEqual([both.status, ids(both.errors), ids(both.warnings)], ['invalid', ['OST-LNK-001'], ['OST-LNK-001']]);
+  const both = verdict([finding('OST-DOC-001', { path: `${YEAR}/catalog.json` }), finding('OST-DOC-001', { path: `${ITEM}.json` })]);
+  assert.deepEqual([both.status, ids(both.errors), ids(both.warnings)], ['invalid', ['OST-DOC-001'], ['OST-DOC-001']]);
   const findings = Array.from({ length: 1000 }, (_, n) => finding('OST-LNK-002', { path: `${n}` }));
   const { rules: [rule, ...others] } = summaryOf({ findings, findings_left_out: { 'OST-LNK-002': 3321 }, counts: { data_files: 1 } }, real.RULES);
   assert.deepEqual([rule.count, rule.path, others], [4321, '0', []]);
@@ -238,6 +259,8 @@ test('a store is complete when its newest files were found and read', () => {
   assert.equal(verdict([]).complete, true);
   assert.equal(verdict([], { data_files: 0 }).complete, false);
   assert.equal(verdict([finding('OST-CRL-001', { path: 'thumbnail.png' })]).complete, true);
+  // A Catalog the host has not written says nothing about the files, and how far the others are behind counts above.
+  for (const place of [YEAR, MONTH]) assert.equal(verdict([finding('OST-LNK-001', { path: `${place}/catalog.json` })]).complete, true);
 });
 
 test('the lines about a store are few and short, in the check and in the index', async () => {
