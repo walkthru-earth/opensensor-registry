@@ -1,0 +1,189 @@
+# The one scheduled workflow. Once a day, and when a pull request that changes
+# things/ is merged, it checks every entry, builds the network site and
+# publishes it, and writes the Catalogs of the store Walkthru.Earth hosts.
+#
+#   build   reads the documents of all stores. It holds no secret, cannot sign
+#           in anywhere, and hands files to the other two jobs
+#   store   signs in to the store and uploads the planned files. It installs
+#           nothing and reads no document of a Thing
+#   deploy  publishes the site to GitHub Pages
+#
+# A part that is not set up yet is skipped with a notice. The repository
+# variables, see README.md and docs/store-catalogs.md:
+#
+#   SITE_URL           https address of the published site. The build reads its
+#                      own last index.json there, to know how long a Thing has
+#                      been failing. Without it nothing is published
+#   FORM_SIGN_IN       true when the sign in of the form works. The page then
+#                      links to the form
+#   CATALOG_STORE_URL  https://data.source.coop/<account>/<product>/<prefix>
+#   CATALOG_ROLE_ARN   arn:aws:iam::<account>--<name>:role/FullAccess
+name: Daily
+
+on:
+  schedule:
+    # 02:41 UTC, away from the top of the hour when scheduled runs queue.
+    - cron: "41 2 * * *"
+  # So that a merged Thing shows up within minutes.
+  push:
+    branches: [main]
+    paths: ["things/**"]
+  workflow_dispatch:
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+
+# One run at a time. A store write is conditional on the ETag the plan read,
+# so a second run at the same time would stop with an error.
+concurrency:
+  group: daily
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build
+    if: github.repository == 'walkthru-earth/opensensor-registry' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    permissions:
+      contents: read # To check out the repository
+      pages: read # To see whether Pages is set up
+    outputs:
+      site: ${{ steps.parts.outputs.site }}
+      store: ${{ steps.parts.outputs.store }}
+      plan: ${{ steps.plan.outcome }}
+      planned: ${{ steps.planned.outcome }}
+    steps:
+      - name: See which parts are set up
+        id: parts
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SITE_URL: ${{ vars.SITE_URL }}
+          STORE_URL: ${{ vars.CATALOG_STORE_URL }}
+          ROLE_ARN: ${{ vars.CATALOG_ROLE_ARN }}
+        run: |
+          site=true
+          if [[ -z "${SITE_URL}" ]]; then
+            site=false
+            echo "::notice title=Site not published::The variable SITE_URL is not set, see README.md"
+          elif type="$(gh api "repos/${GITHUB_REPOSITORY}/pages" --jq .build_type 2>&1)"; then
+            if [[ "${type}" != workflow ]]; then
+              site=false
+              echo "::warning title=Site not published::The source of Pages is not GitHub Actions, see README.md"
+            fi
+          elif [[ "${type}" == *"HTTP 404"* ]]; then
+            site=false
+            echo "::warning title=Site not published::Pages is not set up, see README.md"
+          fi
+          store=true
+          if [[ -z "${STORE_URL}" || -z "${ROLE_ARN}" ]]; then
+            store=false
+            echo "::notice title=Store not written::CATALOG_STORE_URL and CATALOG_ROLE_ARN are not both set, see docs/store-catalogs.md"
+          fi
+          echo "site=${site}" >> "${GITHUB_OUTPUT}"
+          echo "store=${store}" >> "${GITHUB_OUTPUT}"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm run setup
+
+      # The store of one owner must not stop the others. A Thing that fails is a
+      # warning here and a mark in the index, and the build goes on.
+      - name: Check every Thing and build the site
+        env:
+          SITE_URL: ${{ vars.SITE_URL }}
+          FORM_SIGN_IN: ${{ vars.FORM_SIGN_IN }}
+        run: node scripts/build.mjs
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: _site
+
+      # A dry run. It reads the public store without a sign in. Exit 3 is a link
+      # whose target is gone and 4 a Collection that is not valid. The rest of
+      # the plan is still good, so it is uploaded, and the store job then fails.
+      - name: Plan the store Catalogs
+        id: plan
+        if: steps.parts.outputs.store == 'true'
+        continue-on-error: true
+        timeout-minutes: 45
+        env:
+          STORE_URL: ${{ vars.CATALOG_STORE_URL }}
+        run: node scripts/store-catalog.mjs "${STORE_URL}"
+      - name: Hand the plan over
+        id: planned
+        if: hashFiles('artifacts/store-catalog/store-catalog-plan.json') != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: store-plan
+          path: artifacts/store-catalog
+          retention-days: 1
+
+  store:
+    name: Store
+    needs: build
+    if: needs.build.outputs.store == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    # The service account of the store trusts only this environment.
+    environment: catalog
+    permissions:
+      contents: read # To check out the repository
+      id-token: write # To sign in to the store
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: needs.build.outputs.planned == 'success'
+        with:
+          name: store-plan
+          path: store-plan
+      - name: Sign in to Source Cooperative
+        id: login
+        if: needs.build.outputs.planned == 'success'
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          role-to-assume: ${{ vars.CATALOG_ROLE_ARN }}
+          audience: https://data.source.coop
+          sts-endpoint: https://data.source.coop/.sts
+          aws-region: us-west-2
+          # Only the next step gets the credentials.
+          output-env-credentials: false
+          output-credentials: true
+      - name: Upload the planned files
+        if: needs.build.outputs.planned == 'success'
+        env:
+          STORE_URL: ${{ vars.CATALOG_STORE_URL }}
+          AWS_ACCESS_KEY_ID: ${{ steps.login.outputs.aws-access-key-id }}
+          AWS_SECRET_ACCESS_KEY: ${{ steps.login.outputs.aws-secret-access-key }}
+          AWS_SESSION_TOKEN: ${{ steps.login.outputs.aws-session-token }}
+          AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+          AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
+        run: node scripts/store-upload.mjs store-plan "${STORE_URL}"
+      - name: Report a plan that is not whole
+        if: needs.build.outputs.plan != 'success'
+        run: |
+          echo "The plan had a problem, see the step Plan the store Catalogs of the job Build."
+          exit 1
+
+  deploy:
+    name: Deploy
+    needs: build
+    if: needs.build.outputs.site == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    permissions:
+      pages: write # To publish the artifact
+      id-token: write # To prove to Pages which workflow it comes from
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

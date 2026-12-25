@@ -1,0 +1,114 @@
+# Catalogs of one store
+
+A board uploads its files and its Collection and never reads the store. So a
+computer writes the documents that link them, the root `catalog.json`,
+`README.md` and `AGENTS.md` and the same three files for each year and month of
+a Thing. Nothing links a new File Item until that has run, so it has to run
+regularly.
+
+`scripts/store-catalog.mjs` does it. It runs the catalog host job of
+stac-opensensor at the commit in [spec.json](../spec.json) [1]. It was moved here
+from `tools/upload_catalog.mjs` of opensensor-space-firmware [2] and adds four
+things to that job.
+
+1. A File Item is linked only when its Parquet file is there too.
+2. The plan goes into a local folder. Only `--upload` changes the store.
+3. Every document is checked with the validators of the spec before a write.
+4. An upload carries `Cache-Control: no-cache`.
+
+## Who runs it
+
+The daily workflow here serves one store that Walkthru.Earth hosts. A new File
+Item is linked there within about a day. The Parquet files can be read at once
+with the `partition:glob` of the Collection. **This
+registry cannot write into the bucket of another owner.** An owner with their own
+store runs the job themselves, with this script or with the catalog host of the
+spec [1]. A Thing can be registered here either way, but a reader who follows
+links finds no File Items until its owner has run the job.
+
+## Run it on a computer
+
+```sh
+npm ci --ignore-scripts
+npm run store-catalog -- https://data.source.coop/<account>/<product>/<prefix>
+```
+
+This changes nothing online and needs no key for a public store. The new and
+changed documents go into `artifacts/store-catalog/`, or the folder after `--out`.
+
+- A store with no root `catalog.json` needs `--host host.json` once, a JSON file
+  with the `id`, `title` and `description` of the root.
+- `--upload` plans again and then writes. Credentials come only from the
+  standard AWS environment variables or profile, and need read, list and write.
+- The store can also be `s3://bucket/prefix` with `--region`, and with
+  `--endpoint` for a store that is not Amazon S3, or a local folder, which is
+  only read. Azure is not supported.
+- Exit code 0 is good, 1 a failure and 2 a usage error. 3 means a published link
+  has no target in the listing, and 4 a Collection that is not valid.
+- `--drop <uuid>` takes out the dead links of one Thing. The job never deletes a
+  file and never writes a name that a board writes.
+- Each run lists every object. The firmware docs measured 0.8 to 1.2 s for a page
+  of 1000 on source.coop and estimate 35 to 50 minutes for 18 Things with two
+  years of data [2]. The plan stops after 45 minutes, so a store near that
+  size needs a listing by month, which is not built.
+
+## Turn the daily store step on
+
+`.github/workflows/daily.yml` runs once a day at 02:41 UTC, and once when a change
+in `things/` is merged. It leaves the store
+alone until these steps are done once, and the rest runs without them. No key is
+stored.
+
+1. At source.coop create a service account for this job alone, with **Read and
+   write** on the product. Under **Signs in with** add a GitHub workflow for this
+   repository and allow runs from the **Environment** `catalog` [3]. For a
+   repository created after July 2026 the name carries numeric IDs, as in
+   `owner@123/repo@456`. The dialog offers that form for a public repository [3].
+2. Check that only the branch `main` may use the environment `catalog`, see
+   [the setup of the repository](../README.md#set-up-the-repository-once).
+3. Set two repository variables.
+
+   | Variable | Value |
+   | --- | --- |
+   | `CATALOG_STORE_URL` | `https://data.source.coop/<account>/<product>/<prefix>` |
+   | `CATALOG_ROLE_ARN` | `arn:aws:iam::<account>--<name>:role/FullAccess` |
+
+The store needs a root `catalog.json` first, since the job passes no `--host`.
+
+Two jobs do the work, so that no document of a Thing is read where the sign in is.
+
+- `build` makes the plan from the public store with no sign in and hands it over.
+- `store` installs nothing. `scripts/store-upload.mjs` takes only names a catalog host may
+  write, compares the size and SHA-256 of each file with the plan, and then writes with
+  the AWS CLI of the runner. A file that changed after the plan is not overwritten.
+
+- To see a plan first, run the script on a computer. **Run workflow** on the
+  Actions page does the whole daily job at once.
+- Only the upload step gets the credentials.
+- A failed sign in or write, and exit code 3 or 4 of the plan, do not stop the network
+  page. The job `store` then fails, so the owner sees it.
+- The access covers the whole product, not one prefix. The environment keeps the
+  sign in away from every other workflow and branch.
+- GitHub turns a schedule off after 60 days with no activity in a public
+  repository [4]. Turn it on again on the Actions page.
+
+Tested on 2026-12-25 from a computer.
+
+- A dry run read a public store on source.coop and made a plan with no credentials, and
+  the checks of `store-upload.mjs` accept that plan.
+- With a local [moto](https://github.com/getmoto/moto) S3 server, `store-upload.mjs` and the
+  AWS CLI wrote the 21 planned documents for the 3 example Things of the spec. A next plan
+  had nothing to do. After one more File Item it replaced 2 documents, and the same plan a
+  second time was refused by its ETags.
+
+**Not tested.** The workflow has never run on GitHub. No sign in to source.coop and
+no write to a real store was made.
+
+## Sources
+
+1. <https://github.com/walkthru-earth/stac-opensensor/blob/3e0b05687dfab94c673f75c763667bed745d9a9f/docs/catalog-host.md>
+2. `tools/upload_catalog.mjs` and `docs/shared/development.md` in
+   <https://github.com/walkthru-earth/opensensor-space-firmware>, read at commit
+   `019d3fab`
+3. <https://docs.source.coop/automated-access#github-actions>
+4. <https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule>

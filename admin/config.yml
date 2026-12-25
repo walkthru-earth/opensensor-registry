@@ -1,0 +1,86 @@
+# yaml-language-server: $schema=https://unpkg.com/@sveltia/cms@5.22.0/schema/sveltia-cms.json
+# OpenSensor registry, the Sveltia CMS form. See docs/cms.md before changing it.
+
+backend:
+  name: github
+  repo: walkthru-earth/opensensor-registry
+  branch: main
+  # Contributors without write access work in a fork and send a pull request.
+  open_authoring: true
+  # The repository is public, so do not ask for access to private repositories.
+  auth_scope: public_repo
+  auth_methods: [oauth]
+  # Placeholder for the URL of the sign in Worker. See the owner setup in docs/cms.md.
+  base_url: https://replace-me.invalid
+
+publish_mode: editorial_workflow
+
+# No AI panel. It would send the entry to an outside service.
+editor:
+  assistant: false
+
+# The form has no uploads. Sveltia CMS still wants a media folder.
+media_folder: admin/media
+
+# Leave an empty notes field out of the file.
+output:
+  omit_empty_optional_fields: true
+
+collections:
+  - name: things
+    label: Things
+    label_singular: Thing
+    description: >-
+      Add your OpenSensor Thing. Type the Thing UUID in the Slug panel, fill the
+      form, save, then choose Send for Review.
+    folder: things
+    create: true
+    delete: false
+    extension: yaml
+    format: yaml
+    # The file name is the Thing UUID. The contributor types it, it is not a field.
+    slug:
+      editable: [create]
+      hint: >-
+        Your Thing UUID. It is the thing= part of your store path and the id in
+        your collection.json.
+      pattern:
+        - '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
+        - Type a UUID, like 123e4567-e89b-12d3-a456-426614174000
+    summary: '{{slug}}'
+    fields:
+      - name: collection
+        label: Collection URL
+        widget: string
+        type: url
+        maxlength: 1000
+        hint: The https:// address of your collection.json.
+        # Same rule as schema/entry.schema.json. Change both together.
+        pattern:
+          - '^https://[A-Za-z0-9.-]+(:[0-9]+)?/([^\s?#@\\<>"]+/)?collection\.json$'
+          - 'Use an https:// address that ends in /collection.json, with no ? # or @'
+      - name: contact
+        label: Public contact (GitHub username or email)
+        widget: string
+        maxlength: 254
+        hint: >-
+          Public in the repository and its git history. Signed in with GitHub,
+          give your own username without the @, the pull request check compares
+          it with the author. With an email address, only a maintainer can change
+          or remove the entry later.
+        # Emoji suggestions would be loaded from another host.
+        use_emoji_autocomplete: false
+        # Same rule as schema/entry.schema.json. Change both together.
+        pattern:
+          - '^(?:[A-Za-z0-9](?:-?[A-Za-z0-9]){0,38}|[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+)$'
+          - Type a GitHub username without the @, or an email address
+      - name: notes
+        label: Notes
+        widget: text
+        required: false
+        maxlength: 280
+        hint: Optional, at most 280 characters. This is public.
+        use_emoji_autocomplete: false
+        pattern:
+          - '^(?![\s\S]*[^\s@]@[^\s@])[\s\S]*$'
+          - Do not put an email address here

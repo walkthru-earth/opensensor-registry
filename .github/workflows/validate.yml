@@ -1,0 +1,61 @@
+# Checks the entries a pull request changes, and the Collections they point at.
+#
+# This job runs the scripts of the base branch, and the files of the pull
+# request are only data for them. No file name or text of it reaches a shell,
+# and the token can only read this public repository.
+#
+# GitHub takes this workflow file itself from the pull request, so one that
+# changes it can change what this check says. That is why main also needs the
+# review of a code owner for everything outside things/.
+# There is no path filter, so this can be a required check.
+name: Validate
+
+on:
+  pull_request:
+    # edited is for a pull request that gets another base branch.
+    types: [opened, synchronize, reopened, edited]
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: validate-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  entries:
+    name: Entries
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read # To check out the repository
+    steps:
+      # The default ref is the merge of the pull request into its base, which
+      # GitHub makes. Its first parent is that base, so the changes are exactly
+      # those of the pull request.
+      - name: Check out the pull request
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: head
+          fetch-depth: 2
+          persist-credentials: false
+      # All code below comes from this folder, never from head.
+      - name: Put its base branch in a folder of its own
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          test "$(git -C head rev-parse HEAD^2)" = "${HEAD_SHA}"
+          git -C head worktree add --quiet --detach ../base HEAD^1
+          git -C head diff-tree -r -z --no-renames --name-only HEAD^1 HEAD > changed-paths
+      - name: Install
+        working-directory: base
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      # Node reads the author from the event file, so no name reaches the shell.
+      - name: Validate the changed entries
+        working-directory: base
+        env:
+          INTAKE_BOT_LOGIN: ${{ vars.INTAKE_BOT_LOGIN }}
+        run: node scripts/validate.mjs --base . --head ../head --event "${GITHUB_EVENT_PATH}" --paths ../changed-paths

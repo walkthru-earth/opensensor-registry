@@ -1,0 +1,747 @@
+// Runs offline after `npm run setup`. The good Collections are the examples of the pinned stac-opensensor commit, and
+// each broken case changes one thing in a copy of one of them.
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createServer } from 'node:http';
+import { after, test } from 'node:test';
+import { adminErrors } from '../scripts/lib/admin.mjs';
+import YAML from 'yaml';
+import { build } from '../scripts/build.mjs';
+import { checkThing, checkThings, placeErrors, placeNotes, stacErrors } from '../scripts/lib/collection.mjs';
+import { changedNames, parseEntry, readEntry } from '../scripts/lib/entry.mjs';
+import { factsOf, short } from '../scripts/lib/facts.mjs';
+import { fetchDocument } from '../scripts/lib/fetch.mjs';
+import { GRACE_DAYS, carry, loadHistory, siteOf } from '../scripts/lib/history.mjs';
+import { authorOf, ownershipErrors, pathErrors } from '../scripts/lib/ownership.mjs';
+import { buildIndex, indexText, renderPage } from '../scripts/lib/network.mjs';
+import { ROOT, loadSpec } from '../scripts/lib/spec.mjs';
+import { escapeHtml, printable } from '../scripts/lib/text.mjs';
+import { HOST_FILE, upload } from '../scripts/store-upload.mjs';
+
+const FIXED = '3f2b9c1e-6a7d-4e58-9b1c-2d4f6a8e0c13';
+const MOVING = '7c1e4b9a-3d52-4f86-a0b7-e9d2c5f81a46';
+const spec = await loadSpec();
+const example = (id) => readFileSync(join(spec.folder, 'examples', `thing=${id}`, 'collection.json'));
+const urlOf = (id) => `https://store.example/net/thing=${id}/collection.json`;
+const yamlOf = (id) => `collection: ${urlOf(id)}\ncontact: octocat\n`;
+
+const PRIVATE = `collection: ${urlOf(FIXED)}\ncontact_private: true\n`;
+
+const scratch = mkdtempSync(join(tmpdir(), 'registry-test-'));
+after(() => rmSync(scratch, { recursive: true, force: true }));
+let folders = 0;
+const folder = (files = {}) => {
+  folders += 1;
+  const at = join(scratch, String(folders));
+  mkdirSync(at);
+  for (const [name, text] of Object.entries(files)) writeFileSync(join(at, name), text);
+  return at;
+};
+
+// A stand in for fetch. pages maps a URL to a body or to a function that gives a Response.
+const serve = (pages) => async (url) => {
+  const page = pages[url];
+  if (page === undefined) return new Response('no', { status: 404 });
+  return typeof page === 'function' ? page() : new Response(page);
+};
+const fast = (pages, extra = {}) => ({ fetcher: serve(pages), waitMs: 0, ...extra });
+const check = (id, body) => checkThing({ name: `${id}.yaml`, id, errors: [], ...parseEntry(yamlOf(id)) }, spec, fast({ [urlOf(id)]: body }));
+const changed = (id, change) => {
+  const doc = JSON.parse(example(id));
+  change(doc);
+  return JSON.stringify(doc);
+};
+
+test('a good entry passes, with and without notes, with a username and with an email address', () => {
+  assert.deepEqual(parseEntry(PRIVATE).errors, []);
+  assert.deepEqual(parseEntry(yamlOf(FIXED).replace('octocat', 'me.too+things@mail.example.org')).errors, []);
+  assert.deepEqual(parseEntry(yamlOf(FIXED)).errors, []);
+  assert.deepEqual(parseEntry(`${yamlOf(FIXED)}notes: ${'x'.repeat(280)}\n`).errors, []);
+});
+
+for (const [what, text, wanted] of [
+  ['an http URL', yamlOf(FIXED).replace('https', 'http'), /collection must match/],
+  ['a signed URL', yamlOf(FIXED).replace('.json', '.json?sig=secret'), /collection must match/],
+  ['a URL with a user', yamlOf(FIXED).replace('store.', 'me:pw@store.'), /collection must match/],
+  ['a relative URL', 'collection: ./collection.json\ncontact: octocat\n', /collection must match/],
+  ['an extra field', `${yamlOf(FIXED)}title: Mine\n`, /additional properties "title"/],
+  ['a contact that is no whole email address', yamlOf(FIXED).replace('octocat', 'me@example'), /contact must match/],
+  ['two email addresses', yamlOf(FIXED).replace('octocat', 'me@example.org,you@example.org'), /contact must match/],
+  ['a contact with markup', yamlOf(FIXED).replace('octocat', '<b>me@example.org'), /contact must match/],
+  ['an email in notes', `${yamlOf(FIXED)}notes: write to me@example.org\n`, /notes must NOT/],
+  ['notes that are too long', `${yamlOf(FIXED)}notes: ${'x'.repeat(281)}\n`, /notes must NOT have more than 280/],
+  ['a contact that is not a username', yamlOf(FIXED).replace('octocat', '-a--b'), /contact must match/],
+  ['no contact', `collection: ${urlOf(FIXED)}\n`, /needs contact or contact_private, and not both/],
+  ['both contacts', `${yamlOf(FIXED)}contact_private: true\n`, /needs contact or contact_private, and not both/],
+  ['contact_private false', PRIVATE.replace('true', 'false'), /contact_private must be equal to constant/],
+  ['contact_private as text', PRIVATE.replace('true', '"true"'), /contact_private must be/],
+  ['an email in contact_private', PRIVATE.replace('true', 'me@example.org'), /contact_private must be/],
+  ['a list', '- a\n', /must be object/],
+  ['an empty file', '', /must be object/],
+  ['a duplicate key', `${yamlOf(FIXED)}contact: other\n`, /not valid YAML/],
+  ['a custom tag', 'collection: !!js/function "x"\ncontact: a\n', /not valid YAML/],
+  ['an alias', `collection: &a ${urlOf(FIXED)}\ncontact: *a\n`, /not valid YAML/],
+]) {
+  test(`an entry with ${what} fails`, () => {
+    const { errors } = parseEntry(text);
+    assert.match(errors.join('\n'), wanted);
+    assert.doesNotMatch(errors.join('\n'), /example\.org|secret/);
+  });
+}
+
+test('a file name, a link and a large file are refused', () => {
+  const at = folder({ 'site.yaml': yamlOf(FIXED), [`${FIXED}.yaml`]: `${yamlOf(FIXED)}#${'x'.repeat(5000)}` });
+  symlinkSync('/etc/hosts', join(at, `${MOVING}.yaml`));
+  assert.match(readEntry(at, 'site.yaml').errors[0], /not a lower case UUID/);
+  assert.match(readEntry(at, `${FIXED}.yaml`).errors[0], /larger than/);
+  assert.match(readEntry(at, `${MOVING}.yaml`).errors[0], /not a regular file/);
+});
+
+test('the changed entries come from two folders', () => {
+  const base = folder({ a: '1', b: '1', c: '1' });
+  const head = folder({ a: '1', b: '2', d: '1' });
+  assert.deepEqual(changedNames(base, head), { changed: ['b', 'd'], removed: ['c'] });
+});
+
+test('good Collections are valid', async () => {
+  for (const id of [FIXED, MOVING]) {
+    const { status, errors } = await check(id, example(id));
+    assert.deepEqual([status, errors], ['valid', []]);
+  }
+});
+
+for (const [what, body, wanted] of [
+  ['the id of another Thing', changed(FIXED, (d) => { d.id = MOVING; }), /is not the file name/],
+  ['another STAC version', changed(FIXED, (d) => { d.stac_version = '1.0.0'; }), /not 1\.1\.0/],
+  ['another type', changed(FIXED, (d) => { d.type = 'Catalog'; }), /not a STAC Collection/],
+  ['JSON null', 'null', /not a STAC Collection/],
+  ['a self link on another host', changed(FIXED, (d) => { d.links.push({ rel: 'self', href: 'https://real.example/collection.json', type: 'application/json' }); }), /the self link .* leaves the folder/],
+  ['links that are not a list', changed(FIXED, (d) => { d.links = 7; }), /links/],
+  ['links that are not objects', changed(FIXED, (d) => { d.links = [null, 'x', { rel: 'self' }]; }), /links/],
+  ['no JSON', '<html>', /JSON/],
+  ['no license', changed(FIXED, (d) => { delete d.license; }), /license/],
+  ['a unit the registry does not have', changed(FIXED, (d) => {
+    d.item_assets.data['table:columns'].find((c) => c['opensensor:property'] && c.unit).unit = 'furlong';
+  }), /unit/],
+  // The profile does not look at these two, so only stac-node-validator finds them.
+  ['keywords that are not a list', changed(FIXED, (d) => { d.keywords = 'air'; }), /stac-node-validator/],
+  ['a schema nobody pinned', changed(FIXED, (d) => { d.stac_extensions.push('https://evil.example/s.json'); }), /spec\.json does not have/],
+]) {
+  test(`a Collection with ${what} is invalid`, async () => {
+    const { status, errors, collection } = await check(FIXED, body);
+    assert.equal(status, 'invalid');
+    assert.match(errors.join('\n'), wanted);
+    assert.equal(collection, undefined);
+  });
+}
+
+test('the fetch limits hold', async () => {
+  const at = 'https://a.example/x';
+  const to = (location, status = 302) => () => new Response(null, { status, headers: { location } });
+  const get = (pages, extra) => fetchDocument(at, fast(pages, extra));
+  assert.equal(String(await get({ [at]: to('/y'), 'https://a.example/y': 'ok' })), 'ok');
+  await assert.rejects(get({ [at]: to('http://a.example/y'), 'http://a.example/y': 'ok' }), /not https/);
+  let hops = 0;
+  const loop = () => { hops += 1; return to(at)(); };
+  await assert.rejects(get({ [at]: loop }), /more than 3 times/);
+  assert.equal(hops, 4);
+  const limits = { bytes: 10, ms: 1000, redirects: 3 };
+  assert.equal(String(await get({ [at]: 'x'.repeat(10) }, { limits })), 'x'.repeat(10));
+  await assert.rejects(get({ [at]: 'x'.repeat(11) }, { limits }), /larger than 10 bytes/);
+  const never = async (url, { signal }) => new Promise((_, no) => { signal.addEventListener('abort', () => no(signal.reason)); });
+  // The timer of AbortSignal.timeout does not keep Node running, so this one does.
+  const alive = setTimeout(() => {}, 5000);
+  await assert.rejects(fetchDocument(at, { fetcher: never, tries: 1, limits: { ...limits, ms: 20 } }), /TimeoutError/);
+  clearTimeout(alive);
+});
+
+test('a store that fails once is read again, a broken rule is not', async () => {
+  const at = 'https://a.example/x';
+  let calls = 0;
+  const flaky = () => { calls += 1; return new Response('ok', { status: calls < 3 ? 503 : 200 }); };
+  assert.equal(String(await fetchDocument(at, fast({ [at]: flaky }))), 'ok');
+  assert.equal(calls, 3);
+  let large = 0;
+  const big = () => { large += 1; return new Response('x'.repeat(99)); };
+  await assert.rejects(fetchDocument(at, fast({ [at]: big }, { limits: { bytes: 1, ms: 1000, redirects: 0 } })));
+  assert.equal(large, 1);
+});
+
+test('the build links valid Things and marks the others', async () => {
+  const gone = '00000000-0000-4000-8000-000000000001';
+  const things = folder(Object.fromEntries([FIXED, MOVING, gone].map((id) => [`${id}.yaml`, yamlOf(id)])));
+  const title = '<script>alert(1)</script> ](https://evil.example)';
+  const pages = { [urlOf(FIXED)]: changed(FIXED, (d) => { d.title = title; }), [urlOf(MOVING)]: example(MOVING) };
+  const out = join(scratch, 'site');
+  const admin = folder({ 'index.html': 'cms', SHA256SUMS: '' });
+  const now = '2026-12-25T00:00:00.000Z';
+  const make = () => build({ things, out, admin, now, options: fast(pages) });
+  await make();
+  const read = (name) => readFileSync(join(out, name), 'utf8');
+  const catalog = JSON.parse(read('catalog.json'));
+  const children = catalog.links.filter((l) => l.rel === 'child');
+  assert.deepEqual(children.map((l) => [l.href, l.title]).sort(), [[urlOf(FIXED), title], [urlOf(MOVING), 'Cairo bike sensor']]);
+  const index = JSON.parse(read('index.json'));
+  assert.deepEqual(index.things.map((t) => t.status), ['unreachable', 'valid', 'valid']);
+  const [lost, fixed, moving] = index.things;
+  assert.equal(lost.id, gone);
+  assert.match(lost.errors[0], /HTTP 404/);
+  assert.equal(fixed.mobility, 'fixed');
+  assert.match(fixed.grid_code, /^H3-88[0-9a-f]{13}$/);
+  assert.equal(moving.grid_code, null);
+  assert.doesNotMatch(read('index.html'), /<script/);
+  assert.doesNotMatch(read('README.md'), /[^\\]<script/);
+  assert.equal(read('admin/index.html'), 'cms');
+  const first = readdirSync(out).filter((n) => n !== 'admin').map(read);
+  await make();
+  assert.deepEqual(readdirSync(out).filter((n) => n !== 'admin').map(read), first);
+});
+
+test('the cell of the index is the one the File Items name', async () => {
+  const items = join(spec.folder, 'examples', `thing=${FIXED}`);
+  const item = readdirSync(items, { recursive: true }).find((p) => /data_[0-9]{4}\.json$/.test(p));
+  const things = folder({ [`${FIXED}.yaml`]: yamlOf(FIXED) });
+  const index = await build({ things, out: join(scratch, 'cell'), admin: join(scratch, 'none'), now: 'now',
+    options: fast({ [urlOf(FIXED)]: example(FIXED) }) });
+  assert.equal(index.things[0].grid_code, JSON.parse(readFileSync(join(items, item), 'utf8')).properties['grid:code']);
+});
+
+const SITE = 'https://net.example/reg';
+const day = (n) => new Date(Date.UTC(2026, 0, 1) + n * 86_400_000).toISOString();
+
+test('a failing Thing stays linked with its last known data for the grace period, then leaves the Catalog', async () => {
+  const things = folder({ [`${FIXED}.yaml`]: yamlOf(FIXED) });
+  const out = join(scratch, 'grace');
+  let last;
+  const run = async (n, body) => {
+    const pages = { [`${SITE}/index.json`]: last, [urlOf(FIXED)]: body };
+    if (body === undefined) delete pages[urlOf(FIXED)];
+    if (last === undefined) delete pages[`${SITE}/index.json`];
+    await build({ things, out, admin: join(scratch, 'none'), now: day(n), site: SITE, options: fast(pages) });
+    last = readFileSync(join(out, 'index.json'), 'utf8');
+    const catalog = JSON.parse(readFileSync(join(out, 'catalog.json'), 'utf8'));
+    return { index: JSON.parse(last), thing: JSON.parse(last).things[0], children: catalog.links.filter((l) => l.rel === 'child'), catalog };
+  };
+  const good = await run(0, example(FIXED));
+  assert.equal(good.index.history.status, 'missing');
+  assert.deepEqual([good.thing.stale, good.thing.invalid_since, good.thing.unreachable_since], [false, null, null]);
+  assert.deepEqual(good.catalog.links[0], { rel: 'self', href: `${SITE}/catalog.json`, type: 'application/json' });
+
+  const down = await run(1);
+  assert.equal(down.index.history.status, 'loaded');
+  assert.deepEqual([down.thing.status, down.thing.stale, down.thing.unreachable_since], ['unreachable', true, day(1)]);
+  for (const key of ['title', 'bbox', 'grid_code', 'mobility', 'temporal', 'updated']) assert.deepEqual(down.thing[key], good.thing[key]);
+  assert.deepEqual(down.children, good.children);
+  assert.match(readFileSync(join(out, 'index.html'), 'utf8'), /last known data shown/);
+
+  // From unreachable to invalid the count goes on.
+  const broken = await run(10, 'null');
+  assert.deepEqual([broken.thing.status, broken.thing.unreachable_since, broken.thing.invalid_since, broken.thing.stale], ['invalid', day(1), day(10), true]);
+  const lastDay = await run(1 + GRACE_DAYS - 1);
+  assert.equal(lastDay.children.length, 1);
+  const over = await run(1 + GRACE_DAYS);
+  assert.deepEqual([over.thing.stale, over.thing.title, over.children.length], [false, null, 0]);
+  assert.equal(over.thing.unreachable_since, day(1));
+  assert.match(over.thing.errors[0], /HTTP 404/);
+  const back = await run(40, example(FIXED));
+  assert.deepEqual([back.thing.status, back.thing.unreachable_since, back.thing.invalid_since, back.children.length], ['valid', null, null, 1]);
+});
+
+test('a history that cannot be read does not stop the build and is named in the index', async () => {
+  const things = folder({ [`${FIXED}.yaml`]: yamlOf(FIXED) });
+  const make = async (page) => build({ things, out: join(scratch, 'lost'), admin: join(scratch, 'none'), now: day(0), site: SITE,
+    options: fast({ [`${SITE}/index.json`]: page, [urlOf(FIXED)]: 'null' }) });
+  for (const page of [() => new Response('no', { status: 503 }), '<html>', '{}']) {
+    const { history, things: [thing] } = await make(page);
+    assert.equal(history.status, 'unavailable');
+    assert.match(history.message, /could not be read/);
+    assert.deepEqual([thing.stale, thing.invalid_since], [false, day(0)]);
+  }
+  assert.equal((await loadHistory(undefined)).status, 'off');
+  assert.equal(siteOf('https://a.example/x/'), 'https://a.example/x');
+  assert.throws(() => siteOf('http://a.example'), /not an https address/);
+});
+
+test('the history of another address or from the future is not used', () => {
+  const old = { id: FIXED, collection: urlOf(FIXED), title: 'Old', invalid_since: day(0) };
+  const with_ = (change) => ({ things: new Map([[FIXED, { ...old, ...change }]]) });
+  const now = (change, url = urlOf(FIXED)) => carry({ id: FIXED, url, status: 'invalid' }, with_(change), day(5));
+  assert.equal(now({}).known.title, 'Old');
+  assert.equal(now({}, 'https://other.example/collection.json').known, undefined);
+  assert.equal(now({ invalid_since: day(9) }).invalid_since, day(5));
+  assert.equal(now({ invalid_since: 7 }).invalid_since, day(5));
+});
+
+test('slow hosts are read side by side and cannot use more than the time of the run', async () => {
+  const ids = Array.from({ length: 24 }, (_, n) => `00000000-0000-4000-8000-0000000000${String(n).padStart(2, '0')}`);
+  const entries = [...ids, FIXED].map((id) => ({ name: `${id}.yaml`, id, errors: [], entry: { collection: urlOf(id), contact: 'octocat' } }));
+  let [open, most] = [0, 0];
+  const slow = (url, { signal }) => new Promise((_, no) => {
+    open += 1;
+    most = Math.max(most, open);
+    signal.addEventListener('abort', () => { open -= 1; no(signal.reason); });
+  });
+  const alive = setTimeout(() => {}, 20_000);
+  const start = Date.now();
+  const results = await checkThings(entries, spec, { fetcher: slow, waitMs: 0, budgetMs: 300 });
+  clearTimeout(alive);
+  assert.ok(Date.now() - start < 3000);
+  assert.equal(most, 8);
+  assert.deepEqual(results.map((r) => r.id), [...ids, FIXED]);
+  assert.ok(results.every((r) => r.status === 'unreachable'));
+  assert.match(results.at(-1).errors[0], /the time for this run was used up/);
+});
+
+test('the address and the links of a Collection belong together', () => {
+  const doc = (...links) => ({ links });
+  const errors = (d, url = urlOf(FIXED)) => placeErrors(FIXED, url, d).length;
+  assert.equal(errors(JSON.parse(example(FIXED))), 0);
+  assert.equal(errors(doc({ rel: 'self', href: urlOf(FIXED) }, { rel: 'root', href: '../catalog.json' })), 0);
+  assert.equal(errors(doc(), 'https://store.example/net/collection.json'), 1);
+  assert.equal(errors(doc(), urlOf(MOVING)), 1);
+  for (const href of ['https://real.example/net/thing=x/collection.json', '../other/catalog.json', './%2e%2e/x.json', 'https://store.example.evil/net/x']) {
+    for (const rel of ['self', 'child', 'item']) assert.equal(errors(doc({ rel, href })), 1, `${rel} ${href}`);
+  }
+});
+
+test('an address outside the store the Collection names gets a note', () => {
+  const notes = (id, url) => placeNotes(id, url, JSON.parse(example(id))).length;
+  const AZURE = 'b4d9e2a7-5c31-4f08-9e6a-1a7c3f2d8e54';
+  assert.equal(notes(FIXED, `https://data.source.coop/walkthru-earth/opensensor-space/thing=${FIXED}/collection.json`), 0);
+  assert.equal(notes(MOVING, `https://cairo-bike-sensor.s3.eu-central-1.amazonaws.com/opensensor/thing=${MOVING}/collection.json`), 0);
+  assert.equal(notes(AZURE, `https://ridgeairdata.blob.core.windows.net/opensensor/thing=${AZURE}/collection.json`), 0);
+  assert.equal(notes(FIXED, `https://copy.example/walkthru-earth/opensensor-space/thing=${FIXED}/collection.json`), 1);
+  assert.equal(notes(FIXED, `https://data.source.coop/mallory/opensensor-space/thing=${FIXED}/collection.json`), 1);
+});
+
+const HOSTILE = ['<script>alert(1)</script>', '"><img src=x onerror=alert(1)>', "' onmouseover='alert(1)", '&lt;script&gt;', '</td></table><script>', 'javascript:alert(1)'];
+test('hostile text cannot leave its place on the page', () => {
+  const thing = (change) => ({ id: FIXED, entry: `things/${FIXED}.yaml`, collection: urlOf(FIXED), status: 'valid', title: 'T', mobility: 'fixed',
+    grid_code: null, temporal: ['2026-01-01T00:00:00Z', null], updated: '2026-01-01T00:00:00Z', stale: false, errors: [], ...change });
+  const page = (change) => renderPage({ generated: day(0), things: [thing(change)] }, { form: true });
+  const tags = (html) => html.match(/<[a-z!/][^>]*>/gi).map((t) => t.replace(/href="[^"]*"/, 'href')).join('');
+  const plain = tags(page({}));
+  assert.doesNotMatch(plain, /<script|style=| on[a-z]+=/i);
+  for (const text of HOSTILE) {
+    for (const key of ['title', 'mobility', 'grid_code', 'status', 'updated']) {
+      const html = page({ [key]: text });
+      assert.equal(tags(html).replace(/class="[^"]*"/g, ''), plain.replace(/class="[^"]*"/g, ''), `${key} ${text}`);
+    }
+    // An address that is not https is shown as text.
+    assert.doesNotMatch(page({ collection: text }), /<td><a /);
+  }
+  assert.match(page({ title: '&lt;b&gt;' }), /&amp;lt;b&amp;gt;/);
+  assert.doesNotMatch(page({ collection: 'http://a.example/collection.json' }), /<td><a /);
+  // What the page does not show stays off it.
+  assert.doesNotMatch(page({ notes: 'NOTES-TEXT', contact: 'me@example.org', errors: ['ERROR-TEXT'] }), /NOTES-TEXT|example\.org|ERROR-TEXT/);
+});
+
+test('the policy of the page allows its one style, no script and no other host', () => {
+  const html = renderPage({ generated: day(0), things: [] }, { form: true });
+  const policy = /Content-Security-Policy" content="([^"]*)"/.exec(html)[1];
+  const style = /<style>([^]*?)<\/style>/.exec(html)[1];
+  const hash = createHash('sha256').update(style).digest('base64');
+  assert.equal(policy, `default-src 'none'; style-src 'sha256-${hash}'; base-uri 'none'; form-action 'none'`);
+});
+
+// Shapes a document can take after its owner changes it, with no pull request. No schema is trusted to stop them.
+const EVIL = [undefined, null, 0, -1, 1e308, NaN, '', 'x', [], [[]], [null], [[null]], {}, { bbox: null }, { bbox: [null] }, { interval: [] }, [['a', 'b', 'c', 'd']],
+  [[1e308, 1, 1e308, 2]], [[1, 2, 3]], [[1, 91, 2, 92]], [['2026-99-99T00:00:00Z', null]], [[{}, {}]], 'x'.repeat(5000), true, { length: 4 }];
+const PLACES = [['title'], ['opensensor:mobility'], ['updated'], ['extent'], ['extent', 'spatial'], ['extent', 'spatial', 'bbox'], ['extent', 'temporal'],
+  ['extent', 'temporal', 'interval'], ['links'], ['partition:glob'], ['storage:schemes'], ['stac_extensions'], ['id'], ['type'], ['stac_version']];
+const evilOnes = (id) => PLACES.flatMap((place) => EVIL.map((value) => {
+  const doc = JSON.parse(example(id));
+  place.slice(0, -1).reduce((at, key) => at[key], doc)[place.at(-1)] = value;
+  return [`${place.join('.')} = ${JSON.stringify(value)?.slice(0, 40)}`, doc];
+}));
+
+test('the facts of a hostile Collection are refused or in shape, never more', () => {
+  for (const id of [FIXED, MOVING]) {
+    for (const [what, doc] of evilOnes(id)) {
+      let facts;
+      try {
+        facts = factsOf(doc, spec);
+      } catch (e) {
+        assert.match(e.message, /cannot be used$/, what);
+        continue;
+      }
+      assert.ok(facts.title.length <= 200 && facts.bbox.every(Number.isFinite) && facts.temporal.length === 2, what);
+      assert.doesNotThrow(() => renderPage({ generated: day(0), things: [{ ...facts, errors: [] }] }, {}), what);
+    }
+  }
+  for (const change of [(d) => { d.extent.spatial.bbox = [[1, 2, 'x', 3, 4, 5]]; }, (d) => { d.extent.spatial.bbox = [[1, 2, 3, 91]]; },
+    (d) => { d.extent.spatial.bbox = [[-181, 2, 3, 4]]; }, (d) => { d.updated = `2026-01-01T00:00:00.${'0'.repeat(500)}Z`; }]) {
+    assert.throws(() => factsOf(JSON.parse(changed(FIXED, change)), spec), /cannot be used/);
+  }
+  for (const doc of [null, 7, 'x', [], {}]) assert.throws(() => factsOf(doc, spec), /cannot be used/);
+});
+
+test('a Collection that looks like the answer of an API is refused, since the STAC schemas would be skipped', async () => {
+  for (const key of ['collections', 'features']) {
+    for (const value of [[], [{}], null]) {
+      const { status, errors } = await check(FIXED, changed(FIXED, (d) => { d[key] = value; delete d.license; }));
+      assert.deepEqual([status, errors], ['invalid', [`a Collection has no ${key}`]]);
+    }
+  }
+});
+
+test('an offset in a time is turned into UTC', () => {
+  const doc = JSON.parse(changed(FIXED, (d) => { d.updated = '2026-10-24T15:14:50.412+02:00'; }));
+  assert.equal(factsOf(doc, spec).updated, '2026-10-24T13:14:50.412Z');
+});
+
+test('one hostile Collection does not stop the build of the others', async () => {
+  const things = folder({ [`${FIXED}.yaml`]: yamlOf(FIXED), [`${MOVING}.yaml`]: yamlOf(MOVING) });
+  const list = (key, change) => changed(FIXED, (d) => { d[key] = []; change(d); });
+  const bodies = [
+    list('collections', (d) => { d.extent.spatial = {}; }),
+    list('features', (d) => { d.extent.spatial.bbox = null; }),
+    list('collections', (d) => { d.extent.spatial.bbox = [[1e308, 1, 1e308, 2]]; }),
+    list('collections', (d) => { d['opensensor:mobility'] = 'moving'; delete d.extent.spatial; }),
+    changed(FIXED, (d) => { d.type = ['Collection']; }),
+    changed(FIXED, (d) => { d.type = 'Catalog'; }),
+    changed(FIXED, (d) => { d.links = { length: 1 }; }),
+    'null', '7', '[]', '"x"',
+  ];
+  for (const body of bodies) {
+    const { things: [bad, good] } = await build({ things, out: join(scratch, 'hostile'), admin: join(scratch, 'none'), now: day(0),
+      options: fast({ [urlOf(FIXED)]: body, [urlOf(MOVING)]: example(MOVING) }) });
+    assert.deepEqual([bad.status, good.status], ['invalid', 'valid'], body.slice(0, 80));
+    assert.ok(bad.errors.length > 0);
+  }
+});
+
+test('a throw while one Thing is read marks only that Thing', async () => {
+  const broken = { ...spec, get h3() { throw new Error('boom'); } };
+  const result = await checkThing({ name: `${FIXED}.yaml`, id: FIXED, errors: [], ...parseEntry(yamlOf(FIXED)) }, broken, fast({ [urlOf(FIXED)]: example(FIXED) }));
+  assert.deepEqual([result.status, result.collection], ['invalid', undefined]);
+  assert.match(result.errors[0], /cannot be read as a Thing, boom/);
+});
+
+test('the STAC validator cannot be sent to an address a document names', async () => {
+  let asked = 0;
+  const server = createServer((_, answer) => { asked += 1; answer.end('{}'); });
+  await new Promise((ready) => { server.listen(0, '127.0.0.1', ready); });
+  const url = `http://127.0.0.1:${server.address().port}/schema.json`;
+  try {
+    // Members of such a list are validated too, and their extensions were never compared with spec.json.
+    const member = JSON.parse(changed(FIXED, (d) => { d.stac_extensions = [url]; }));
+    assert.equal((await stacErrors({ collections: [member] }, spec)).length, 1);
+    assert.equal(asked, 0);
+  } finally {
+    server.close();
+  }
+});
+
+test('long text of a Collection cannot fill the index', () => {
+  assert.equal([...short('😀'.repeat(300))].length, 200);
+  assert.equal(short('a\ud800'), 'a\ufffd');
+  const facts = factsOf(JSON.parse(changed(FIXED, (d) => { d.title = 'x'.repeat(100_000); })), spec);
+  const result = { name: `${FIXED}.yaml`, id: FIXED, url: urlOf(FIXED), status: 'valid', errors: [], facts };
+  const none = { status: 'off', message: null, things: new Map() };
+  const { things: [thing, bad] } = buildIndex([result, { ...result, facts: undefined, status: 'invalid', errors: Array(50).fill('e'.repeat(1500)) }], spec, day(0), none);
+  assert.equal(thing.title.length, 200);
+  assert.ok(bad.errors.length === 5 && bad.errors.every((e) => e.length === 300));
+  const index = { things: [thing, bad] };
+  const whole = Buffer.byteLength(indexText(index));
+  assert.deepEqual(JSON.parse(indexText(index, whole)), index);
+  assert.deepEqual(JSON.parse(indexText(index, whole - 1)).things[1].errors, ['left out, see the log']);
+  assert.throws(() => indexText(index, 100), /larger than 100 bytes/);
+});
+
+test('a history with bad facts is not shown', () => {
+  const old = { id: FIXED, collection: urlOf(FIXED), title: 'Old', mobility: 'fixed', bbox: [1, 2, 3, 4], grid_code: null, temporal: [null, null], updated: null };
+  const index = (change) => buildIndex([{ name: `${FIXED}.yaml`, id: FIXED, url: urlOf(FIXED), status: 'invalid', errors: ['x'] }], spec, day(1),
+    { status: 'loaded', message: null, things: new Map([[FIXED, { ...old, ...change }]]) }).things[0];
+  assert.deepEqual([index({}).stale, index({}).title], [true, 'Old']);
+  for (const change of [{ bbox: 'x' }, { temporal: null }, { updated: {} }, { mobility: '<b>' }]) assert.deepEqual([index(change).stale, index(change).title], [false, null]);
+});
+
+test('each day reads the Things in another order and gives them back in the same one', async () => {
+  const ids = Array.from({ length: 30 }, (_, n) => `00000000-0000-4000-8000-0000000000${String(n).padStart(2, '0')}`);
+  const entries = ids.map((id) => ({ name: `${id}.yaml`, id, errors: [], entry: { collection: urlOf(id), contact: 'octocat' } }));
+  const orderOf = async (shuffle) => {
+    const asked = [];
+    const results = await checkThings(entries, spec, { shuffle, waitMs: 0, tries: 1, fetcher: async (url) => { asked.push(url); return new Response('', { status: 404 }); } });
+    assert.deepEqual(results.map((r) => r.id), ids);
+    return asked.join();
+  };
+  const [one, two] = [await orderOf('2026-01-01'), await orderOf('2026-01-02')];
+  assert.notEqual(one, two);
+  assert.equal(one, await orderOf('2026-01-01'));
+  assert.equal(await orderOf(undefined), ids.map(urlOf).join());
+});
+
+test('the page links to the form only when its sign in works', () => {
+  const page = (form) => renderPage({ generated: day(0), things: [] }, { form });
+  assert.match(page(true), /<a href="admin\/">add a Thing/);
+  assert.doesNotMatch(page(false), /admin\//);
+  assert.match(page(false), /CONTRIBUTING\.md">add a Thing/);
+});
+
+test('only a maintainer can change a path outside things/', () => {
+  const paths = ['things/a.yaml', 'things', '.github/workflows/validate.yml', 'thingsx/a', '.npmrc'];
+  assert.equal(pathErrors({ login: 'octocat' }, paths).length, 4);
+  assert.equal(pathErrors({ login: 'intake[bot]', intake: true }, paths).length, 4);
+  assert.deepEqual(pathErrors({ login: 'boss', maintainer: true }, paths), []);
+});
+
+test('the jobs that can sign in run no package and no check, and the settings that protect main are there', () => {
+  const read = (path) => readFileSync(join(ROOT, path), 'utf8');
+  const { jobs } = YAML.parse(read('.github/workflows/daily.yml'));
+  assert.equal(jobs.build.permissions['id-token'], undefined);
+  assert.equal(jobs.build.environment, undefined);
+  for (const name of ['store', 'deploy']) assert.doesNotMatch(JSON.stringify(jobs[name]), /npm |build\.mjs|validate\.mjs|store-catalog\.mjs/);
+  assert.deepEqual(Object.keys(jobs).filter((name) => jobs[name].environment === 'catalog'), ['store']);
+  assert.ok(YAML.parse(read('.github/workflows/validate.yml')).on.pull_request.types.includes('edited'));
+  // The last rule that matches a path wins, and one without an owner frees it.
+  assert.deepEqual(read('.github/CODEOWNERS').split('\n').filter((l) => l && !l.startsWith('#')).map((l) => l.split(/\s+/).filter(Boolean)),
+    [['*', '@walkthru-earth/maintainers'], ['/things/']]);
+});
+
+const STORE = 'https://store.example/bucket/net';
+const planned = (change = () => {}) => {
+  const at = folder();
+  const month = `thing=${FIXED}/year=2026/month=10`;
+  mkdirSync(join(at, month), { recursive: true });
+  const documents = [`${month}/catalog.json`, 'README.md'].map((path, n) => {
+    writeFileSync(join(at, path), `body ${n}`);
+    return { path, bytes: 6, sha256: createHash('sha256').update(`body ${n}`).digest('hex'), content_type: 'x', replaces: n ? `"${'a'.repeat(32)}"` : null };
+  });
+  change(documents, at);
+  writeFileSync(join(at, 'store-catalog-plan.json'), JSON.stringify({ documents }));
+  return at;
+};
+test('the upload writes the planned files with a condition on each', () => {
+  const calls = [];
+  assert.equal(upload(planned(), STORE, (args) => calls.push(args.join(' '))), 2);
+  assert.match(calls[0], new RegExp(`--endpoint-url https://store\\.example .*--bucket bucket --key net/thing=${FIXED}/year=2026/month=10/catalog\\.json .*application/json --cache-control no-cache --if-none-match \\*$`));
+  assert.match(calls[1], /--key net\/README\.md .*--if-match "a{32}"$/);
+  const source = readFileSync(join(spec.folder, 'scripts/catalog-host.mjs'), 'utf8');
+  const uuid = /^const UUID = '(.+)';$/m.exec(source)?.[1] ?? spec.canonical.UUID;
+  const wanted = /^const HOST_FILE = new RegExp\(`(.+)`\);$/m.exec(source)[1].replaceAll('\\\\', '\\');
+  assert.equal(HOST_FILE.source.replaceAll('\\/', '/'), wanted.replace('${UUID}', uuid));
+});
+for (const [what, change, wanted] of [
+  ['the Collection of a Thing', (d) => { d[1].path = `thing=${FIXED}/collection.json`; }, /not a name a catalog host may write/],
+  ['a name outside the folder', (d) => { d[1].path = '../README.md'; }, /not a name/],
+  ['a file twice', (d) => { d.push(d[0]); }, /twice/],
+  ['another content', (d, at) => { writeFileSync(join(at, 'README.md'), 'evil 1'); }, /not the file of the plan/],
+  ['another size', (d) => { d[1].bytes = 7; }, /planned size/],
+  ['a missing file', (d, at) => { rmSync(join(at, 'README.md')); }, /not in the folder/],
+  ['a file the plan does not name', (d, at) => { writeFileSync(join(at, 'x'), ''); }, /not in the plan/],
+  ['a link', (d, at) => { rmSync(join(at, 'README.md')); symlinkSync('/etc/hosts', join(at, 'README.md')); }, /not a file/],
+  ['a link to the same content', (d, at) => { cpSync(join(at, 'README.md'), join(scratch, 'same')); rmSync(join(at, 'README.md')); symlinkSync(join(scratch, 'same'), join(at, 'README.md')); d[1].bytes = lstatSync(join(at, 'README.md')).size; }, /not a file/],
+  ['a folder that is a link', (d, at) => { symlinkSync('/etc', join(at, 'etc')); }, /not in the plan/],
+  ['an option as ETag', (d) => { d[1].replaces = '--debug'; }, /no usable ETag/],
+  ['no ETag key', (d) => { delete d[1].replaces; }, /no usable ETag/],
+]) {
+  test(`an upload with ${what} is refused before the first write`, () => {
+    const calls = [];
+    assert.throws(() => upload(planned(change), STORE, (args) => calls.push(args)), wanted);
+    assert.equal(calls.length, 0);
+  });
+}
+test('the upload needs https and no npm package, and stops at the first failed write', () => {
+  assert.throws(() => upload(planned(), 'http://store.example/bucket/net', () => {}), /not an https address/);
+  assert.throws(() => upload(planned(), 's3://bucket/net', () => {}), /not an https address/);
+  let calls = 0;
+  assert.throws(() => upload(planned(), STORE, () => { calls += 1; throw Object.assign(new Error('x'), { stderr: 'PreconditionFailed' }); }), /was not uploaded, PreconditionFailed/);
+  assert.equal(calls, 1);
+  const bare = folder();
+  for (const path of ['scripts', 'spec.json', 'package.json']) cpSync(join(ROOT, path), join(bare, path), { recursive: true });
+  const { status, stderr } = spawnSync(process.execPath, [join(bare, 'scripts/store-upload.mjs')], { encoding: 'utf8' });
+  assert.equal(status, 2);
+  assert.match(stderr, /usage/);
+});
+
+const [someone, boss, bot] = [{ login: 'octocat' }, { login: 'boss', maintainer: true }, { login: 'intake[bot]', intake: true }];
+const by = (contact) => ({ contact });
+const hidden = { contact_private: true };
+for (const [what, author, change, allowed] of [
+  ['add an entry with the own username', someone, { after: by('OctoCat') }, true],
+  ['add an entry with an email address', someone, { after: by('me@example.org') }, true],
+  ['add an entry for another user', someone, { after: by('hubot') }, false],
+  ['add a private entry', someone, { after: hidden }, false],
+  ['change the own entry', someone, { before: by('Octocat'), after: by('octocat') }, true],
+  ['hand the own entry over', someone, { before: by('octocat'), after: by('hubot') }, true],
+  ['make the own entry private', someone, { before: by('octocat'), after: hidden }, false],
+  ['take the entry of another user', someone, { before: by('hubot'), after: by('octocat') }, false],
+  ['make the entry of another user private', someone, { before: by('hubot'), after: hidden }, false],
+  ['change an entry with an email address', someone, { before: by('me@example.org'), after: by('octocat') }, false],
+  ['take a private entry', someone, { before: hidden, after: by('octocat') }, false],
+  ['remove a private entry', someone, { before: hidden, removed: true }, false],
+  ['change an entry nobody can read', someone, { before: null, after: by('octocat') }, false],
+  ['break an entry of another user', someone, { before: by('hubot') }, false],
+  ['remove the own entry', someone, { before: by('octocat'), removed: true }, true],
+  ['remove the entry of another user', someone, { before: by('hubot'), removed: true }, false],
+  ['change a private entry as a maintainer', boss, { before: hidden, after: by('hubot') }, true],
+  ['add a private entry as a maintainer', boss, { after: hidden }, true],
+  ['add a private entry as the intake', bot, { after: hidden }, true],
+  ['remove a private entry as the intake', bot, { before: hidden, removed: true }, true],
+  ['change a private entry as the intake', bot, { before: hidden, after: hidden }, false],
+  ['break a private entry as the intake', bot, { before: hidden }, false],
+  ['remove an entry of a user as the intake', bot, { before: by('hubot'), removed: true }, false],
+  ['remove an entry with an email address as the intake', bot, { before: by('me@example.org'), removed: true }, false],
+  ['remove an entry nobody can read as the intake', bot, { before: null, removed: true }, false],
+  ['add an entry for a user as the intake', bot, { after: by('hubot') }, false],
+]) {
+  test(`an author ${allowed ? 'can' : 'cannot'} ${what}`, () => {
+    assert.equal(ownershipErrors(author, change).length, allowed ? 0 : 1);
+  });
+}
+
+const eventOf = (login, author_association, { type = 'User', head = 'o/r', base = 'o/r' } = {}) => join(folder({ 'event.json': JSON.stringify({
+  pull_request: { user: { login, type }, author_association, head: { repo: head && { full_name: head } }, base: { repo: { full_name: base } } },
+}) }), 'event.json');
+test('only the named bot on a branch of this repository is the intake', () => {
+  const is = (login, change, name = 'intake[bot]') => authorOf(eventOf(login, 'NONE', { type: 'Bot', ...change }), name).intake;
+  assert.equal(is('intake[bot]'), true);
+  assert.equal(is('other[bot]'), false);
+  assert.equal(is('intake[bot]', { type: 'User' }), false);
+  assert.equal(is('intake[bot]', { head: 'fork/r' }), false);
+  for (const name of ['github-actions[bot]', 'GitHub-Actions[bot]', 'intake', 'a b[bot]', '[bot]']) assert.throws(() => is('intake[bot]', {}, name), /made for the intake/);
+  // A fork that was deleted has no head repository.
+  assert.equal(is('intake[bot]', { head: null }), false);
+  assert.equal(is('intake[bot]', {}, ''), false);
+  assert.equal(authorOf(eventOf('intake[bot]', 'NONE', { type: 'Bot' })).intake, false);
+});
+test('only an owner or a member is a maintainer', () => {
+  const is = (association) => authorOf(eventOf('a', association)).maintainer;
+  assert.deepEqual(['OWNER', 'MEMBER', 'COLLABORATOR', 'CONTRIBUTOR', 'FIRST_TIME_CONTRIBUTOR', 'NONE', undefined].map(is),
+    [true, true, false, false, false, false, false]);
+  assert.throws(() => authorOf(join(folder({ e: '{}' }), 'e')), /names no pull request author/);
+});
+
+test('the copy of the form is the one SHA256SUMS names', { skip: !existsSync(join(ROOT, 'admin')) }, async () => {
+  const admin = join(ROOT, 'admin');
+  assert.deepEqual(adminErrors(admin), []);
+  const copy = join(scratch, 'admin');
+  const fresh = () => { rmSync(copy, { recursive: true, force: true }); cpSync(admin, copy, { recursive: true }); };
+  fresh();
+  writeFileSync(join(copy, 'sveltia-cms.js'), 'x');
+  assert.match(adminErrors(copy).join(), /sveltia-cms\.js is not the file/);
+  await assert.rejects(build({ things: folder(), out: join(scratch, 'refused'), admin: copy, now: day(0) }), /sveltia-cms\.js/);
+  fresh();
+  writeFileSync(join(copy, 'chunks/new.js'), 'x');
+  assert.match(adminErrors(copy).join(), /new\.js is not in SHA256SUMS/);
+  fresh();
+  rmSync(join(copy, 'chunks/ai.js'));
+  assert.match(adminErrors(copy).join(), /ai\.js is in SHA256SUMS and missing/);
+  // The site gets the same bytes.
+  const out = join(scratch, 'with-admin');
+  await build({ things: folder(), out, admin, now: day(0) });
+  for (const path of readdirSync(admin, { recursive: true, withFileTypes: true }).filter((e) => e.isFile()).map((e) => join(e.parentPath, e.name).slice(admin.length + 1))) {
+    assert.ok(readFileSync(join(out, 'admin', path)).equals(readFileSync(join(admin, path))), path);
+  }
+});
+
+test('the form and the schema have the same patterns', { skip: !existsSync(join(ROOT, 'admin')) }, () => {
+  const { fields } = YAML.parse(readFileSync(join(ROOT, 'admin/config.yml'), 'utf8')).collections[0];
+  const { properties } = JSON.parse(readFileSync(join(ROOT, 'schema/entry.schema.json'), 'utf8'));
+  // The form is for people with a GitHub account, so it does not offer contact_private.
+  assert.deepEqual(fields.map((f) => f.name), Object.keys(properties).filter((name) => name !== 'contact_private'));
+  for (const field of fields) {
+    const { pattern, maxLength } = properties[field.name];
+    if (pattern) assert.equal(new RegExp(field.pattern[0]).source, new RegExp(pattern).source, field.name);
+    if (field.maxlength) assert.equal(field.maxlength, maxLength, field.name);
+  }
+});
+
+test('text from outside cannot be a log command or HTML', () => {
+  assert.equal(printable('::error::x'), ': :error::x');
+  assert.equal(printable('  ::error::x'), '  : :error::x');
+  assert.equal(printable('a ##[error]x'), 'a ## [error]x');
+  assert.equal(printable('a\n::error::x'), 'a\\u{a}::error::x');
+  assert.equal(escapeHtml('<a href="\'&">'), '&lt;a href=&quot;&#39;&amp;&quot;&gt;');
+});
+
+test('the validate command fails a pull request with a bad entry, and passes one with no entry change', () => {
+  const tree = (files) => {
+    const at = folder();
+    mkdirSync(join(at, 'things'));
+    for (const [name, text] of Object.entries(files)) writeFileSync(join(at, 'things', name), text);
+    return at;
+  };
+  const run = (base, head, event = eventOf('octocat', 'NONE'), env = {}, paths = ['things/x']) => spawnSync(process.execPath, [join(ROOT, 'scripts/validate.mjs'), '--base', base, '--head', head, '--event', event, '--paths', join(folder({ paths: paths.map((path) => `${path}\0`).join('') }), 'paths')], { encoding: 'utf8', env: { ...process.env, INTAKE_BOT_LOGIN: '', ...env } });
+  const base = tree({ [`${FIXED}.yaml`]: yamlOf(FIXED) });
+  const same = run(base, tree({ [`${FIXED}.yaml`]: yamlOf(FIXED) }));
+  assert.equal(same.status, 0, same.stderr);
+  assert.match(same.stdout, /0 entries checked/);
+  const bad = run(base, tree({ [`${FIXED}.yaml`]: yamlOf(FIXED), '$(touch x)\n::error::.yaml': 'x' }));
+  assert.equal(bad.status, 1, bad.stderr);
+  assert.match(bad.stdout, /1 entries checked, 0 removed, 1 failed/);
+  assert.doesNotMatch(bad.stdout, /^\s*::/m);
+  const gone = run(base, tree({}));
+  assert.equal(gone.status, 0, gone.stderr);
+  assert.match(gone.stdout, /^removed /m);
+  const stolen = run(base, tree({}), eventOf('mallory', 'CONTRIBUTOR'));
+  assert.equal(stolen.status, 1);
+  assert.match(stolen.stdout, /only its contact or a maintainer/);
+  assert.equal(run(base, tree({}), eventOf('mallory', 'MEMBER')).status, 0);
+  const taken = run(base, tree({ [`${FIXED}.yaml`]: yamlOf(FIXED).replace('octocat', 'mallory') }), eventOf('mallory', 'NONE'));
+  assert.equal(taken.status, 1);
+  assert.match(taken.stdout, /the author is mallory/);
+  const hiddenBase = tree({ [`${FIXED}.yaml`]: PRIVATE });
+  const intake = eventOf('intake[bot]', 'NONE', { type: 'Bot' });
+  assert.equal(run(hiddenBase, tree({}), intake, { INTAKE_BOT_LOGIN: 'intake[bot]' }).status, 0);
+  assert.equal(run(hiddenBase, tree({}), intake).status, 1);
+  const wide = [base, tree({ [`${FIXED}.yaml`]: yamlOf(FIXED) })];
+  const outside = run(...wide, undefined, {}, ['things/x', 'admin/config.yml', '\n::error::x']);
+  assert.equal(outside.status, 1);
+  assert.match(outside.stdout, /refused admin\/config\.yml is outside things\/[^]* 2 failed/);
+  assert.doesNotMatch(outside.stdout, /^\s*::/m);
+  assert.equal(run(...wide, eventOf('boss', 'MEMBER'), {}, ['admin/config.yml']).status, 0);
+  const env = { INTAKE_BOT_LOGIN: 'intake[bot]' };
+  const other = PRIVATE.replace(FIXED, MOVING);
+  const swap = run(hiddenBase, tree({ [`${MOVING}.yaml`]: other }), intake, env);
+  assert.equal(swap.status, 1);
+  assert.match(swap.stdout, /refused the intake cannot remove and add entries in one pull request/);
+  assert.doesNotMatch(run(hiddenBase, tree({ [`${FIXED}.yaml`]: PRIVATE, [`${MOVING}.yaml`]: other }), intake, env).stdout, /remove and add/);
+  assert.doesNotMatch(run(hiddenBase, tree({ [`${MOVING}.yaml`]: other }), eventOf('boss', 'MEMBER')).stdout, /remove and add/);
+  // The rule is for the bot only. A person may swap two entries of their own.
+  assert.doesNotMatch(run(base, tree({ [`${MOVING}.yaml`]: yamlOf(FIXED).replace(FIXED, MOVING) })).stdout, /remove and add/);
+  const shared = run(...wide, undefined, { INTAKE_BOT_LOGIN: 'github-actions[bot]' });
+  assert.equal(shared.status, 2);
+  assert.match(shared.stderr, /github-actions\[bot\] is refused/);
+  // Without the list of paths the check would pass what it did not look at.
+  const blind = spawnSync(process.execPath, [join(ROOT, 'scripts/validate.mjs'), '--base', base, '--head', base, '--event', eventOf('octocat', 'NONE')], { encoding: 'utf8' });
+  assert.equal(blind.status, 2);
+});
+
+// The writer itself is the spec's and is tested there. These are the parts this repository adds around it.
+test('the store writer links only File Items with a Parquet file, and never writes into the store', () => {
+  const store = join(scratch, 'store');
+  const thing = `thing=${FIXED}`;
+  cpSync(join(spec.folder, 'examples', thing), join(store, thing), { recursive: true });
+  const files = () => readdirSync(store, { recursive: true }).sort();
+  for (const path of files().filter((p) => /year=[0-9]{4}\/(month=[0-9]{2}\/)?(catalog\.json|README\.md|AGENTS\.md)$/.test(p))) rmSync(join(store, path));
+  const itemsOf = () => files().filter((p) => /data_[0-9]{4}(_[0-9]{2})?\.json$/.test(p));
+  // The writer reads only the names of File Items, so a copy with the name of a further file is one more.
+  const [one] = itemsOf();
+  cpSync(join(store, one), join(store, one.replace(/\.json$/, '_02.json')));
+  const items = itemsOf();
+  for (const item of items) rmSync(join(store, item.replace(/json$/, 'parquet')), { force: true });
+  for (const item of items.slice(1)) writeFileSync(join(store, item.replace(/json$/, 'parquet')), 'x');
+  const before = files();
+  const out = join(scratch, 'store-out');
+  const host = join(spec.folder, 'fixtures/host.json');
+  const cli = (...args) => spawnSync(process.execPath, [join(ROOT, 'scripts/store-catalog.mjs'), ...args], { encoding: 'utf8' });
+  const run = cli(store, '--host', host, '--out', out);
+  assert.equal(run.status, 0, run.stderr);
+  assert.match(run.stdout, /1 File Items with no Parquet file/);
+  assert.match(run.stdout, /Dry run, the store was not changed/);
+  assert.deepEqual(files(), before);
+  const linked = readdirSync(out, { recursive: true }).filter((p) => /month=[0-9]{2}\/catalog\.json$/.test(p))
+    .flatMap((p) => JSON.parse(readFileSync(join(out, p), 'utf8')).links.filter((l) => l.rel === 'item'));
+  assert.equal(linked.length, items.length - 1);
+  assert.equal(cli(store, '--upload').status, 2);
+  assert.equal(cli('https://user:secret@host.example/b/p').status, 2);
+  const plain = cli('s3://b/p', '--endpoint', 'http://store.example', '--region', 'x', '--out', out);
+  assert.equal(plain.status, 2);
+  assert.match(plain.stderr, /credentials go over https/);
+});

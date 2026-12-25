@@ -1,0 +1,30 @@
+name: Problem with the data of a Thing
+description: A wrong place, wrong values or a store that does not answer
+title: "Data problem"
+body:
+  - type: markdown
+    attributes:
+      value: |
+        The registry does not hold the data and cannot change it. A maintainer passes this on to the contact of the entry.
+        This issue is public. Do not write an email address or a secret here.
+  - type: input
+    id: thing
+    attributes:
+      label: Thing UUID
+      description: The id on the network page or in index.json
+      placeholder: 123e4567-e89b-12d3-a456-426614174000
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: What is wrong
+      description: Name the column and the time in UTC if you can.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: false

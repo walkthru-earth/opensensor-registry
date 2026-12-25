@@ -1,0 +1,8 @@
+# Who must review a change, once the ruleset of main asks for code owners.
+# Everything has an owner, so a new file at the root is covered too. Only the
+# entries need no code owner, their check and a normal review are enough.
+#
+# GitHub ignores a team that does not exist or has no write access. See
+# "Set up the repository, once" in README.md for the call that shows it.
+*         @walkthru-earth/maintainers
+/things/

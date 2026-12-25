@@ -1,0 +1,49 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "OpenSensor registry entry",
+  "description": "One Thing, in things/<thing-uuid>.yaml. The entry only points at the Thing Collection. Everything else is read from the Collection at each build.",
+  "type": "object",
+  "required": [
+    "collection"
+  ],
+  "additionalProperties": false,
+  "oneOf": [
+    {
+      "required": [
+        "contact"
+      ]
+    },
+    {
+      "required": [
+        "contact_private"
+      ]
+    }
+  ],
+  "properties": {
+    "collection": {
+      "type": "string",
+      "maxLength": 1000,
+      "pattern": "^https://[A-Za-z0-9.-]+(:[0-9]+)?/([^\\s?#@\\\\<>\"]+/)?collection\\.json$",
+      "description": "The absolute https URL of the collection.json of the Thing. It has no user, query or fragment, so a signed URL with a secret cannot be registered by mistake."
+    },
+    "contact": {
+      "type": "string",
+      "maxLength": 254,
+      "pattern": "^(?:[A-Za-z0-9](?:-?[A-Za-z0-9]){0,38}|[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]+(?:\\.[A-Za-z0-9-]+)+)$",
+      "description": "The point of contact for this entry, a GitHub username or an email address. It is public in this repository and its history. With an email address only a maintainer can change or remove the entry."
+    },
+    "contact_private": {
+      "type": "boolean",
+      "const": true,
+      "description": "Instead of contact, for an owner who registered without a GitHub account. The intake keeps the address and it is not in this repository. Only the intake bot or a maintainer may add such an entry."
+    },
+    "notes": {
+      "type": "string",
+      "maxLength": 280,
+      "not": {
+        "pattern": "[^\\s@]@[^\\s@]"
+      },
+      "description": "Optional short free text for the reviewers. No email address."
+    }
+  }
+}

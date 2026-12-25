@@ -1,0 +1,31 @@
+name: Remove a Thing
+description: Ask for an entry to be taken out of the registry
+title: "Remove a Thing"
+body:
+  - type: markdown
+    attributes:
+      value: |
+        If the contact of the entry is your GitHub username, a pull request that deletes the file is faster.
+        This issue is public. Do not write an email address or a secret here.
+        The registry only holds a pointer. The data stays in the store of its owner, and the file stays in the git history.
+  - type: input
+    id: thing
+    attributes:
+      label: Thing UUID
+      description: The name of the file in things/, without .yaml
+      placeholder: 123e4567-e89b-12d3-a456-426614174000
+    validations:
+      required: true
+  - type: textarea
+    id: relation
+    attributes:
+      label: Your relation to the Thing
+      description: For example the owner, or the person who lives where it stands. A maintainer may ask how to confirm this.
+    validations:
+      required: true
+  - type: textarea
+    id: reason
+    attributes:
+      label: Reason
+    validations:
+      required: false

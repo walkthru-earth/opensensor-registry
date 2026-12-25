@@ -1,0 +1,439 @@
+# The add a Thing page
+
+The page in `admin/` lets an owner add a Thing without git. It is
+[Sveltia CMS](https://github.com/sveltia/sveltia-cms) 5.22.0, served from a copy
+in `admin/`, so the page uses no CDN. It saves one file,
+`things/<thing-uuid>.yaml`, in the contributor's fork and opens a pull request.
+
+It works on the repository `walkthru-earth/opensensor-registry`, branch `main`.
+Facts below were checked on
+2026-12-25. Numbers like [3] point to the list under Sources.
+
+Sign in needs the owner setup below. Until it is done, `base_url` in
+`admin/config.yml` is `https://replace-me.invalid` and the network page does not link
+here.
+
+## Add a Thing (for contributors)
+
+You need your `collection.json` on a public `https://` address. This page also
+needs a GitHub account for sign in. The contact may be an email address, which
+lets a person without an account be named as the contact.
+
+1. Open the admin page and choose **Sign In with GitHub**.
+2. The first time, the CMS asks to make a copy (a fork) of the registry on your
+   account. Accept it. If you decline, sign in stops [1].
+3. Open **Things** and create a new one.
+4. In the **Slug** panel on the side, type your Thing UUID. It is the
+   `thing=<uuid>` part of your store path and the `id` in your
+   `collection.json`. Upper case is saved as lower case.
+5. Fill the form.
+   - **Collection URL.** Starts with `https://` and ends in `/collection.json`.
+     No `?`, `#` or `@`, so a signed URL is not accepted.
+   - **Public contact.** A GitHub username without `@`, or an email address such
+     as `owner@example.org`. It is public in the repository and its git history.
+     If you sign in with GitHub, give your own username, because the pull request
+     check compares it with the author. With an email address, only a maintainer
+     can change or remove the entry later.
+   - **Notes.** Optional, at most 280 characters. Everyone can read it.
+6. Save. A saved draft stays in your fork and nobody sees it [1].
+7. Choose **Send for Review**. This opens the pull request [1]. If you chose
+   **Later**, change the entry status to **In Review** when ready.
+8. The checks and a maintainer look at the pull request. To fix something, open
+   the same entry, change it and save.
+
+The saved file looks like this. An empty notes field is left out.
+
+```yaml
+collection: https://data.example.org/thing=123/collection.json
+contact: yharby
+```
+
+To remove a Thing that is already merged, open a normal pull request on GitHub
+or ask a maintainer. Delete is off in this page.
+
+## Review and merge (for maintainers)
+
+A contribution is a normal pull request from a fork [2].
+
+1. Open it on GitHub. You can also see it on the Editorial Workflow board in the
+   CMS, marked **From a fork**. Merging is done on GitHub [2].
+2. GitHub may hold the checks of a fork until a maintainer approves the run [18].
+   Read the changed files before you approve.
+3. Check that the pull request changes only one file under `things/`.
+4. Check that the checks pass.
+5. The check compares a username contact with the author of the pull request. An
+   email contact is for you to judge, also when someone changes an existing
+   entry.
+6. Merge. Closing without merging puts the entry back to Draft for the
+   contributor [2].
+
+A maintainer edits an entry with `contact_private: true` as a file on GitHub,
+not in the form, because on the `test-repo` backend the form refused to save it
+without a `contact`, and once one was typed it kept both fields, which the check
+refuses.
+
+Maintainers with write access do not get a fork. The CMS works on this
+repository directly for them [3]. To see what contributors see, sign in with an
+account without write access [3].
+
+## Sign in, what to use
+
+### Requirements
+
+One OAuth Worker on the Cloudflare free plan and one GitHub **OAuth app**. Besides GitHub
+the Worker is the only provider that sign in needs.
+
+- The Worker hands a token only to the origin of the admin page, by exact comparison.
+- The callback URL of the app is one exact address, with no wildcard.
+- The app belongs to `walkthru-earth`. Apps owned by the organization get access to it
+  without a separate approval [13].
+- Decide on token expiry. Sveltia uses a refresh token only when the sign in returned
+  one, and works with the access token alone without one [8]. Apps registered from
+  2027-01-05 only give tokens that expire after 8 hours [6], and tokens that expire are
+  the default for apps registered since August 2026 [7][9]. With such an app the Worker
+  must renew tokens.
+
+To renew, Sveltia sends `POST` to the
+same address it opens for sign in, `<base_url>/auth`, with the JSON body
+`grant_type` = `refresh_token`, `refresh_token` and an empty `client_id` [8].
+The sign in message must then carry `refreshToken` next to `token` [8].
+
+### A Worker that exists
+
+[Sveltia CMS Authenticator](https://github.com/sveltia/sveltia-cms-auth)
+(`sveltia-cms-auth`), deployed as our own Worker with a GitHub **OAuth app**.
+
+- Open Authoring does not work with a GitHub App [4][5]. The current README
+  describes a GitHub App, so do not follow that part. It says an OAuth app still
+  works but is no longer documented there [5].
+- It passes `public_repo` from `auth_scope` to GitHub and can renew tokens [10].
+- Settings are `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` as a secret, and
+  `ALLOWED_DOMAINS` with the host name of the admin page. Always set the last
+  one [5]. The callback URL of the app is `https://<worker-host>/callback` [5].
+
+### Other ways
+
+- **PKCE.** Sveltia rejects `auth_type: pkce` for GitHub [8].
+- **Access token.** Needs no Worker [4]. A contributor must make a token and
+  paste it. GitHub fine grained tokens cannot contribute to a public repository
+  you are not a member of, so it has to be a classic token [11]. To allow it,
+  set `auth_methods` to `[oauth, token]`.
+- **Sveltia CMS Additions.** It signs in through a GitHub App [12], so it does
+  not fit Open Authoring [4].
+- **Netlify.** The default when `base_url` is not set [4]. Not looked at
+  further.
+
+## Owner setup, once
+
+1. Create the public repository.
+2. The site is one GitHub Pages site on its own subdomain, and the form is
+   under `/admin/` on it. It is not a separate host. Set the custom domain in the
+   Pages settings. The CMS keeps the sign in data in browser storage [4][8], and
+   every page on the same origin can read it. So keep that subdomain for this
+   site only, and add no third party script to any of its pages.
+3. Deploy the Worker and allow only the origin of the admin page in it.
+4. Register the OAuth app and check it against the requirements above.
+5. Put the Worker URL in `base_url` in `admin/config.yml`. After the test by hand below
+   set the repository variable `FORM_SIGN_IN` to `true`.
+6. Repository settings. Keep it public, a public repository already allows forks
+   [14]. Protect `main` and require the checks and a review.
+7. Publish the site so that `/admin/` is reachable over `https://`.
+   `scripts/build.mjs` copies `admin/` into `_site/admin/`.
+
+## Test by hand after setup
+
+None of this has been run. Use a second GitHub account that has no access to the
+repository [3]. Use a private browser window.
+
+| Step | Expect |
+| --- | --- |
+| Open `https://<host>/admin/` | The title and **Sign In with GitHub** |
+| Choose it | A popup to GitHub. It asks for public repositories and profile access, **not** private repositories |
+| Approve | The popup closes and the CMS asks to fork |
+| Accept | A fork appears on the second account and a banner names it |
+| Create a Thing with a test UUID and Collection URL, then save | A branch starting `cms/` in the fork, no pull request yet |
+| Choose Send for Review | A pull request to `main` with one file `things/<uuid>.yaml`, and the checks start |
+| Read the file | Only `collection` and `contact`, plus `notes` if typed |
+| Sign in as maintainer and open the board | The entry, marked From a fork |
+| Close the pull request without merging | The entry returns to Draft for the contributor |
+| Come back after more than 8 hours and save again | Saving still works without a new sign in |
+
+Then check that a UUID with a missing character does not save. Last, revoke the
+test sign in under GitHub Settings, Applications.
+
+## The local copy of the CMS
+
+| File in `admin/` | What it is | Licence |
+| --- | --- | --- |
+| `sveltia-cms.js` | Sveltia CMS 5.22.0, with four font addresses changed | MIT, `sveltia-cms.LICENSE.txt` |
+| `chunks/` | Parts the CMS loads when needed, unchanged | Same package |
+| `fonts/` | Source Sans 3, Noto Mono, Material Symbols Outlined, Latin only | SIL OFL 1.1, and Apache 2.0 for Material Symbols, one file beside each |
+| `SHA256SUMS` | SHA-256 of every file here except `index.html`, `config.yml` and itself | |
+
+- Package `https://registry.npmjs.org/@sveltia/cms/-/cms-5.22.0.tgz`
+  SHA-256 `e0938b284c4940ecbbed0de2628c8b24de606f6e50bf86e4e30375a17cc5cc03`
+- Script as published `https://unpkg.com/@sveltia/cms@5.22.0/dist/sveltia-cms.js`
+  SHA-256 `6b602630f823708baf08c167015612edffd4bf2b5571c4d0b896859bd1db6051`
+- Script in this repository, SHA-256 `a55f589076d967035c6dfa87f330851f6fdb1dccc53e05e512ec8c1b519faaab`
+- Fonts, from `https://cdn.jsdelivr.net/fontsource/fonts/`
+  - `source-sans-3:vf@5.3.2/latin-wght-normal.woff2` to `source-sans-3-normal.woff2`
+  - `source-sans-3:vf@5.3.2/latin-wght-italic.woff2` to `source-sans-3-italic.woff2`
+  - `noto-mono@5.3.1/latin-400-normal.woff2` to `noto-mono.woff2`
+  - `material-symbols-outlined:vf@5.3.13/latin-wght-normal.woff2` to `material-symbols-outlined.woff2`
+
+The published script loads its fonts from jsDelivr and has no setting for that
+[8]. So those four full addresses were replaced with `fonts/<name>.woff2`.
+Nothing else changed, and nothing is built. The script also holds other open
+source libraries in minified form, see `THIRD_PARTY_NOTICES.md`. The package ships only
+its own licence file.
+
+The font licences.
+
+- **Source Sans 3.** `LICENSE.md` of
+  `https://github.com/adobe-fonts/source-sans` at tag `3.052R`, the release of
+  the version named inside the font files.
+  `https://raw.githubusercontent.com/adobe-fonts/source-sans/3.052R/LICENSE.md`
+- **Noto Mono.** The licence file of the Fontsource package.
+- **Material Symbols Outlined.** Apache 2.0.
+  Copyright 2026 Google LLC.  All Rights Reserved.
+  That line is from the name table inside the font file. The licence file is
+  `LICENSE` of `https://github.com/google/material-design-icons` at commit
+  `10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7`.
+  `https://raw.githubusercontent.com/google/material-design-icons/10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7/LICENSE`
+  The Fontsource package 5.3.13 declares OFL-1.1 in its metadata. We follow
+  Apache 2.0, because that is what Google, who makes the symbols, states in the
+  README of its repository.
+
+To check the copy, run `shasum -a 256 -c SHA256SUMS` inside `admin/`.
+
+### Update the CMS
+
+Run both blocks from the repository root with `bash`, `curl`, `python3`,
+`openssl`, `uv` and Google Chrome. Read the release notes first. Set `V` to the
+new version.
+
+**1. Fetch, verify, copy, change the fonts, write the hashes.**
+
+```sh
+V=5.22.0 bash -euo pipefail <<'UPDATE'
+T=$(mktemp -d)
+N=https://registry.npmjs.org/@sveltia/cms
+curl -sSfL -o "$T/cms.tgz" "$N/-/cms-$V.tgz"
+want=$(curl -sSf "$N/$V" | python3 -c 'import json,sys; print(json.load(sys.stdin)["dist"]["integrity"])')
+got=sha512-$(openssl dgst -sha512 -binary "$T/cms.tgz" | openssl base64 -A)
+[ "$want" = "$got" ] || { echo "integrity mismatch"; exit 1; }
+tar -xzf "$T/cms.tgz" -C "$T"
+
+rm -rf admin/chunks admin/fonts
+mkdir -p admin/chunks/assets admin/fonts
+cp "$T/package/dist/sveltia-cms.js" admin/
+cp "$T/package/LICENSE.txt" admin/sveltia-cms.LICENSE.txt
+cp "$T"/package/dist/chunks/*.js admin/chunks/
+find "$T/package/dist/chunks/assets" -type f ! -name '*.map' -exec cp {} admin/chunks/assets/ \;
+
+python3 - <<'FONTS'
+import re, urllib.request
+
+def get(url):
+    req = urllib.request.Request(url, headers={'User-Agent': 'curl/8'})
+    return urllib.request.urlopen(req).read()
+
+path = 'admin/sveltia-cms.js'
+js = open(path, encoding='utf-8', newline='').read()
+urls = sorted(set(re.findall(r'https://cdn\.jsdelivr\.net/fontsource/fonts/[^)"\'` ]+\.woff2', js)))
+assert len(urls) == 4, urls  # a new or missing font needs a look by hand
+for url in urls:
+    family, variable, version, file = re.search(r'fonts/([a-z0-9-]+)(:vf)?@([0-9.]+)/(.+)$', url).groups()
+    name = family
+    if family == 'source-sans-3':
+        name += '-italic' if 'italic' in file else '-normal'
+    open(f'admin/fonts/{name}.woff2', 'wb').write(get(url))
+    package = '@fontsource-variable' if variable else '@fontsource'
+    # These two packages do not carry the licence text of the maker. See the font licences above.
+    licence = get({
+        'source-sans-3': 'https://raw.githubusercontent.com/adobe-fonts/source-sans/3.052R/LICENSE.md',
+        'material-symbols-outlined': 'https://raw.githubusercontent.com/google/material-design-icons/10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7/LICENSE',
+    }.get(family, f'https://cdn.jsdelivr.net/npm/{package}/{family}@{version}/LICENSE'))
+    open(f'admin/fonts/{family}.LICENSE.txt', 'wb').write(licence)
+    js = js.replace(url, f'fonts/{name}.woff2')
+    print(url, '->', name)
+open(path, 'w', encoding='utf-8', newline='').write(js)
+FONTS
+
+(cd admin && find . -type f ! -name .DS_Store ! -path ./index.html ! -path ./config.yml ! -path ./SHA256SUMS | sed 's|^\./||' | LC_ALL=C sort | xargs shasum -a 256 > SHA256SUMS)
+
+sri=sha384-$(openssl dgst -sha384 -binary admin/sveltia-cms.js | openssl base64 -A)
+V=$V SRI=$sri python3 - <<'PIN'
+import os, re
+for path, pattern, new in [
+    ('admin/index.html', r'integrity="[^"]*"', f'integrity="{os.environ["SRI"]}"'),
+    ('admin/index.html', r'Sveltia CMS [0-9.]+,', f'Sveltia CMS {os.environ["V"]},'),
+    ('admin/config.yml', r'@sveltia/cms@[0-9.]+/schema', f'@sveltia/cms@{os.environ["V"]}/schema'),
+]:
+    text, count = re.subn(pattern, new, open(path).read())
+    assert count == 1, (path, pattern)
+    open(path, 'w').write(text)
+PIN
+echo "package integrity $got"
+shasum -a 256 "$T/cms.tgz" "$T/package/dist/sveltia-cms.js" admin/sveltia-cms.js
+UPDATE
+```
+
+**2. Headless check.** It opens the real page, then the form and the board on a
+throwaway copy with the `test-repo` backend, in English and German.
+
+```sh
+bash -euo pipefail <<'CHECK'
+T=$(mktemp -d)
+cp -R admin "$T/admin"
+python3 - "$T/admin/config.yml" <<'TESTCONFIG'
+import sys
+text = open(sys.argv[1]).read()
+a, b = text.index('backend:'), text.index('publish_mode:')
+open(sys.argv[1], 'w').write(text[:a] + 'backend:\n  name: test-repo\n\n' + text[b:])
+TESTCONFIG
+python3 -m http.server 8801 --bind 127.0.0.1 --directory . >/dev/null 2>&1 & A=$!
+python3 -m http.server 8802 --bind 127.0.0.1 --directory "$T" >/dev/null 2>&1 & B=$!
+trap 'kill $A $B' EXIT
+sleep 1
+uvx --with playwright python - <<'BROWSER'
+from playwright.sync_api import sync_playwright
+
+with sync_playwright() as p:
+    browser = p.chromium.launch(channel='chrome')
+    for locale in ('en-US', 'de-DE'):
+        page = browser.new_page(locale=locale)
+        outside, blocked, errors = set(), set(), []
+        page.on('request', lambda r: r.url.startswith('http') and '//127.0.0.1:' not in r.url and outside.add(r.url))
+        page.on('console', lambda m: m.text.startswith('Connecting to') and blocked.add(m.text.split("'")[1]))
+        page.on('pageerror', lambda e: errors.append(str(e)))
+
+        page.goto('http://127.0.0.1:8801/admin/')
+        page.get_by_role('button', name='GitHub').wait_for()
+        page.wait_for_timeout(4000)
+
+        page.goto('http://127.0.0.1:8802/admin/')
+        page.get_by_role('button', name='Test Repository').click()
+        page.wait_for_timeout(1500)
+        page.goto('http://127.0.0.1:8802/admin/#/collections/things/new')
+        page.get_by_role('textbox', name='Slug').fill('123e4567-e89b-12d3-a456-426614174000')
+        page.wait_for_timeout(1500)
+        fonts = page.evaluate("[...document.fonts].filter(f => f.status === 'error').map(f => f.family)")
+        page.goto('http://127.0.0.1:8802/admin/#/workflow')
+        page.get_by_text('In Review').first.wait_for()
+
+        print(locale, 'outside requests', sorted(outside))
+        print(locale, 'blocked', sorted(blocked))
+        print(locale, 'failed fonts', fonts, 'page errors', errors)
+        page.close()
+    browser.close()
+BROWSER
+CHECK
+```
+
+Pass means no outside request, no failed font and no page error. The blocked
+list for 5.22.0 is the version check on `unpkg.com`, the German translation on
+`unpkg.com` and, on the real page, `www.githubstatus.com`. A new entry there is
+a new call to judge. The form fields and file format are not checked here, so
+also follow the manual test above after a release.
+
+## Why a local copy
+
+With the script from the CDN, a headless run of the form and board on the
+`test-repo` backend contacted two extra providers.
+
+| Host | What it served |
+| --- | --- |
+| `unpkg.com` | The script, its chunks, version checks, and the translation for a German browser |
+| `cdn.jsdelivr.net` | Three fonts |
+
+With the GitHub backend it also checks `www.githubstatus.com`. With jsDelivr
+blocked the form still loads, but every icon shows as a word such as
+`arrow_back` and parts of the screen are cut off. So the fonts are needed in
+practice. The local copy removes both CDNs. What is left is the host of the
+page, GitHub and the sign in Worker.
+
+## Outside hosts
+
+The `Content-Security-Policy` in `admin/index.html` is what enforces this list.
+The browser blocks every other host, whatever the CMS tries.
+
+Allowed, and needed.
+
+| Host | When |
+| --- | --- |
+| Its own origin | The page, script, chunks, fonts and config |
+| `api.github.com` | Reading and writing the repository and fork after sign in |
+| `avatars.githubusercontent.com` | The picture of the signed in person |
+| The sign in Worker and `github.com` | The sign in popup, a separate window |
+
+The CMS tries these, or can, and they stay off.
+
+| Host | What for | How it is off |
+| --- | --- | --- |
+| `unpkg.com` | Hourly check for a new version | Blocked. No setting found |
+| `unpkg.com` | Translation of the screens for a browser not set to English | Blocked. The page shows English |
+| `unpkg.com` | Emoji suggestions | `use_emoji_autocomplete: false` on the text fields |
+| `unpkg.com` | Extra libraries for maps, PDF, images, code, dates and accents [17] | No field or option here uses them. Blocked |
+| `unpkg.com` | Spare source if a local chunk fails to load [8] | Blocked |
+| `www.githubstatus.com` | Banner during GitHub incidents | Blocked. No setting found |
+| AI services | AI Assistant panel | `editor.assistant: false`. Blocked |
+| Translation services | Translating entries | Only with several languages, not set up. Blocked |
+| OpenStreetMap | Map field | No map field. Blocked |
+| Stock photo and media services | Picking images | No image field and none configured. Blocked |
+
+The console shows errors for the blocked calls. That is expected.
+
+If the Worker ever has to renew tokens, add its origin to `connect-src`.
+
+## Limits and risks
+
+- **What the token can reach.** `public_repo` can read and write the code of
+  every public repository the person can write to, and also their commit
+  statuses, projects, collaborators and deployments [16]. It is not limited to
+  this registry. A maintainer's token can write to the organization's public
+  repositories.
+- **Profile access.** Sveltia also asks for `user`, which can read and change
+  profile information and includes email and follow access [8][16].
+- The token stays in the browser until sign out. Contributors can revoke it
+  under GitHub Settings, Applications.
+- The form checks only the shape of the values. It does not fetch the
+  Collection. That is the job of the checks in the repository.
+- The workflow scope is not asked for. If workflow files change here, an old
+  fork may show merge conflicts until it is synced on GitHub [19].
+
+## What was checked
+
+| Check | Result |
+| --- | --- |
+| `admin/config.yml` against the config schema in `@sveltia/cms` 5.22.0 | No errors |
+| The slug, URL, contact and notes patterns against good and bad samples | As expected |
+| `admin/index.html` on a local server in a headless browser | Sign in screen shows. Every request went to the local server. The only console errors are the blocked calls |
+| Same, with a German browser | English screen, no outside request |
+| Form and Editorial Workflow board on a copy with the `test-repo` backend | Entry saves, board loads from the local chunks, no outside request |
+| Form rules, same setup, before the move to a local copy | A bad URL and an email in notes are refused, an upper case UUID is saved lower case |
+| Contact field on the local copy with the `test-repo` backend | `@yharby` is refused, `owner@example.org` is saved |
+| GitHub sign in, fork, pull request, review board, and the hosts used after sign in | **Not tested** |
+| Both Workers and token renewal | **Not tested**, read from docs and source only |
+
+## Sources
+
+1. https://sveltiacms.app/docs/workflows/open/contributing
+2. https://sveltiacms.app/docs/workflows/open/reviewing
+3. https://sveltiacms.app/docs/workflows/open
+4. https://sveltiacms.app/docs/backends/github
+5. https://github.com/sveltia/sveltia-cms-auth/blob/9b51c2d61a35fac2e432cda4414ea4d9159f06ea/README.md
+6. https://github.blog/changelog/2026-12-04-require-expiring-user-tokens-for-new-github-apps-and-oauth-apps-ga-ga/
+7. https://github.blog/changelog/2026-08-14-multiple-redirect-uris-and-token-refresh-for-oauth-apps/
+8. Source inside the npm package `@sveltia/cms` 5.22.0 (`dist/sveltia-cms.js.map`), files `services/config/parser/backend.js`, `services/backends/git/github/index.js`, `services/backends/git/shared/auth.js`, `api.js`, `init.js` and `services/user/account.svelte.js`
+9. https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/authorizing-oauth-apps
+10. https://github.com/sveltia/sveltia-cms-auth/blob/9b51c2d61a35fac2e432cda4414ea4d9159f06ea/src/index.js
+11. https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens
+12. https://sveltiacms.app/docs/additions
+13. https://docs.github.com/en/organizations/managing-oauth-access-to-your-organizations-data/about-oauth-app-access-restrictions
+14. https://sveltiacms.app/docs/workflows/open/setup
+15. https://sveltiacms.app/docs/collections/entries/slugs
+16. https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/scopes-for-oauth-apps
+17. https://sveltiacms.app/docs/installation
+18. https://docs.github.com/en/actions/how-tos/manage-workflow-runs/approve-runs-from-forks
+19. https://sveltiacms.app/docs/workflows/open/syncing

@@ -1,0 +1,78 @@
+#!/usr/bin/env node
+// Uploads the documents a dry run of store-catalog.mjs planned.
+//   node scripts/store-upload.mjs <folder> <https://host/bucket/prefix>
+//
+// This runs in the job that holds the store sign in. It needs no npm package and reads no document of a Thing. The
+// folder comes from a job that did both, so nothing in it is trusted. A name must be one a catalog host may write, and
+// each file must have the size and SHA-256 of the plan. All of that is checked before the first write. Each write holds
+// only while the object is still the one the plan read. The AWS CLI does the write, with the credentials in the environment.
+import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { lstatSync, readFileSync, readdirSync, realpathSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { PLAN_FILE, addressOf, contentTypeOf, mayUseHttp } from './store-catalog.mjs';
+import { complain, say } from './lib/text.mjs';
+
+// The same names as HOST_FILE in catalog-host.mjs of the spec. A test compares both.
+const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
+export const HOST_FILE = new RegExp(`^(thing=${UUID}/year=[0-9]{4}/(month=(0[1-9]|1[0-2])/)?)?(catalog\\.json|README\\.md|AGENTS\\.md)$`);
+const MAX_BYTES = 8 * 1024 * 1024;
+
+// A folder that is a link is not entered, and is then a file the plan does not name.
+const filesOf = (folder, at = '') => readdirSync(join(folder, at), { withFileTypes: true })
+  .flatMap((e) => (e.isDirectory() ? filesOf(folder, `${at}${e.name}/`) : [`${at}${e.name}`]));
+
+export const plannedFiles = (folder) => {
+  const { documents } = JSON.parse(readFileSync(join(folder, PLAN_FILE), 'utf8'));
+  if (!Array.isArray(documents)) throw new Error('the plan has no list of documents');
+  const names = new Set();
+  const found = filesOf(folder);
+  for (const { path, bytes, sha256, replaces } of documents) {
+    if (typeof path !== 'string' || !HOST_FILE.test(path)) throw new Error(`${path} is not a name a catalog host may write`);
+    if (names.has(path)) throw new Error(`${path} is in the plan twice`);
+    names.add(path);
+    if (replaces !== null && !(typeof replaces === 'string' && /^"[0-9a-f]{32}(-[0-9]{1,5})?"$/.test(replaces))) throw new Error(`${path} has no usable ETag`);
+    if (!found.includes(path)) throw new Error(`${path} is in the plan and not in the folder`);
+    const file = join(folder, path);
+    const stat = lstatSync(file);
+    if (!stat.isFile() || stat.size > MAX_BYTES || stat.size !== bytes) throw new Error(`${path} is not a file of the planned size`);
+    if (createHash('sha256').update(readFileSync(file)).digest('hex') !== sha256) throw new Error(`${path} is not the file of the plan`);
+  }
+  const extra = found.find((path) => path !== PLAN_FILE && !names.has(path));
+  if (extra) throw new Error(`${extra} is not in the plan`);
+  return documents;
+};
+
+export const upload = (folder, store, aws = (args) => execFileSync('aws', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })) => {
+  const { bucket, prefix, endpoint, region } = addressOf(store, { upload: true });
+  if (!endpoint || (!endpoint.startsWith('https://') && !mayUseHttp(new URL(endpoint).hostname))) throw new Error('the store is not an https address');
+  const documents = plannedFiles(folder);
+  for (const { path, replaces } of documents) {
+    try {
+      aws(['s3api', 'put-object', '--endpoint-url', endpoint, '--region', region ?? 'us-east-1', '--bucket', bucket,
+        '--key', prefix ? `${prefix}/${path}` : path, '--body', join(folder, path),
+        '--content-type', contentTypeOf(path), '--cache-control', 'no-cache',
+        ...(replaces ? ['--if-match', replaces] : ['--if-none-match', '*'])]);
+    } catch (e) {
+      throw new Error(`${path} was not uploaded, ${String(e.stderr || e.message).trim().slice(0, 500)}`);
+    }
+    say(`uploaded ${path}`);
+  }
+  return documents.length;
+};
+
+// With links resolved, or a start through one would do nothing and still end well.
+if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const [folder, store, ...rest] = process.argv.slice(2);
+  if (!folder || !store || rest.length > 0) {
+    complain('usage: node scripts/store-upload.mjs <folder> <https://host/bucket/prefix>');
+    process.exit(2);
+  }
+  try {
+    say(`${upload(resolve(folder), store)} files uploaded`);
+  } catch (e) {
+    complain(`failed, ${e.message}`);
+    process.exitCode = 1;
+  }
+}

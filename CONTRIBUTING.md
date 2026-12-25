@@ -1,0 +1,78 @@
+# Contributing
+
+## A Thing
+
+Follow [Add a Thing](README.md#add-a-thing). **One file under `things/` for each pull
+request, and nothing else.** Only register a Thing you own or may speak for.
+
+- **Change.** Edit the file and open a pull request. A new title or place needs no
+  change here, the next build reads it from the Collection.
+- **The contact is public.** Everyone can read it, and it stays in the git history
+  after a change. Use an address you are fine to show, or a GitHub username.
+- **Never** put a key or a signed URL in a file or a pull request, and no email
+  address anywhere but in `contact`.
+
+### For reviewers, look at the host
+
+The check cannot prove who owns a Thing. Anyone can copy a Collection with its UUID to
+another host, and the first entry holds that UUID. Before you merge a new entry
+
+1. Look at the list of changed files. It is one file under `things/`.
+2. Open the `collection` address. Is the host a store the owner is likely to use.
+3. Read the notes of the check. One appears when the address is not in the store the
+   Collection names. Ask the author why, a custom domain is a good answer.
+4. With an email contact nobody was compared with the author. Ask when in doubt.
+5. With `contact_private` the entry names nobody. Only a maintainer or the bot of the
+   planned intake may open that pull request. Look at the commits too, since anyone with
+   write access can push to its branch, and merge only what the intake or you wrote.
+
+### Remove a Thing
+
+- Your GitHub username is the contact. Open a pull request that deletes the file.
+- The contact is an email address, or you are someone else with a reason, such as
+  the person who lives where the Thing stands. Open an issue with the form **Remove a
+  Thing**. A maintainer checks it and opens the pull request that deletes the file.
+
+The Thing leaves the page at the next daily run. The data stays in the store of its
+owner and the file stays in the git history. If the history itself must be cleaned,
+say so in the issue.
+
+The check needs the Collection online. If it failed because the store was down,
+ask a maintainer to run it again.
+
+## Code
+
+```sh
+npm ci --ignore-scripts
+npm test
+```
+
+The first run fetches stac-opensensor and its packages into `.cache/`. After
+that the tests need no network.
+
+- Every new rule comes with a test that breaks it.
+- Use the checks of stac-opensensor. A rule about Collections belongs there.
+- Update the docs in the same pull request, in short plain English.
+- Lint a workflow change on your computer. CI does not do it.
+
+  ```sh
+  pixi exec -s actionlint==1.7.12 -s shellcheck==0.11.0 -- actionlint
+  pixi exec -s zizmor==1.33.1 -- zizmor .github
+  ```
+
+The tests do not run for a pull request from a fork, so that code from outside
+never runs here. The check `Entries` also fails for a change outside `things/` from
+anyone but a maintainer. So a maintainer reads the change, pushes it to a branch and
+opens the pull request.
+
+## Move the stac-opensensor pin
+
+1. Change `commit` in `spec.json`, and `published` if the version of the schemas
+   changed.
+2. If the Collections name a new extension, put its schema and every
+   schema it refers to in `schema/vendor/<host>/<path>`, add each URL and SHA-256
+   under `schemas`, and update `THIRD_PARTY_NOTICES.md`. A schema that is not listed
+   is an error, never a download.
+3. Run `npm test`, `npm run validate` and `npm run build`.
+
+By contributing you agree that your work is licensed [CC-BY-4.0](LICENSE).

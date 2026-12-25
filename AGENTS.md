@@ -1,0 +1,72 @@
+# Agent map for opensensor-registry
+
+One YAML file per Thing points at its STAC Collection. CI checks the entries and
+builds a network Catalog. Read [README.md](README.md) first.
+
+| Path | What |
+| --- | --- |
+| `things/<uuid>.yaml` | The entries |
+| `schema/entry.schema.json` | The four fields. `admin/config.yml` repeats the patterns, so change both |
+| `spec.json` | The only place that pins stac-opensensor and the STAC schemas |
+| `schema/vendor/` | Unchanged copies of the STAC schemas, by host and path. Never edit one |
+| `.github/workflows/` | `validate` for pull requests, `test` on push, `daily` for all the rest |
+| `scripts/validate.mjs`, `scripts/build.mjs` | The two commands |
+| `scripts/lib/` | `entry` reads files, `fetch` reads URLs, `collection` checks a Thing, `facts` takes the shown values out of it, `network` makes the output, `spec` loads the pin, `text` escapes, `history` carries the last index over, `ownership` says who may change an entry, `admin` checks the copy of the form |
+| `scripts/store-catalog.mjs`, `scripts/store-upload.mjs` | Plan and upload the root, year and month Catalogs of one store, [docs/store-catalogs.md](docs/store-catalogs.md) |
+| `admin/` | The Sveltia CMS form, [docs/cms.md](docs/cms.md) |
+| `test/registry.test.mjs` | All tests, `npm test` |
+
+## Rules
+
+- An entry holds a pointer, a contact and notes. Never store a title, a place or
+  another copy of what the Collection says.
+- Never write a second version of a check that stac-opensensor has. Import it from
+  the pinned checkout. Never use the schemas published on github.io.
+- `validate.yml` uses `pull_request` and runs the scripts of the base branch. GitHub takes
+  the workflow file itself from the pull request, so only the review of a code owner
+  protects what is outside `things/`. Keep `.github/CODEOWNERS` covering all of it. Never
+  run a file of the pull request, never put its text or file names in a shell
+  line, and never use `pull_request_target`.
+- Text from a store or an entry is hostile. Print it with `say` and put it in HTML
+  with `escapeHtml`. A value of a Collection reaches the output only through `factsOf`,
+  since its owner can change it at any time and no schema is a limit on size.
+- One Thing must never stop the build. What fails on a document marks that Thing.
+- A job that can sign in to the store or to Pages installs no package and reads no
+  document of a Thing. `build` does that and hands files over. A test checks it.
+- Write no statement about the present state or a weak point of a live service. Say
+  what is required.
+- Pin each action to a full commit with a version comment. Keep `permissions: {}`
+  at the top, `persist-credentials: false`, and no cache in a job with
+  credentials.
+- `daily.yml` is the only scheduled workflow, once a day. It also runs when `things/`
+  changes on main. Do not add another schedule.
+- Add no new outside service. README lists the ones in use. The page loads nothing
+  from another host.
+- No workflow deletes an entry or pushes to main. A change of an entry is always a
+  pull request a person merges.
+- An email address may stand only in `contact` of an entry. Never print a contact on
+  the page or in `index.json`. Tests use example.org. No keys and no signed URLs.
+- Plain short English with no long dashes. Say what was tested and what was not.
+
+## Where a deeper check goes
+
+`checkThing` in `scripts/lib/collection.mjs` has the one marked place. A check of the
+File Items and Parquet files of a store adds its errors there, and the pull request
+check and the daily build both use it.
+
+## Later work
+
+Not built, on purpose.
+
+- Group the children in sub Catalogs at 20 Things or more, as PORTO-CORE-078 of the
+  Portolan specification asks. A moving Thing has no cell and no Collection names a
+  country, so the grouping needs a decision first.
+- An intake for people without a GitHub account, a Cloudflare Worker with its source
+  in `intake/` and a job of its own in `daily.yml` that opens pull requests from its queue.
+  Those pull requests get the same check as all others.
+- Remove `tools/upload_catalog.*` from opensensor-space-firmware and move its test here,
+  after the daily workflow has written to the real store once.
+- An issue that mentions the contact after some failed days. It needs `issues: write`.
+- A proof file beside `collection.json` that names the GitHub user.
+- A versioned schema for `index.json`, and an index as Parquet.
+- rashid in CI. It needs Python and does not follow the links to other stores.

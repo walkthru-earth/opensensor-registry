@@ -1,0 +1,305 @@
+# OpenSensor registry
+
+An [OpenSensor](https://github.com/walkthru-earth/opensensor-space-firmware)
+Thing is a sensor board that uploads its data to an object store its owner picks.
+This registry makes the Things of different owners discoverable as one network.
+Each owner adds one small file that points at their Thing, and the registry
+checks it and builds one STAC Catalog that links them all.
+
+The data stays in the store of its owner. Nothing is copied here.
+
+## Add a Thing
+
+You need a GitHub account and a Thing whose `collection.json` anyone can read over
+https.
+
+**By hand.** Open a pull request that adds `things/<thing-uuid>.yaml`. The UUID is
+the `id` in the `collection.json`, in lower case.
+
+```yaml
+collection: https://data.example.org/net/thing=3f2b9c1e-6a7d-4e58-9b1c-2d4f6a8e0c13/collection.json
+contact: your-github-username   # or an email address
+notes: Optional short text for the reviewers
+```
+
+**With the form.** The page in `admin/` writes the same file and opens the pull
+request for you, see [docs/cms.md](docs/cms.md). The network page links to it once
+its sign in is set up.
+
+| Field | Required | Meaning |
+| --- | --- | --- |
+| `collection` | Yes | The https address of the `collection.json`. No user, `?` or `#`, so a signed URL cannot slip in |
+| `contact` | Yes, or `contact_private` | The person who answers for the entry, as a GitHub username or an email address. **It is public**, here and in the git history |
+| `contact_private` | Instead of `contact` | Always `true`. For someone without a GitHub account. The address is not in this repository. Meant for the planned intake, see below |
+| `notes` | No | At most 280 characters, no email address |
+
+An entry only points. The title, the place, the columns and the dates are read
+from the Collection at each build, so a renamed site or a moved Thing never leaves
+an old copy here. [schema/entry.schema.json](schema/entry.schema.json) defines the
+fields.
+
+The contact stays in the entry file only. The network page and `index.json` do not
+show it, so an email address is not handed to address collectors there. The entry
+file itself can still be read by anyone. To take an entry out, see
+[CONTRIBUTING.md](CONTRIBUTING.md#remove-a-thing).
+
+## Who may change an entry
+
+The check compares the author of a pull request with the contact.
+
+| Change | Allowed for |
+| --- | --- |
+| Add an entry with a GitHub username | That user |
+| Add an entry with an email address | Anyone. A maintainer asks when in doubt |
+| Change or remove an entry with a GitHub username | The contact on `main` |
+| Change or remove an entry with an email address | Maintainers |
+| Add an entry with `contact_private` | The bot of the planned intake |
+| Remove an entry with `contact_private` | The bot of the planned intake, not in a pull request that also adds one |
+| Change an entry with `contact_private`, or make a contact private | Maintainers |
+| Any of these | Maintainers, the owner and members of the organization as GitHub reports them in `author_association` |
+
+An intake for people without a GitHub account is planned and not built yet. Its rules are
+in the check already.
+
+- The repository variable `INTAKE_BOT_LOGIN` names its bot. It must be the login of a
+  GitHub App made for the intake alone, as in `name[bot]`. The check stops with an error
+  for `github-actions[bot]`, since every workflow here would then count as the intake.
+- While the variable is not set, only maintainers can add or remove an entry with
+  `contact_private`. Any other bot is treated like a person. Then a maintainer has to open
+  such a pull request, since an approval does not change its author.
+- The bot counts only for a branch of this repository. It cannot change an entry in one
+  pull request. It could remove one and add it again in two, and a person reviews each.
+
+The check looks at who **opened** a pull request and not at who pushed to it. Anyone with
+write access can push to the branch of the bot. So what protects these rules is the review
+of every merge and the protection of `main`, see
+[the setup](#set-up-the-repository-once).
+
+## What the check looks at
+
+A pull request is checked only for the entries it changes.
+
+1. The file name is a UUID, and the fields follow the schema.
+2. The Collection is read over https within 20 seconds and 1 MiB, with at most 3
+   redirects and none to an address that is not https. A store that does not
+   answer is tried 3 times.
+3. It is valid STAC 1.1.0, and valid for every extension it names.
+4. It follows the [stac-opensensor](https://github.com/walkthru-earth/stac-opensensor)
+   profile.
+5. Its `id` is the file name.
+6. The address ends in `thing=<uuid>/collection.json`, and its `self`, `child` and
+   `item` links stay in that folder.
+7. The author may make the change, as above. A pull request that changes a file outside
+   `things/` fails unless its author is a maintainer.
+
+When the address is not in the store the Collection names, the check prints a note
+and a reviewer looks at it. It can be a custom domain or a copy.
+
+Eight Collections are read at a time and a run has 10 minutes for all of them. Those
+not read in time count as `unreachable` for that run. The order is another one each day,
+so slow stores do not take the time of the same others every day.
+
+Steps 3 and 4 run the scripts of stac-opensensor and its locked
+stac-node-validator, at the commit in [spec.json](spec.json). Only the schemas of that
+commit and the copies in `schema/vendor/` are used, never one from the web, so the
+result does not change until the pin does.
+
+Run the same check yourself with Node.js 22 or newer and git.
+
+```sh
+npm ci --ignore-scripts
+npm run validate -- things/<thing-uuid>.yaml
+```
+
+## What the build writes
+
+One workflow checks every entry again, and `npm run build` writes `_site/`, which it
+publishes to GitHub Pages. It runs once a day at 02:41 UTC, and once when a change in
+`things/` is merged. **Run workflow** on the Actions page starts it by hand.
+
+| File | Content |
+| --- | --- |
+| `catalog.json` | A STAC root Catalog with one absolute `child` link for each Thing, and a `self` link when `SITE_URL` is set |
+| `index.json` | Every registered Thing, valid or not |
+| `index.html` | A page that lists them |
+| `README.md`, `AGENTS.md` | The two guides the Portolan profile asks for beside a Catalog |
+| `admin/` | A copy of the form |
+
+`index.json` has `generated`, `spec_commit`, `history` and `things`. Each Thing has
+these fields. The last two rows are `null` for a Thing that is neither valid nor
+stale.
+
+| Field | Meaning |
+| --- | --- |
+| `id`, `entry`, `collection` | The UUID, the file here and the address of the Collection |
+| `invalid_since`, `unreachable_since` | When it first failed that way. Both are kept until it is valid again |
+| `stale` | `true` when it fails and is still linked with its last known data |
+| `status` | `valid`, `invalid` when a rule is broken, `unreachable` when the store gave no good answer |
+| `errors`, `last_checked` | What is wrong, at most 5 lines, and when the check ran. `npm run validate` shows all |
+| `title`, `mobility`, `bbox`, `temporal`, `updated` | As in the Collection, with the title cut at 200 characters. `temporal` is start and end, and the end is `null` while it runs |
+| `grid_code` | `H3-` and the cell of a fixed Thing. The Collection does not name the cell, so it comes from the bbox, and only when the bbox is exactly that of one cell. Otherwise `null` |
+
+A Thing that stops passing stays in `catalog.json` for 30 days, counted from its
+first failed run. For that time it is `stale`, with its last known title and place.
+Then it leaves `catalog.json` until it passes again, and stays in `index.json` with
+its errors. This holds for `invalid` and `unreachable` alike. An owner gets time to
+fix a small mistake, and a Collection that stays wrong does not mislead readers for
+good. A new Thing that never passed is not linked.
+
+The build remembers this by reading the last `index.json` from the published site,
+at the address in the repository variable `SITE_URL`. When that fails the run goes on
+with a warning, `history` in the new `index.json` says so, and Things that fail on
+that day lose their last known data and leave `catalog.json` until they pass.
+
+Its file in `things/` is never deleted by a
+workflow. The output is not committed, because `last_checked` changes every
+day and a commit would need a job that can write to this repository.
+
+The same workflow writes the Catalogs inside the store Walkthru.Earth hosts, see
+[docs/store-catalogs.md](docs/store-catalogs.md). This registry cannot write into
+the bucket of another owner.
+
+## What rashid proves
+
+[rashid](https://github.com/portolan-sdi/rashid) 0.5.2 passes the built `_site/` with
+no error and no warning. It read one file, the root Catalog, with its two guides. It
+did not follow the links to the Things in other stores, so this says nothing about
+them. Their check is the one above. CI does not run rashid.
+
+## Services this needs
+
+| Service | Used for | If it goes away |
+| --- | --- | --- |
+| GitHub | The repository, Actions and Pages | The entries are plain files in git. `npm run build` makes the same site on any computer, and any web server can host the folder. The store sign in would need another way, such as a key |
+| npm registry | The packages of the scripts. Each run installs them with `npm ci` from the lock file | Runs stop until the packages come from somewhere else. The lock files name each one by hash |
+| Object stores | The data and the Collections. Each owner picks theirs. The store of Walkthru.Earth is on [Source Cooperative](https://source.coop) | The Things in that store become `unreachable` and the others stay. For the store of Walkthru.Earth, move the files, change the repository variables and the `collection` address of its entries. Another store also needs its own sign in step in `daily.yml` |
+| One Cloudflare Worker, free tier | Only the sign in of the form in `admin/` | The form stops. A pull request by hand still works, and so does the daily job |
+
+There is no database and no server. The network page loads nothing from another
+host, and the STAC schemas the check needs are in `schema/vendor/`.
+
+## Set up the repository, once
+
+Every step before the push can be done on the empty repository, so that the first run
+finds all it needs. A part that is not set up is skipped with a notice and does not
+fail the run. These calls come from the GitHub documentation linked below. **They have
+not been run.**
+
+```sh
+R=walkthru-earth/opensensor-registry
+```
+
+1. **The repository and the team of code owners.** `.github/CODEOWNERS` names the team
+   `maintainers`. GitHub ignores a team that does not exist or has no write access [1].
+
+   ```sh
+   gh repo create "$R" --public
+   gh api -X POST orgs/walkthru-earth/teams -f name=maintainers -f privacy=closed
+   gh api -X PUT orgs/walkthru-earth/teams/maintainers/memberships/<login>
+   gh api -X PUT "orgs/walkthru-earth/teams/maintainers/repos/$R" -f permission=push
+   ```
+
+2. **Approval for runs from forks**, for everyone outside the organization [2].
+
+   ```sh
+   gh api -X PUT "repos/$R/actions/permissions/fork-pr-contributor-approval" \
+     -f approval_policy=all_external_contributors
+   ```
+
+3. **The two environments**, each for `main` only [3]. A run that names a missing
+   environment creates it without that limit, so do this first.
+
+   ```sh
+   for E in github-pages catalog; do
+     gh api -X PUT "repos/$R/environments/$E" --input - <<'JSON'
+   {"deployment_branch_policy": {"protected_branches": false, "custom_branch_policies": true}}
+   JSON
+     gh api -X POST "repos/$R/environments/$E/deployment-branch-policies" -f name=main -f type=branch
+   done
+   ```
+
+4. **Pages from GitHub Actions, on a host name of its own** [4]. If GitHub refuses this
+   on the empty repository, do steps 4 and 5 after the push and start the workflow by hand.
+
+   ```sh
+   gh api -X POST "repos/$R/pages" -f build_type=workflow
+   gh api -X PUT "repos/$R/pages" -f cname=<host>
+   ```
+
+   Set the DNS record of the host, and when its certificate is ready
+   `gh api -X PUT "repos/$R/pages" -F https_enforced=true`. Use a host that serves
+   nothing else. The form keeps the sign in token in the browser storage of its origin,
+   and every page on that origin can read it. So the host comes **before** the sign in
+   of the form. The network page is on the same origin, so its policy allows no script.
+5. **`SITE_URL`**, the https address of the site without a file name. It also switches
+   publishing on, so set it last.
+
+   ```sh
+   gh variable set SITE_URL -R "$R" -b https://<host>
+   ```
+
+6. **Push `main`.** The push holds entries, so it starts the first run.
+7. **Protect `main`** [5]. It asks for a pull request, one review, the review of a code
+   owner and the check `Entries`. The last push needs the approval of someone else than
+   the person who pushed it, also on the branch of a bot. 15368 is the app GitHub Actions, so no other app can
+   report that check. Nobody can approve their own pull request, so an organization
+   admin may merge one without a review.
+
+   ```sh
+   gh api -X POST "repos/$R/rulesets" --input - <<'JSON'
+   {
+     "name": "main", "target": "branch", "enforcement": "active",
+     "bypass_actors": [{"actor_type": "OrganizationAdmin", "bypass_mode": "pull_request"}],
+     "conditions": {"ref_name": {"include": ["~DEFAULT_BRANCH"], "exclude": []}},
+     "rules": [
+       {"type": "deletion"},
+       {"type": "non_fast_forward"},
+       {"type": "pull_request", "parameters": {
+         "required_approving_review_count": 1, "require_code_owner_review": true,
+         "dismiss_stale_reviews_on_push": true, "require_last_push_approval": true,
+         "required_review_thread_resolution": false}},
+       {"type": "required_status_checks", "parameters": {
+         "strict_required_status_checks_policy": false,
+         "required_status_checks": [{"context": "Entries", "integration_id": 15368}]}}
+     ]
+   }
+   JSON
+   gh api "repos/$R/codeowners/errors"
+   ```
+
+   The last call must give an empty list. **The review of code owners is not optional.**
+   GitHub takes the file of the check from the pull request itself, so the check alone
+   cannot protect the workflows, the scripts or the form.
+8. Members of the organization are maintainers for the check. Whether GitHub reports a
+   member whose membership is private as one is not tested, so test it with one entry.
+9. The form, see "Owner setup" in [docs/cms.md](docs/cms.md). When its sign in works, set
+   the variable `FORM_SIGN_IN` to `true`, and the network page links to it. Until then
+   it links to [CONTRIBUTING.md](CONTRIBUTING.md).
+10. The store Catalogs if you want them, see [docs/store-catalogs.md](docs/store-catalogs.md).
+
+In a public repository GitHub turns scheduled workflows off after 60 days with no
+repository activity [6]. Open **Actions**, choose **Daily** and click **Enable
+workflow**, or run `gh workflow enable daily.yml`. Look there when the date on the
+network page is old.
+
+Sources.
+
+1. <https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-code-owners>
+2. <https://docs.github.com/en/rest/actions/permissions>
+3. <https://docs.github.com/en/rest/deployments/environments> and
+   <https://docs.github.com/en/rest/deployments/branch-policies>
+4. <https://docs.github.com/en/rest/pages/pages>
+5. <https://docs.github.com/en/rest/repos/rules>
+6. <https://docs.github.com/en/actions/how-tos/manage-workflow-runs/disable-and-enable-workflows>
+
+## License
+
+Code and entries are [CC-BY-4.0](LICENSE), with attribution to Walkthru.Earth. The
+data of each Thing has the license its Collection names. The npm packages keep
+their own, [yaml](https://github.com/eemeli/yaml) is ISC and
+[ajv](https://github.com/ajv-validator/ajv) is MIT. The schemas in `schema/vendor/`
+are copies of others, see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
+The split into entry files, a check for pull requests and a scheduled build follows
+the [Portolan registry](https://github.com/portolan-sdi/portolan-registry). No code
+was taken from it.
