@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Register a Thing, OpenSensor</title>
+<link rel="stylesheet" href="form.css">
+<script src="form.js" defer></script>
+<script src="https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit" defer></script>
+</head>
+<body>
+<main>
+<h1>Register a Thing</h1>
+<p>Add your OpenSensor Thing to the public registry. A maintainer looks at each one before it is listed.</p>
+<noscript><p class="note">This form needs JavaScript. You can also open a pull request, see <a href="https://github.com/walkthru-earth/opensensor-registry">the registry</a>.</p></noscript>
+
+<form id="register" novalidate>
+  <p class="note" id="from-app" hidden>An app opened this form and keeps the receipt for you. If you did not come from your OpenSensor app, close this page.</p>
+  <p class="note" id="bad-link" hidden>The app sent a receipt code that we cannot use. You can go on, but keep the receipt below yourself.</p>
+
+  <label for="thing">Thing id</label>
+  <input id="thing" name="thing" required maxlength="36" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="thing-hint thing-error">
+  <p class="hint" id="thing-hint">The <code>id</code> in your collection.json, like 123e4567-e89b-12d3-a456-426614174000. It is public.</p>
+  <p class="error" id="thing-error"></p>
+
+  <label for="collection">Collection address</label>
+  <input id="collection" name="collection" type="url" required maxlength="1000" autocomplete="off" aria-describedby="collection-hint collection-error">
+  <p class="hint" id="collection-hint">The https address of your collection.json. It ends in <code>/thing=&lt;Thing id&gt;/collection.json</code> and has no ? # or @. It is public.</p>
+  <p class="error" id="collection-error"></p>
+  <p><a id="look" target="_blank" rel="noopener noreferrer" hidden>Look at this address in a new tab</a></p>
+
+  <label for="contact">Your email address</label>
+  <input id="contact" name="contact" type="email" required maxlength="254" autocomplete="email" aria-describedby="contact-hint contact-error">
+  <p class="hint" id="contact-hint">It is private. It is not shown on GitHub or on the network page.</p>
+  <p class="error" id="contact-error"></p>
+
+  <label for="notes">Notes for the reviewers, if you like</label>
+  <textarea id="notes" name="notes" rows="2" maxlength="280" aria-describedby="notes-hint notes-error"></textarea>
+  <p class="hint" id="notes-hint">One short line. It is public, so write no name, email or street address.</p>
+  <p class="error" id="notes-error"></p>
+
+  <section class="note" id="own-copy" aria-labelledby="receipt-title">
+    <h2 id="receipt-title">Your receipt</h2>
+    <p>Copy it now and keep it. With it you can see the state of your registration and ask for removal. We cannot send it again.</p>
+    <p><output id="receipt"></output></p>
+    <p><button type="button" id="copy">Copy the receipt</button></p>
+  </section>
+
+  <h2>Your data</h2>
+  <p id="consent-text">We keep your contact private. Only the registry maintainers can read it. We use it to reach you about this Thing. You can ask us to remove it at any time.</p>
+  <p>The Thing id, the Collection address and the notes go into a public GitHub repository. They stay in its history after a removal. The place your Collection names is public too, and it can be your home.</p>
+  <!-- OWNER: fill in the two placeholders below before the first deploy. npm run deploy stops while they are here. -->
+  <p>Responsible for your data is <strong>[[DATA CONTROLLER NAME]]</strong>. Without a receipt, ask for removal at <strong>[[REMOVAL ADDRESS]]</strong>. Cloudflare stores the contact for us and runs the check against robots below. When a Thing is refused or you ask for removal, we delete the contact. For up to 7 days after that it can still be restored from the backups of the database.</p>
+  <p class="check"><input type="checkbox" id="consent" required data-version="2026-12" aria-describedby="licence consent-error"> <label for="consent">I agree, and I own this Thing or may speak for it.</label></p>
+  <p id="licence">The data of a registered Thing is published under <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener noreferrer">CC BY 4.0</a>. Anyone may use it and must name the source.</p>
+  <p class="error" id="consent-error"></p>
+
+  <!-- OWNER: put the public site key of the Turnstile widget here. The secret key never goes in this file. -->
+  <div id="challenge" data-sitekey="[[TURNSTILE SITE KEY]]"></div>
+  <p class="error" id="token-error"></p>
+  <p class="error" id="receipt-error"></p>
+  <p class="error" id="receipt_hash-error"></p>
+
+  <p><button type="submit">Send</button></p>
+</form>
+
+<p id="message" role="status" aria-live="polite"></p>
+<p><a id="pull" target="_blank" rel="noopener noreferrer" hidden>Open the public review on GitHub</a></p>
+
+<form id="manage" novalidate>
+  <h2>State and removal</h2>
+  <p>For a Thing that you registered with this form.</p>
+  <label for="own-thing">Thing id</label>
+  <input id="own-thing" required maxlength="36" autocomplete="off" autocapitalize="none" spellcheck="false">
+  <label for="own-receipt">Receipt</label>
+  <input id="own-receipt" required maxlength="47" autocomplete="off" autocapitalize="none" spellcheck="false">
+  <p><button type="submit">Show the state</button> <button type="button" id="remove">Remove it</button></p>
+</form>
+</main>
+</body>
+</html>

@@ -3,3 +3,6 @@
 /_site/
 /artifacts/
 /node_modules/
+/intake/node_modules/
+/intake/.wrangler/
+/intake/.dev.vars

@@ -1,0 +1,28 @@
+# The registration Worker, docs/intake.md. Free plan only.
+# TURNSTILE_SECRET is set with "wrangler secret put" and never written here.
+name = "opensensor-intake"
+main = "src/index.ts"
+compatibility_date = "2026-12-01"
+workers_dev = true
+preview_urls = false
+
+[vars]
+# The host name of this Worker, without https://. Also the audience of the GitHub token.
+HOSTNAME = "replace-me.invalid"
+# gh api repos/walkthru-earth/opensensor-registry --jq .id
+REPOSITORY_ID = "replace-me"
+WORKFLOW_REF = "walkthru-earth/opensensor-registry/.github/workflows/daily.yml@refs/heads/main"
+ENVIRONMENT = "intake"
+
+# The form page. The API only answers paths that are not a file here.
+[assets]
+directory = "public"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "opensensor-intake"
+database_id = "replace-me"
+
+# No request log. A log line could hold an address.
+[observability]
+enabled = false
