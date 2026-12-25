@@ -169,6 +169,9 @@ some stores answer 403 for a file that its owner deleted. The table in
   0.45 seconds for one read. After that the store counts as not checked, until the validator
   can start from the newest month.
 - A store without a listing is only as fresh as the `updated` that its owner writes.
+- On a store without a listing that answers 403 for a missing file, a Thing counts as
+  `unreachable` when every one of the newest linked data files that the check reads was
+  deleted, until newer files are linked or the dead links are dropped from the month Catalogs.
 - A check during an upload can mark a Thing for one day, which never removes it from the
   Catalog, since that takes 30 days.
 - The check runs in a process of its own. It starts no read after 60 seconds or 64 MiB, and

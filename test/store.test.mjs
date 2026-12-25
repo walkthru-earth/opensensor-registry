@@ -236,6 +236,16 @@ test('of 24 files one that cannot be read is a warning, and all of them are not'
   assert.equal(status([...refused(1, 'json'), finding('OST-ITM-005', { path: day(5, 'json') })], 23, 24), 'invalid');
 });
 
+test('a data file that was not read is not counted again for its unread File Item', () => {
+  // The validator counts only the data files it read. So one File Item was read with its data file here, the other one.
+  const path = (end) => `${MONTH}/day=23/data_0000.${end}`;
+  for (const rule of ['OST-CRL-001', 'OST-CRL-008']) {
+    const findings = [finding('OST-CRL-001', { path: path('json') }), finding(rule, { path: path('parquet') })];
+    assert.equal(verdict(findings, { data_files: 1 }).status, 'valid', rule);
+    assert.equal(verdict(findings, { data_files: 0 }).status, 'unreachable', rule);
+  }
+});
+
 test('the default check of a Thing runs the validator in its own process on the store of the entry', async () => {
   const check = (change, web = {}) => {
     const root = storeWith(change);
