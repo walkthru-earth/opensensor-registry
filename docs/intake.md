@@ -213,13 +213,14 @@ that a hostile Collection is never read where something can sign in.
 - The log has the UUID and the result, not the errors of a check. To see them, write the
   entry in a file and run `npm run validate -- <file>`.
 - When the owner takes a Thing back, its open pull request is closed.
-- **It opens a removal only for the entry the same row listed.** The row keeps the number of
-  the pull request that listed it and the Collection address that pull request put on main. If
-  that report was lost, the job takes them from a merged pull request on the branch of the
-  Thing that is not older than the row. The entry on main must have the same address and a private
-  contact. When a maintainer changed the address, added another entry by hand or gave it a
-  public contact, no removal is opened and the state becomes `replaced`. When the entry is gone,
-  the row is deleted too.
+- **It opens a removal only for an entry that matches what the same row listed.** The row keeps
+  the number of the pull request that listed it and the Collection address that pull request put
+  on main. If that report was lost, the job takes them from a merged pull request on the branch
+  of the Thing that is not older than the row. The row counts as the owner of the entry when the
+  entry on main has that same address and a private contact. It does not matter who wrote the
+  entry, so this also covers one that a maintainer changed or added by hand. When the address
+  differs or the contact is public, no removal is opened and the state becomes `replaced`. A row
+  that listed nothing removes nothing. When the entry is gone, the row is deleted too.
 - When a maintainer closes a removal without merging, the Thing stays listed. The job does
   not open the same removal again by itself.
 
@@ -317,6 +318,15 @@ request that deletes `things/<uuid>.yaml` by hand.
 
 The same steps help an owner who gets `409 registered`. When the row is gone, they can
 register the Thing again with a new receipt.
+
+When a Thing goes to another owner and keeps its address, ask a maintainer with access to the
+Cloudflare dashboard to delete the old row and close a removal of the Thing that is still open,
+since that row can still remove the entry.
+
+```sh
+npx wrangler d1 execute opensensor-intake --remote --command \
+  "DELETE FROM registration WHERE thing = '<uuid>'"
+```
 
 ### Backup
 
