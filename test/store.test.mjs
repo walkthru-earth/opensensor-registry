@@ -246,6 +246,16 @@ test('a data file that was not read is not counted again for its unread File Ite
   }
 });
 
+test('a data file whose File Item is not JSON or not there is no pair, so a failed read still marks the Thing', () => {
+  // Two data files were read. One has a File Item that is not JSON or not there, the other one a File Item that was not read.
+  const path = (n, end) => `${MONTH}/day=23/data_000${n}.${end}`;
+  for (const [rule, end] of [['OST-DOC-001', 'json'], ['OST-PAR-002', 'parquet']]) {
+    const findings = [finding(rule, { path: path(0, end) }), finding('OST-CRL-001', { path: path(1, 'json') })];
+    const { status, errors } = verdict(findings, { data_files: 2 });
+    assert.deepEqual([status, ids(errors)], ['invalid', ['OST-CRL-001', rule]], rule);
+  }
+});
+
 test('the default check of a Thing runs the validator in its own process on the store of the entry', async () => {
   const check = (change, web = {}) => {
     const root = storeWith(change);
