@@ -30,7 +30,7 @@
       "not": { "type": "string", "pattern": "[^\\s@]@[^\\s@]" },
       "description": "Optional, one line, no email address. Public."
     },
-    "consent": { "const": "2026-12", "description": "The version of the consent text the person accepted." },
+    "consent": { "const": "2026-12-25", "description": "The version of the consent text the person accepted." },
     "receipt": {
       "type": "string",
       "pattern": "^osr_[A-Za-z0-9_-]{43}$",

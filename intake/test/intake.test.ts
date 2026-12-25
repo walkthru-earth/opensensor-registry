@@ -7,10 +7,11 @@ import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
 import Ajv from 'ajv/dist/2020.js';
 import { inspect } from 'node:util';
+import { runInNewContext } from 'node:vm';
 import { check, COLLECTION, CONSENT, EMAIL_IN_NOTES, LIMITS } from '../src/check.ts';
-import { KEEP, MAX_WAITING } from '../src/config.ts';
+import { MAX_WAITING } from '../src/config.ts';
 import { handle, type Env } from '../src/index.ts';
-import { HOST, jwk, net, PASS, REF, SECRET, setup, sign } from './support.ts';
+import { HOST, jwk, net, noKeys, PASS, REF, SECRET, setup, sign } from './support.ts';
 
 const NOW = 1_800_000_000;
 const TOKEN = 'visitor-token-canary';
@@ -28,14 +29,14 @@ const own = (method: string, receipt: string, thing = THING) =>
   new Request(`https://${HOST}/v1/registrations/${thing}`, { method, headers: { authorization: `Bearer ${receipt}` } });
 const job = (jwt: string, body?: any, query = '') => new Request(`https://${HOST}/v1/job${query}`, {
   method: body ? 'POST' : 'GET', headers: { authorization: `Bearer ${jwt}` }, body: body && JSON.stringify(body) });
-const send = async (env: Env, request: Request, fetcher = net().fetcher, now = NOW) => {
-  const response = await handle(request, env, fetcher, now);
+const send = async (env: Env, request: Request, fetcher = net().fetcher, now = NOW, keys = noKeys()) => {
+  const response = await handle(request, env, fetcher, now, keys);
   return [response.status, await response.json()] as [number, any];
 };
 // What the daily job does with one row, with the version it read.
-const report = async (env: Env, db: any, state: string, pull?: number, version?: string) => {
+const report = async (env: Env, db: any, state: string, pull?: number, version?: string, listed_pull?: number) => {
   const row = db.prepare('SELECT version FROM registration WHERE thing = ?').get(THING);
-  return (await send(env, job(await sign(NOW), { thing: THING, version: version ?? row.version, state, pull })))[1];
+  return (await send(env, job(await sign(NOW), { thing: THING, version: version ?? row.version, state, pull, listed_pull })))[1];
 };
 
 test('a good registration passes', () => {
@@ -78,7 +79,9 @@ test('the rules are those of the entry schema, and the page has the same consent
   const page = read('../public/index.html');
   assert.equal(/id="consent"[^>]*data-version="([^"]+)"/.exec(page)?.[1], CONSENT);
   // A change of this text needs a new version, so that a row says what the person agreed to.
-  assert.ok(page.includes('We keep your contact private. Only the registry maintainers can read it. We use it to reach you about this Thing. You can ask us to remove it at any time.'));
+  assert.ok(page.includes('We keep your contact private. Only the registry maintainers, and Cloudflare that stores it for us, can read it. We use it to reach you about this Thing. You can ask us to remove it at any time.'));
+  // The docs say the same about who can read it.
+  assert.ok(read('../../docs/intake.md').replace(/\s+/g, ' ').includes('Only the registry maintainers, and Cloudflare that stores it for us, can read the contact'));
   assert.match(page, /The data of a registered Thing is published under <a [^>]*>CC BY 4\.0<\/a>/);
   assert.match(page, /up to 7 days/);
   assert.doesNotMatch(page + read('../public/form.js'), /account|sign up|at once/i);
@@ -92,6 +95,7 @@ test('the page runs no script of its own in the HTML and allows no host but Turn
   assert.deepEqual([...hosts].sort(), ['challenges.cloudflare.com', 'creativecommons.org', 'github.com']);
   assert.match(read('../public/_headers'), /default-src 'none'/);
   assert.doesNotMatch(read('../public/_headers'), /unsafe/);
+  assert.match(read('../public/_headers'), /Content-Security-Policy: [^\n]*; frame-ancestors 'none'/);
 });
 
 test('a deploy stops while a placeholder is left', () => {
@@ -101,23 +105,71 @@ test('a deploy stops while a placeholder is left', () => {
   if (left) assert.match(stderr, /still has/);
 });
 
+test('the Worker keeps no log', () => {
+  assert.match(read('../wrangler.toml'), /^\[observability\]\nenabled = false$/m);
+  assert.doesNotMatch(read('../wrangler.toml'), /enabled = true|logpush|tail_consumers/);
+});
+
+// Runs the real form.js with the few parts of a browser it needs at the start.
+const openForm = (hash: string) => {
+  const parts = new Map<string, any>();
+  const part = (id: string) => {
+    if (!parts.has(id)) parts.set(id, { value: '', dataset: {}, addEventListener: () => {}, setAttribute: () => {}, removeAttribute(name: string) { delete this[name]; } });
+    return parts.get(id);
+  };
+  const page = { document: { getElementById: part }, location: { hash, pathname: '/' }, history: { replaceState: () => {} }, window: { addEventListener: () => {} }, URL, URLSearchParams, crypto, btoa };
+  runInNewContext(read('../public/form.js'), page);
+  return part;
+};
+test('only an https address in the link of an app becomes a link in the form', () => {
+  const open = (address: string) => openForm(`#collection=${encodeURIComponent(address)}`)('look');
+  assert.deepEqual([open(good.collection).hidden, open(good.collection).href], [false, good.collection]);
+  for (const address of ['javascript:alert(1)', 'http://data.example.org/collection.json', 'data:text/html,x', '//data.example.org/', ' ', 'https://']) {
+    assert.deepEqual([open(address).hidden, open(address).href], [true, undefined], address);
+  }
+});
+
 test('a bad request never reaches Turnstile or the database', async () => {
-  const { env, count } = setup();
+  const { env, count, asked } = setup();
   const { calls, fetcher } = net();
   for (const origin of ['https://evil.example', 'null', null, `http://${HOST}`]) {
     assert.deepEqual(await send(env, post(good, origin), fetcher), [403, { error: 'origin' }]);
   }
   assert.deepEqual(await send(env, post('{'), fetcher), [400, { error: 'input', fields: ['body'] }]);
   assert.deepEqual(await send(env, post(`${JSON.stringify(good)}${' '.repeat(9000)}`), fetcher), [400, { error: 'input', fields: ['body'] }]);
-  assert.deepEqual([calls.length, count()], [0, 0]);
+  // The length alone is enough to stop it, before the body is read.
+  const large = { method: 'POST', url: `https://${HOST}/v1/registrations`, headers: new Headers({ origin: `https://${HOST}`, 'content-length': '8193' }), get body() { return assert.fail('read'); } };
+  assert.equal((await send(env, large as any, fetcher))[0], 400);
+  for (const method of ['GET', 'DELETE']) {
+    for (const receipt of ['x', HASH, `${RECEIPT}A`, RECEIPT.slice(4)]) assert.deepEqual(await send(env, own(method, receipt), fetcher), [404, { error: 'not found' }]);
+    assert.equal((await send(env, new Request(`https://${HOST}/v1/registrations/${THING}`, { method }), fetcher))[0], 404);
+    assert.equal((await send(env, own(method, RECEIPT, 'x'), fetcher))[0], 404);
+  }
+  assert.equal((await send(env, job('x.y.z'), fetcher))[0], 401);
+  assert.deepEqual([calls.length, count(), asked.length], [0, 0, 0]);
 });
 
-test('a failed challenge, or one for another host or action, stores nothing', async () => {
-  const { env, count } = setup();
+test('a wrong receipt costs one read and no write, and no read has the contact', async () => {
+  const { env, asked } = setup();
+  await send(env, post(good));
+  for (const method of ['GET', 'DELETE']) {
+    asked.length = 0;
+    assert.equal((await send(env, own(method, OTHER)))[0], 404);
+    assert.deepEqual(asked, ['SELECT receipt, state, pull FROM registration WHERE thing = ?']);
+  }
+  await send(env, post(good));
+  await send(env, own('GET', RECEIPT));
+  await send(env, job(await sign(NOW)));
+  await send(env, own('DELETE', RECEIPT));
+  for (const sql of asked.filter((s) => s.startsWith('SELECT'))) assert.doesNotMatch(sql, /contact|\*/);
+});
+
+test('a failed challenge, or one for another host or action, reads and stores nothing', async () => {
+  const { env, count, asked } = setup();
   for (const answer of [{ success: false }, { ...PASS, success: 'true' }, { ...PASS, hostname: 'evil.example' }, { ...PASS, action: 'login' }, {}]) {
     assert.deepEqual(await send(env, post(good), net(answer).fetcher), [403, { error: 'challenge' }]);
   }
-  assert.equal(count(), 0);
+  assert.deepEqual([count(), asked.length], [0, 0]);
 });
 
 test('a repeat is safe, a change needs the same receipt and another receipt gets nothing', async () => {
@@ -125,17 +177,53 @@ test('a repeat is safe, a change needs the same receipt and another receipt gets
   const { calls, fetcher } = net();
   const waiting = { thing: THING, state: 'waiting', pull_url: null };
   assert.deepEqual(await send(env, post(good), fetcher), [202, waiting]);
-  // The token is used up, as after a lost answer.
-  assert.deepEqual(await send(env, post(good), net({ success: false }).fetcher), [200, waiting]);
+  assert.deepEqual(await send(env, post(good), fetcher), [202, waiting]);
   assert.deepEqual(await send(env, post({ ...good, receipt: OTHER }), fetcher), [409, { error: 'registered' }]);
-  assert.deepEqual(await send(env, post({ ...good, receipt: OTHER }), net({ success: false }).fetcher), [403, { error: 'challenge' }]);
-  assert.equal((await send(env, post({ ...good, contact: 'new@example.org' }), fetcher))[0], 202);
+  assert.deepEqual(await send(env, post({ ...good, contact: 'new@example.org' }), fetcher), [202, waiting]);
   assert.equal((db.prepare('SELECT contact FROM registration').get() as any).contact, 'new@example.org');
   assert.ok(calls.every(({ url }) => url.startsWith('https://challenges.cloudflare.com/')), 'the submitted URL is never fetched');
-  await report(env, db, 'review', 7);
-  assert.deepEqual(await send(env, post(good), fetcher), [409, { error: 'in_review' }]);
-  assert.equal((await send(env, post({ ...good, contact: 'new@example.org' }), fetcher))[0], 200);
   assert.equal(count(), 1);
+});
+
+test('no answer depends on whether a sent contact is the stored one', async () => {
+  const states: [string, any, [number, any]][] = [
+    ['waiting', undefined, [202, { thing: THING, state: 'waiting', pull_url: null }]],
+    ['refused', undefined, [202, { thing: THING, state: 'waiting', pull_url: null }]],
+    ['review', 7, [409, { error: 'in_review' }]],
+    ['listed', 7, [409, { error: 'in_review' }]],
+    ['removing', 7, [409, { error: 'in_review' }]],
+  ];
+  for (const [state, pull, wanted] of states) {
+    for (const body of [good, hashed()]) {
+      for (const contact of [EMAIL, 'guess@example.org']) {
+        const { db, env, asked } = setup();
+        await send(env, post(good));
+        db.prepare('UPDATE registration SET state = ?, pull = ?').run(state, pull ?? null);
+        const before = JSON.stringify(db.prepare('SELECT * FROM registration').get());
+        asked.length = 0;
+        // Without a passed challenge nothing is even read.
+        assert.deepEqual(await send(env, post({ ...body, contact }), net({ success: false }).fetcher), [403, { error: 'challenge' }]);
+        assert.deepEqual([asked.length, JSON.stringify(db.prepare('SELECT * FROM registration').get())], [0, before]);
+        assert.deepEqual(await send(env, post({ ...body, contact })), wanted, `${state} ${contact}`);
+      }
+    }
+  }
+});
+
+test('two requests at once cannot take the row of another receipt', async () => {
+  // The row appears, or changes its owner, between the read and the write.
+  for (const [request, before] of [[post(good), 0], [own('DELETE', RECEIPT), 1]] as [Request, number][]) {
+    const { db, env, hook } = setup();
+    if (before) await send(env, post(good));
+    hook.afterRead = () => {
+      hook.afterRead = undefined;
+      db.exec('DELETE FROM registration');
+      db.prepare("INSERT INTO registration VALUES (?, 'u', 'other@example.org', NULL, 'v', 'other', 'waiting', NULL, NULL, 'v', ?, ?)").run(THING, NOW, NOW);
+    };
+    assert.ok((await send(env, request))[0] >= 400);
+    const { receipt, contact, state } = db.prepare('SELECT * FROM registration').get() as any;
+    assert.deepEqual([receipt, contact, state], ['other', 'other@example.org', 'waiting']);
+  }
 });
 
 const schema = new Ajv({ allowUnionTypes: true }).compile(JSON.parse(read('../registration.schema.json')));
@@ -155,9 +243,9 @@ test('a client that keeps its receipt sends the hash, and the receipt alone open
   assert.equal((db.prepare('SELECT receipt FROM registration').get() as any).receipt, HASH);
   assert.equal((await send(env, own('GET', RECEIPT)))[1].state, 'waiting');
   for (const method of ['GET', 'DELETE']) assert.equal((await send(env, own(method, HASH)))[0], 404, 'the hash opens nothing');
-  assert.equal((await send(env, post(good)))[0], 200, 'the text and its hash are the same receipt');
+  assert.equal((await send(env, post(good)))[0], 202, 'the text and its hash are the same receipt');
   assert.equal((await send(env, post(hashed(good, 'a'.repeat(64)))))[0], 409);
-  assert.equal((await send(env, own('DELETE', RECEIPT)))[1].state, 'removed');
+  assert.equal((await send(env, own('DELETE', RECEIPT)))[1].state, 'removing');
 });
 
 const b64hash = createHash('sha256').update(RECEIPT).digest('base64url');
@@ -194,14 +282,6 @@ test('the example hash in the docs is right', () => {
   assert.ok(read('../../docs/intake.md').includes(createHash('sha256').update(`osr_${'A'.repeat(43)}`).digest('hex')));
 });
 
-test('the retention in the docs is the one of the Worker', () => {
-  const docs = read('../../docs/intake.md');
-  for (const [state, seconds] of Object.entries(KEEP)) {
-    const kept = new RegExp(`^\\| \`${state}\` \\|[^|]*\\| ([^|]*) \\|`, 'm').exec(docs)?.[1] ?? '';
-    assert.equal(/^\d+ days$/.test(kept) ? Number.parseInt(kept, 10) * 86400 : null, seconds, state);
-  }
-});
-
 test('a refused Thing has no contact, one that is waiting, in review or listed has', async () => {
   const { db, env } = setup();
   const contact = () => (db.prepare('SELECT contact FROM registration').get() as any).contact;
@@ -233,7 +313,7 @@ test('a refused Thing can be sent again', async () => {
 
 const fill = (db: any, n: number) => {
   for (let i = 0; i < n; i += 1) {
-    db.prepare("INSERT INTO registration VALUES (?, 'u', 'c', NULL, 'v', 'r', 'waiting', NULL, 'v', ?)").run(`${String(i).padStart(8, '0')}-0000-4000-8000-000000000000`, NOW);
+    db.prepare("INSERT INTO registration VALUES (?, 'u', 'c', NULL, 'v', 'r', 'waiting', NULL, NULL, 'v', ?, ?)").run(`${String(i).padStart(8, '0')}-0000-4000-8000-000000000000`, NOW, NOW);
   }
 };
 test('the queue has a limit, and a waiting row can still be corrected when it is full', async () => {
@@ -243,20 +323,21 @@ test('the queue has a limit, and a waiting row can still be corrected when it is
   assert.deepEqual(await send(env, post({ ...good, thing: OTHER_THING, collection: addressOf(OTHER_THING) })), [503, { error: 'full' }]);
   assert.equal((await send(env, post({ ...good, notes: 'corrected' })))[0], 202);
   assert.equal(count(), MAX_WAITING);
+  // One that is taken back keeps its place until the daily job ends it, so nobody can make the table grow that way.
+  assert.equal((await send(env, own('DELETE', RECEIPT)))[1].state, 'removing');
+  assert.equal((await send(env, post({ ...good, thing: OTHER_THING, collection: addressOf(OTHER_THING) })))[0], 503);
+  db.exec("UPDATE registration SET listed_pull = 7 WHERE state = 'removing'");
+  assert.equal((await send(env, post({ ...good, thing: OTHER_THING, collection: addressOf(OTHER_THING) })))[0], 202);
 });
 const OTHER_THING = THING.replace('3f', '4f');
 
-test('waiting and refused rows go after 14 days, rows in review and listed rows stay', async () => {
+test('the Worker ends no row by its age, since only the daily job knows what is on main', async () => {
   const { db, env, count } = setup();
   fill(db, 4);
-  db.exec("UPDATE registration SET state = 'refused' WHERE thing LIKE '00000001%'");
-  db.exec("UPDATE registration SET state = 'review' WHERE thing LIKE '00000002%'");
-  db.exec("UPDATE registration SET state = 'listed' WHERE thing LIKE '00000003%'");
-  const later = NOW + KEEP.waiting;
+  const later = NOW + 1000 * 86_400;
   assert.equal((await send(env, job(await sign(later)), net().fetcher, later))[1].registrations.length, 4);
-  assert.equal((await send(env, job(await sign(later)), net().fetcher, later + 1))[1].registrations.length, 2);
-  assert.equal((await send(env, post(good), net().fetcher, later + 1))[0], 202);
-  assert.equal(count(), 3);
+  assert.equal((await send(env, post(good), net().fetcher, later))[0], 202);
+  assert.equal(count(), 5);
 });
 
 const bad: [string, () => Promise<string>][] = [
@@ -294,6 +375,39 @@ for (const [what, make] of bad) {
     assert.equal((db.prepare('SELECT state FROM registration').get() as any).state, 'waiting');
   });
 }
+test('the token of the job that reads gets the rows and can report nothing', async () => {
+  const { db, env } = setup();
+  await send(env, post(good));
+  const { version } = db.prepare('SELECT version FROM registration').get() as any;
+  const jwt = await sign(NOW, { environment: 'intake-read' });
+  assert.equal((await send(env, job(jwt)))[1].registrations.length, 1);
+  assert.deepEqual(await send(env, job(jwt, { thing: THING, version, state: 'refused' })), [401, { error: 'not allowed' }]);
+  assert.equal((db.prepare('SELECT state FROM registration').get() as any).state, 'waiting');
+});
+
+test('the keys of GitHub are kept for a short time, and an unknown key id asks again', async () => {
+  const { env } = setup();
+  const { calls, fetcher } = net();
+  const keys = noKeys();
+  const ask = async (now: number, header = {}, from = fetcher) => (await send(env, job(await sign(now, {}, header)), from, now, keys))[0];
+  assert.deepEqual([await ask(NOW), await ask(NOW + 599), calls.length], [200, 200, 1]);
+  assert.deepEqual([await ask(NOW + 600), calls.length], [200, 2]);
+  // A new key is found at once, but unknown key ids cannot make the Worker ask GitHub all the time.
+  assert.deepEqual([await ask(NOW + 610, { kid: 'k2' }), calls.length], [401, 2]);
+  const rotated = net(PASS, [{ ...jwk, kid: 'k2' }]);
+  assert.deepEqual([await ask(NOW + 630, { kid: 'k2' }, rotated.fetcher), rotated.calls.length], [200, 1]);
+  assert.equal(await ask(NOW + 640, { kid: 'k1' }, rotated.fetcher), 401);
+});
+
+test('the keys come only from GitHub itself, never through a redirect', async () => {
+  const { env } = setup();
+  const { calls, fetcher } = net();
+  assert.equal((await send(env, job(await sign(NOW)), fetcher))[0], 200);
+  assert.deepEqual(calls.map(({ url, redirect }) => [url, redirect]), [['https://token.actions.githubusercontent.com/.well-known/jwks', 'manual']]);
+  const moved = (async () => Response.json({ keys: [jwk] }, { status: 302, headers: { location: 'https://evil.example/' } })) as typeof fetch;
+  assert.equal((await send(env, job(await sign(NOW)), moved))[0], 401);
+});
+
 test('the job route fails closed when the keys or the settings are missing', async () => {
   const { env } = setup();
   const jwt = await sign(NOW);
@@ -301,13 +415,15 @@ test('the job route fails closed when the keys or the settings are missing', asy
   assert.equal((await send(env, job(jwt), net(PASS, []).fetcher))[0], 401);
   assert.equal((await send(env, job(jwt), (async () => Response.json({ keys: [jwk] }, { status: 500 })) as typeof fetch))[0], 401);
   assert.equal((await send(env, new Request(`https://${HOST}/v1/job`)))[0], 401);
-  for (const name of ['REPOSITORY_ID', 'WORKFLOW_REF', 'ENVIRONMENT', 'HOSTNAME']) {
-    assert.equal((await send({ ...env, [name]: undefined } as any, job(await sign(NOW, { environment: undefined, repository_id: undefined, workflow_ref: undefined }))))[0], 401);
+  // A setting that is missing must not match a claim that is missing.
+  for (const [name, claim] of [['REPOSITORY_ID', { repository_id: undefined }], ['WORKFLOW_REF', { workflow_ref: undefined }], ['ENVIRONMENT', { environment: undefined }],
+    ['READ_ENVIRONMENT', { environment: undefined }], ['HOSTNAME', { aud: 'https://undefined' }]] as [string, object][]) {
+    assert.equal((await send({ ...env, [name]: undefined } as any, job(await sign(NOW, claim))))[0], 401, name);
   }
 });
 
 test('the job reads all rows in pages, and never a contact or a receipt', async () => {
-  const { db, env } = setup();
+  const { db, env, asked } = setup();
   fill(db, 250);
   await send(env, post({ ...good, notes: 'On the roof' }));
   db.exec("UPDATE registration SET state = 'listed' WHERE receipt = 'r'");
@@ -315,8 +431,11 @@ test('the job reads all rows in pages, and never a contact or a receipt', async 
   const first = (await send(env, job(await sign(NOW))))[1].registrations;
   const second = (await send(env, job(await sign(NOW), undefined, `?after=${first.at(-1).thing}`)))[1].registrations;
   assert.deepEqual([first.length, second.length], [200, 51]);
-  assert.deepEqual(Object.keys(second.at(-1)).sort(), ['changed', 'collection', 'notes', 'pull', 'state', 'thing', 'version']);
+  assert.deepEqual(Object.keys(second.at(-1)).sort(), ['changed', 'collection', 'created', 'listed_pull', 'notes', 'pull', 'state', 'thing', 'version']);
   assert.equal(second.at(-1).thing, THING);
+  // The next page starts after the last row of this one, so a page without an order could leave rows out.
+  assert.match(asked.at(-1)!, /WHERE thing > \? ORDER BY thing LIMIT 200$/);
+  assert.equal((await send(env, job(await sign(NOW), undefined, '?after=x')))[0], 400);
 });
 
 test('a report counts only for the version and the state the job read', async () => {
@@ -325,10 +444,12 @@ test('a report counts only for the version and the state the job read', async ()
   const { version } = db.prepare('SELECT version FROM registration').get() as any;
   await send(env, post({ ...good, notes: 'changed' }));
   assert.deepEqual(await report(env, db, 'review', 7, version), { applied: false });
-  assert.deepEqual(await report(env, db, 'listed', 7), { applied: false }, 'a waiting row cannot be listed');
+  assert.deepEqual(await report(env, db, 'removing', 7), { applied: false }, 'only the owner starts a removal');
+  assert.deepEqual(await report(env, db, 'removed'), { applied: false }, 'a waiting row is never deleted');
+  assert.deepEqual(await report(env, db, 'waiting'), { applied: true }, 'the store answered and there was no room');
   assert.deepEqual(await report(env, db, 'review', 7), { applied: true });
-  for (const body of [{ thing: THING, version, state: 'waiting' }, { thing: THING, version, state: 'toString' }, { thing: 'x', version, state: 'review' },
-    { thing: THING, version, state: 'review', pull: '7' }, { thing: THING, state: 'review' }, []]) {
+  for (const body of [{ thing: THING, version, state: 'other' }, { thing: THING, version, state: 'toString' }, { thing: 'x', version, state: 'review' },
+    { thing: THING, version, state: 'review', pull: '7' }, { thing: THING, version, state: 'review', pull: 1e9 + 1 }, { thing: THING, version, state: 'listed', listed_pull: '7' }, { thing: THING, state: 'review' }, []]) {
     assert.deepEqual(await send(env, job(await sign(NOW), body)), [400, { error: 'input' }]);
   }
 });
@@ -344,23 +465,30 @@ test('the owner follows the state and removes the Thing with the receipt', async
     assert.deepEqual(await send(env, own(method, OTHER)), [404, { error: 'not found' }]);
     assert.deepEqual(await send(env, own(method, RECEIPT, OTHER_THING)), [404, { error: 'not found' }]);
   }
-  await report(env, db, 'listed', 7);
+  await report(env, db, 'listed', 7, undefined, 7);
   const { version } = db.prepare('SELECT version FROM registration').get() as any;
   assert.deepEqual(await send(env, own('DELETE', RECEIPT)), [202, { thing: THING, state: 'removing', pull_url: null }]);
   assert.equal((db.prepare('SELECT contact FROM registration').get() as any).contact, null);
   assert.deepEqual(await report(env, db, 'removed', undefined, version), { applied: false }, 'a late report does not undo a removal');
   await report(env, db, 'removing', 9);
+  assert.deepEqual({ ...db.prepare('SELECT pull, listed_pull FROM registration').get() as any }, { pull: 9, listed_pull: 7 });
   assert.match((await send(env, own('DELETE', RECEIPT)))[1].pull_url, /\/9$/);
   await report(env, db, 'removed');
   assert.equal(count(), 0);
   assert.equal((await send(env, own('GET', RECEIPT)))[0], 404);
 });
 
-test('a waiting Thing is removed at once', async () => {
-  const { env, count } = setup();
-  await send(env, post(good));
-  assert.deepEqual(await send(env, own('DELETE', RECEIPT)), [200, { thing: THING, state: 'removed', pull_url: null }]);
-  assert.equal(count(), 0);
+test('a Thing that is taken back never shows as removed before the daily job looked at main', async () => {
+  for (const state of ['waiting', 'refused', 'review', 'listed']) {
+    const { db, env } = setup();
+    await send(env, post(good));
+    db.prepare('UPDATE registration SET state = ?').run(state);
+    assert.deepEqual(await send(env, own('DELETE', RECEIPT)), [202, { thing: THING, state: 'removing', pull_url: null }]);
+    assert.equal((db.prepare('SELECT contact FROM registration').get() as any).contact, null, 'the contact goes at once');
+    assert.equal((await send(env, own('GET', RECEIPT)))[1].state, 'removing');
+    await report(env, db, 'removed');
+    assert.equal((await send(env, own('GET', RECEIPT)))[0], 404);
+  }
 });
 
 test('no secret, token, receipt or email reaches a response, the job or a log, also when a service fails', async (t) => {
@@ -376,11 +504,11 @@ test('no secret, token, receipt or email reaches a response, the job or a log, a
     [job('x.y.z'), env, net().fetcher], [job(await sign(NOW)), env, net().fetcher], [job(await sign(NOW)), brokenDb, net().fetcher],
     [new Request(`https://${HOST}/v1/x`), env, net().fetcher], [own('GET', RECEIPT), env, net().fetcher], [own('DELETE', RECEIPT), env, net().fetcher],
   ] as [Request, Env, typeof fetch][]) {
-    const response = await handle(request, e, f, NOW);
+    const response = await handle(request, e, f, NOW, noKeys());
     statuses.push(response.status);
     seen.push(await response.text(), inspect([...response.headers]));
   }
-  assert.deepEqual(statuses, [202, 409, 400, 403, 503, 503, 401, 200, 503, 404, 200, 200]);
+  assert.deepEqual(statuses, [202, 409, 400, 403, 503, 503, 401, 200, 503, 404, 200, 202]);
   for (const canary of [SECRET, TOKEN, EMAIL, RECEIPT]) assert.ok(!seen.join('\n').includes(canary), `${canary} leaked`);
   assert.equal(seen.filter((s) => s.includes('intake failed')).length, 3);
 });

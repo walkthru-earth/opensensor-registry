@@ -1,6 +1,7 @@
 // Stand ins for D1, Turnstile and the token issuer of GitHub. The registry tests use them too.
 import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
+import type { Keys } from '../src/oidc.ts';
 import type { Env } from '../src/index.ts';
 
 export const HOST = 'register.example.org';
@@ -11,15 +12,26 @@ export const SECRET = 'turnstile-secret-canary';
 export const setup = () => {
   const db = new DatabaseSync(':memory:');
   db.exec(readFileSync(new URL('../schema.sql', import.meta.url), 'utf8'));
+  // Each SQL text that reached the database, and a hook that runs after a read, as another request could.
+  const asked: string[] = [];
+  const hook: { afterRead?: () => void } = {};
   const statement = (sql: string, values: any[] = []): any => ({
     bind: (...v: any[]) => statement(sql, v),
-    run: async () => ({ meta: { changes: Number(db.prepare(sql).run(...values).changes) } }),
-    all: async () => ({ results: db.prepare(sql).all(...values).map((row) => ({ ...row })) }),
+    run: async () => {
+      asked.push(sql);
+      return { meta: { changes: Number(db.prepare(sql).run(...values).changes) } };
+    },
+    all: async () => {
+      asked.push(sql);
+      const results = db.prepare(sql).all(...values).map((row) => ({ ...row }));
+      hook.afterRead?.();
+      return { results };
+    },
   });
   const env: Env = {
-    DB: { prepare: (sql) => statement(sql) }, TURNSTILE_SECRET: SECRET, HOSTNAME: HOST, REPOSITORY_ID: '42', WORKFLOW_REF: REF, ENVIRONMENT: 'intake',
+    DB: { prepare: (sql) => statement(sql) }, TURNSTILE_SECRET: SECRET, HOSTNAME: HOST, REPOSITORY_ID: '42', WORKFLOW_REF: REF, ENVIRONMENT: 'intake', READ_ENVIRONMENT: 'intake-read',
   };
-  return { db, env, count: () => (db.prepare('SELECT COUNT(*) AS n FROM registration').get() as any).n };
+  return { db, env, asked, hook, count: () => (db.prepare('SELECT COUNT(*) AS n FROM registration').get() as any).n };
 };
 
 const algorithm = { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256', modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]) };
@@ -35,11 +47,12 @@ export const sign = async (now: number, change: object = {}, header: object = {}
   return `${body}.${b64(await crypto.subtle.sign('RSASSA-PKCS1-v1_5', privateKey, new TextEncoder().encode(body)))}`;
 };
 
+export const noKeys = (): Keys => ({ list: [], at: 0 });
 export const PASS = { success: true, hostname: HOST, action: 'register' };
 export const net = (challenge: any = PASS, keys: any[] = [jwk]) => {
-  const calls: { url: string; body: any }[] = [];
+  const calls: { url: string; body: any; redirect?: string }[] = [];
   const fetcher = (async (url: any, init: any) => {
-    calls.push({ url: String(url), body: init?.body && JSON.parse(init.body) });
+    calls.push({ url: String(url), body: init?.body && JSON.parse(init.body), redirect: init?.redirect });
     return Response.json(String(url).includes('siteverify') ? challenge : { keys });
   }) as typeof fetch;
   return { calls, fetcher };

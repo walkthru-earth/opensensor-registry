@@ -12,7 +12,9 @@ HOSTNAME = "replace-me.invalid"
 # gh api repos/walkthru-earth/opensensor-registry --jq .id
 REPOSITORY_ID = "replace-me"
 WORKFLOW_REF = "walkthru-earth/opensensor-registry/.github/workflows/daily.yml@refs/heads/main"
+# The environments of the jobs intake-publish and intake-read. The second one may only read the rows.
 ENVIRONMENT = "intake"
+READ_ENVIRONMENT = "intake-read"
 
 # The form page. The API only answers paths that are not a file here.
 [assets]

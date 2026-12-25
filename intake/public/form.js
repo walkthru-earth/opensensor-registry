@@ -4,19 +4,18 @@ const API = '/v1/registrations';
 const RECEIPT = /^osr_[A-Za-z0-9_-]{43}$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const STATES = {
-  waiting: 'Received. The daily job checks your Thing within about a day. If your store does not answer for 14 days, send it again.',
+  waiting: 'Received. The daily job checks your Thing within about a day. If your store does not answer for 14 days, it is refused and you can send it again.',
   review: 'Your Thing passed the check. A maintainer looks at it now.',
   listed: 'Your Thing is listed. A new one is on the network page after the next daily run.',
-  refused: 'Not accepted, and your email address is deleted. The collection.json did not pass the check, or a maintainer said no, or the Thing is already listed. You can correct it and send it again.',
-  removing: 'You asked for removal, and your email address is deleted. A maintainer takes the Thing out of the registry.',
-  removed: 'Removed. This registration and your email address are deleted.',
+  refused: 'Not accepted, and your email address is deleted. The collection.json did not pass the check, or your store did not answer for 14 days, or a maintainer said no, or the Thing is already listed. You can correct it and send it again.',
+  removing: 'You asked for removal, and your email address is deleted. The daily job ends your registration. If the Thing is listed, a maintainer takes it out first.',
 };
 const ERRORS = {
   origin: 'This page was opened from a wrong address. Open it again from the registry.',
   challenge: 'The check against robots did not pass. Please try it again.',
-  'not found': 'No registration has this Thing id and receipt. If you asked for removal, it is done.',
+  'not found': 'No registration has this Thing id and receipt. If you asked for removal, your registration is deleted.',
   registered: 'This Thing was registered with another receipt. Use that receipt. If you do not have it, ask a maintainer at the address above.',
-  in_review: 'This Thing is already in review or listed. Remove it first if you want to change it.',
+  in_review: 'We have this Thing already, in review, listed or being removed, and nothing was changed. Look at its state below.',
   full: 'Too many Things are waiting. Please send it again in a day or two.',
 };
 const FIELDS = {

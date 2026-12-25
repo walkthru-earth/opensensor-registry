@@ -9,12 +9,12 @@ export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{1
 const EMAIL = /^[A-Za-z0-9][A-Za-z0-9._%+-]{0,63}@([A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,63}$/;
 // osr_ and 32 random bytes as base64url. The prefix tells it from a hash, since a SHA-256 as base64url also has 43
 // characters and would be hashed again.
-const RECEIPT = /^osr_[A-Za-z0-9_-]{43}$/;
+export const RECEIPT = /^osr_[A-Za-z0-9_-]{43}$/;
 // SHA-256 of the receipt text, from a client that keeps the receipt.
 const RECEIPT_HASH = /^[0-9a-f]{64}$/;
 const HIDDEN = /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u;
 // The version of the consent text in public/index.html. A new text needs a new version here and there.
-export const CONSENT = '2026-12';
+export const CONSENT = '2026-12-25';
 
 export type Entry = { thing: string; collection: string; contact: string; notes: string | null; receipt: string | null; receiptHash: string | null };
 export type Checked = { ok: true; entry: Entry; token: string } | { ok: false; fields: string[] };
