@@ -1,12 +1,14 @@
 // Runs offline after `npm run setup`. The good Collections are the examples of the pinned stac-opensensor commit, and
 // each broken case changes one thing in a copy of one of them.
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import childProcess, { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createServer } from 'node:http';
+import { pathToFileURL } from 'node:url';
 import { after, test } from 'node:test';
 import { adminErrors } from '../scripts/lib/admin.mjs';
 import YAML from 'yaml';
@@ -442,17 +444,96 @@ test('a document with far too many values is refused before any check runs', asy
   assert.match(sizeError([1, 2, [3]], { values: 4, items: 3 }), /more than 4 values/);
 });
 
-test('a document whose check does not end marks only its own Thing, and the others are still read', async () => {
+// A stand in for the pinned checkout. thread runs in the thread of a Thing before its checks, and cli is the STAC validator.
+// Whatever does not end in a test ends by itself after some seconds, so a missing limit is a failure and never a hang.
+const standIn = ({ thread = '', cli = '' }) => {
+  const at = folder();
+  mkdirSync(join(at, 'scripts'));
+  mkdirSync(join(at, 'node_modules/stac-node-validator/bin'), { recursive: true });
+  symlinkSync(join(spec.folder, 'node_modules/h3-js'), join(at, 'node_modules/h3-js'));
+  for (const name of ['canonical', 'checks', 'portolan']) {
+    writeFileSync(join(at, `scripts/${name}.mjs`), `export * from ${JSON.stringify(pathToFileURL(join(spec.folder, `scripts/${name}.mjs`)).href)};\n`);
+  }
+  writeFileSync(join(at, 'scripts/canonical.mjs'), `import { writeFileSync } from 'node:fs';\nimport { workerData } from 'node:worker_threads';\n${thread}\n`, { flag: 'a' });
+  writeFileSync(join(at, 'node_modules/stac-node-validator/bin/cli.js'), cli);
+  return { ...spec, folder: at };
+};
+const entryOf = (id) => ({ name: `${id}.yaml`, id, errors: [], ...parseEntry(yamlOf(id)) });
+const both = { [urlOf(FIXED)]: example(FIXED), [urlOf(MOVING)]: example(MOVING) };
+
+test('a document whose check does not end marks only its own Thing, and the others are still read', { timeout: 60_000 }, async () => {
   // Eight of them take every place, so the good Thing gets its turn only when they are stopped.
   const ids = Array.from({ length: 8 }, (_, n) => `00000000-0000-4000-8000-00000000000${n}`);
-  const slow = (id) => changed(FIXED, (d) => { d.id = id; d.item_assets.data['table:columns'] = Array.from({ length: 250_000 }, () => ({})); });
-  const entries = [...ids, FIXED].map((id) => ({ name: `${id}.yaml`, id, errors: [], entry: { collection: urlOf(id), contact: 'octocat' } }));
-  const pages = { ...Object.fromEntries(ids.map((id) => [urlOf(id), slow(id)])), [urlOf(FIXED)]: example(FIXED) };
-  const start = Date.now();
-  const results = await checkThings(entries, spec, fast(pages, { checkLimits: { values: 1e9, items: 1e9, ms: 5000 } }));
-  assert.ok(Date.now() - start < 40_000);
+  const slow = standIn({ thread: `const end = Date.now() + 12_000; while (workerData.id !== '${FIXED}' && Date.now() < end);` });
+  const pages = { ...Object.fromEntries(ids.map((id) => [urlOf(id), changed(FIXED, (d) => { d.id = id; })])), [urlOf(FIXED)]: example(FIXED) };
+  const results = await checkThings([...ids, FIXED].map(entryOf), slow, fast(pages, { checkLimits: { ms: 5000 } }));
   for (const result of results.slice(0, 8)) assert.deepEqual([result.status, result.errors], ['invalid', ['the checks of the document took longer than 5 seconds']]);
   assert.deepEqual([results[8].status, results[8].errors], ['valid', []]);
+});
+
+test('a thread that takes too long is stopped and does not go on in the background', { timeout: 20_000 }, async () => {
+  const beat = join(folder(), 'beat');
+  const slow = standIn({ thread: `const end = Date.now() + 6000; while (Date.now() < end) writeFileSync(${JSON.stringify(beat)}, String(Date.now()));` });
+  const { status, errors } = await checkThing(entryOf(FIXED), slow, fast(both, { checkLimits: { ms: 2000 } }));
+  assert.deepEqual([status, errors], ['invalid', ['the checks of the document took longer than 2 seconds']]);
+  const last = readFileSync(beat, 'utf8');
+  await new Promise((done) => { setTimeout(done, 300); });
+  assert.equal(readFileSync(beat, 'utf8'), last);
+});
+
+test('a thread that uses too much memory marks only its own Thing', { timeout: 60_000 }, async () => {
+  // 800 MB, more than the limit of the thread and less than Node.js allows without one.
+  const large = standIn({ thread: `const held = []; if (workerData.id === '${FIXED}') while (held.length < 100) held.push(Array(1e6).fill(0.5));` });
+  const [bad, good] = await checkThings([FIXED, MOVING].map(entryOf), large, fast(both));
+  assert.deepEqual([bad.status, good.status, good.errors], ['invalid', 'valid', []]);
+  assert.match(bad.errors.join(), /cannot be read as a Thing, .*memory limit/);
+});
+
+test('a thread that ends with no answer marks only its own Thing', { timeout: 20_000 }, async () => {
+  const silent = standIn({ thread: `if (workerData.id === '${FIXED}') process.exit(0);` });
+  const [bad, good] = await checkThings([FIXED, MOVING].map(entryOf), silent, fast(both, { checkLimits: { ms: 5000 } }));
+  assert.deepEqual([bad.status, bad.errors], ['invalid', ['the document cannot be read as a Thing, its check ended with no answer']]);
+  assert.deepEqual([good.status, good.errors], ['valid', []]);
+});
+
+test('a STAC validator that does not answer and ignores SIGTERM is killed, and its Thing is marked', { timeout: 20_000 }, async () => {
+  const pid = join(folder(), 'pid');
+  const deaf = standIn({ cli: `process.on('SIGTERM', () => {}); require('node:fs').writeFileSync(${JSON.stringify(pid)}, String(process.pid)); setTimeout(() => {}, 8000);` });
+  const start = Date.now();
+  const { status, errors } = await checkThing(entryOf(FIXED), deaf, fast(both, { checkLimits: { stacMs: 2000 } }));
+  assert.ok(Date.now() - start < 7000);
+  assert.equal(status, 'invalid');
+  assert.match(errors.join(), /^stac-node-validator, /);
+  assert.throws(() => process.kill(Number(readFileSync(pid, 'utf8')), 0), { code: 'ESRCH' });
+});
+
+test('without other limits a thread has 20 seconds and the STAC validator has 60', async (t) => {
+  const timers = t.mock.method(globalThis, 'setTimeout');
+  const children = t.mock.method(childProcess, 'execFile');
+  // Gives the replaced function to the modules that import it by name.
+  syncBuiltinESMExports();
+  try {
+    assert.equal((await checkThing(entryOf(FIXED), standIn({}), fast(both))).status, 'valid');
+    // The build checks the network Catalog with this call.
+    assert.deepEqual(await stacErrors({}, standIn({})), []);
+  } finally {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  }
+  assert.deepEqual(timers.mock.calls.map((c) => c.arguments[1]), [20_000]);
+  assert.deepEqual(children.mock.calls.map((c) => [c.arguments[2].timeout, c.arguments[2].killSignal]), [[60_000, 'SIGKILL'], [60_000, 'SIGKILL']]);
+});
+
+test('a document both validators accept and the index cannot show marks only its own Thing', async () => {
+  const body = changed(FIXED, (d) => { d.updated = d.updated.replace(/(\.\d+)?Z$/, (end) => `${end.length > 1 ? end.slice(0, -1) : '.'}${'0'.repeat(500)}Z`); });
+  const doc = JSON.parse(body);
+  assert.deepEqual(spec.checks.validateDocument('collection.json', doc, spec.checks.loadRegistries()).errors, []);
+  assert.deepEqual(await stacErrors(doc, spec), []);
+  const things = folder({ [`${FIXED}.yaml`]: yamlOf(FIXED), [`${MOVING}.yaml`]: yamlOf(MOVING) });
+  const { things: [bad, good] } = await build({ things, out: join(scratch, 'refused'), admin: join(scratch, 'none'), now: day(0),
+    options: fast({ ...both, [urlOf(FIXED)]: body }) });
+  assert.deepEqual([bad.status, bad.errors], ['invalid', ['the document cannot be read as a Thing, updated cannot be used']]);
+  assert.deepEqual([good.status, good.errors], ['valid', []]);
 });
 
 test('the STAC validator cannot be sent to an address a document names', async () => {
@@ -534,6 +615,16 @@ test('the jobs that can sign in run no package and no check, and the settings th
   // The last rule that matches a path wins, and one without an owner frees it.
   assert.deepEqual(read('.github/CODEOWNERS').split('\n').filter((l) => l && !l.startsWith('#')).map((l) => l.split(/\s+/).filter(Boolean)),
     [['*', '@walkthru-earth/maintainers'], ['/things/']]);
+});
+
+test('the store plan is kept out of the checkout and uploaded from where it was put', () => {
+  const { jobs } = YAML.parse(readFileSync(join(ROOT, '.github/workflows/daily.yml'), 'utf8'));
+  const downloads = Object.values(jobs).flatMap(({ steps }) => steps).filter((s) => s.uses?.startsWith('actions/download-artifact@'));
+  assert.deepEqual(downloads.map((s) => s.with), [{ name: 'store-plan', path: '${{ runner.temp }}/store-plan' }]);
+  const { steps } = jobs.store;
+  assert.ok(steps.includes(downloads[0]));
+  const uploads = steps.filter((s) => s.run?.includes('store-upload.mjs')).map((s) => s.run.trim());
+  assert.deepEqual(uploads, ['node scripts/store-upload.mjs "${RUNNER_TEMP}/store-plan" "${STORE_URL}"']);
 });
 
 const STORE = 'https://store.example/bucket/net';
