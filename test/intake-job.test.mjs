@@ -1101,6 +1101,46 @@ test('the reader of the job and the parser of the entry check never disagree, an
   for (const name of readdirSync(join(ROOT, 'things'))) assert.ok(readSimpleEntry(readFileSync(join(ROOT, 'things', name), 'utf8')), name);
 });
 
+test('a hidden character makes the reader of the job give up, in a comment and in double quotes', () => {
+  const entry = `collection: ${urlOf(FIXED)}\ncontact_private: true`;
+  assert.ok(readSimpleEntry(`${entry} # ab\n# cd\nnotes: "ab"\n`));
+  // Without the check of the whole line, JSON.parse throws on a raw control character in double quotes.
+  assert.equal(readSimpleEntry(`${entry}\nnotes: "a\tb"\n`), undefined);
+  // And a comment would be read, since no other check looks at it.
+  for (const hidden of ['\u200b', '\u200f']) {
+    for (const text of [`${entry}\n# a${hidden}b\n`, `${entry} # a${hidden}b\n`]) {
+      assert.equal(readSimpleEntry(text), undefined, JSON.stringify(text));
+    }
+  }
+});
+
+test('a merged pull request in a form the job does not read makes its row wait', async (t) => {
+  for (const state of ['waiting', 'review', 'listed', 'outdated', 'replaced', 'removing']) {
+    const w = world(t);
+    w.good(FIXED);
+    await w.register(FIXED);
+    // The report is lost, so the row does not know what it listed.
+    w.reportsFail = true;
+    await w.run();
+    w.reportsFail = false;
+    const added = w.github.branches.get(`intake/add-${FIXED}`);
+    const simple = added.get(fileOf(FIXED));
+    added.set(fileOf(FIXED), `{collection: "${urlOf(FIXED)}", contact_private: true}`);
+    w.github.merge(1);
+    // A maintainer writes the entry on main in the simple form.
+    entry(w).set(fileOf(FIXED), simple);
+    if (state === 'removing') await w.own('DELETE', FIXED);
+    else w.db.prepare('UPDATE registration SET state = ?, pull = ?').run(state, state === 'review' ? 1 : null);
+    const seen = () => ({
+      row: { ...w.db.prepare('SELECT * FROM registration').get() }, main: [...entry(w)],
+      pulls: w.github.pulls.map((p) => p.state), branches: [...w.github.branches.keys()],
+    });
+    const before = seen();
+    assert.equal(await w.run(), 0);
+    assert.deepEqual(seen(), before, state);
+  }
+});
+
 // Everything the hostile job can hand over, against one row in each state.
 test('nothing the job of the check hands over decides a removal, a state or a contact', async (t) => {
   const states = ['waiting', 'review', 'listed', 'outdated', 'replaced', 'refused', 'removing'];
