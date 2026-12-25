@@ -1084,7 +1084,7 @@ test('the reader of the job and the parser of the entry check never disagree, an
     assert.deepEqual([mine, errors], [{ collection: theirs?.collection, notes: theirs?.notes, hidden: theirs?.contact_private === true }, []], text);
   }
   assert.ok(read > 30, String(read));
-  for (const text of texts.slice(-15, -2)) assert.equal(readSimpleEntry(text), undefined, text);
+  for (const text of texts.slice(-15, -1)) assert.equal(readSimpleEntry(text), undefined, text);
   for (const notes of [undefined, 'On the roof', '\\ "x" \'y\' # z: 1', '\\ud83d', '\\\\x', '\u{1f6f0} caf\u00e9', '- a']) {
     assert.deepEqual(readSimpleEntry(entryText({ collection: address, notes })), { collection: address, notes, hidden: true });
   }
@@ -1122,7 +1122,7 @@ test('nothing the job of the check hands over decides a removal, a state or a co
   const files = [
     ...words.map((status) => (w) => JSON.stringify(lie(w, status))),
     (w) => JSON.stringify({ ...lie(w, 'valid', { state: 'removing', pull: 1, collection: 'https://evil.example/collection.json', contact: null, listed_collection: urlOf(FIXED) }), entries: [{ thing: idOf(7), file: 'x', entry: 'x' }] }),
-    () => '', () => 'x', () => 'null', () => '[]', () => '{}', () => '{"results":null}', () => '{"results":[null]}', () => '{"results":[{"__proto__":null}]}', () => `"${'x'.repeat(2 ** 20)}"`,
+    () => '', () => 'x', () => 'null', () => '[]', () => '{}', () => '{"results":null}', () => '{"results":[null]}', () => '{"results":[{"__proto__":null}]}', (w) => `${JSON.stringify(lie(w, 'valid'))}${' '.repeat(2 ** 20)}`,
   ];
   for (const file of files) {
     const w = await make();
@@ -1135,6 +1135,7 @@ test('nothing the job of the check hands over decides a removal, a state or a co
     const { [idOf(1)]: before, ...rest } = wanted;
     assert.deepEqual(others, rest, text.slice(0, 80));
     assert.equal(removals(w).length, 0);
+    assert.ok(!w.log.some((line) => line.includes('changed meanwhile')), 'the job does not even try a report the Worker refuses');
     assert.equal(w.github.branches.get('main').size, 4);
     // The waiting row can go to review or be refused, and a refused one has no contact.
     assert.deepEqual(waiting, { valid: ['review', EMAIL], invalid: ['refused', null] }[JSON.parse(/^\{.*\}$/s.test(text) ? text : '{}').results?.[0]?.status] ?? before, text.slice(0, 80));
