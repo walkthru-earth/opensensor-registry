@@ -32,16 +32,19 @@ export const loadHistory = async (site, options) => {
 };
 
 // The fields a run carries over for one Thing. A failing Thing keeps invalid_since and unreachable_since until it is
-// valid again, so a store that goes back and forth between both does not restart the count.
-export const carry = ({ id, url, status }, history, now) => {
+// valid again, so a store that goes back and forth between both does not restart the count. store_checked is when the
+// newest files of its store were last all read, or null, so a store that is never checked shows.
+export const carry = ({ id, url, status, storeChecked }, history, now) => {
   const old = history.things.get(id);
-  const since = { invalid_since: null, unreachable_since: null };
+  const isPast = (time) => isTime(time) && Date.parse(time) <= Date.parse(now);
+  const before = url && old?.collection === url && isPast(old.store_checked) ? new Date(old.store_checked).toISOString() : null;
+  const since = { invalid_since: null, unreachable_since: null, store_checked: storeChecked ? now : before };
   if (status === 'valid') return { ...since, stale: false, known: undefined };
-  for (const key of Object.keys(since)) {
-    if (isTime(old?.[key]) && Date.parse(old[key]) <= Date.parse(now)) since[key] = old[key];
+  for (const key of ['invalid_since', 'unreachable_since']) {
+    if (isPast(old?.[key])) since[key] = old[key];
   }
   since[`${status}_since`] ??= now;
-  const first = Math.min(...Object.values(since).filter(Boolean).map((t) => Date.parse(t)));
+  const first = Math.min(...[since.invalid_since, since.unreachable_since].filter(Boolean).map((t) => Date.parse(t)));
   // Another address is another document, so what the old one said no longer counts.
   const known = typeof old?.title === 'string' && old.title && url && old.collection === url;
   const stale = Boolean(known) && Date.parse(now) - first < GRACE_DAYS * DAY_MS;

@@ -2,7 +2,7 @@
 //   stac-node-validator, from the lock file of that commit, checks STAC 1.1.0 and every extension schema.
 //   validateDocument of its scripts/checks.mjs checks the profile.
 // This file adds only that the document is a STAC 1.1.0 Collection with the id of the entry file, and that it belongs
-// to the address the entry names.
+// to the address the entry names. A Collection that passes is then checked with its store, see store.mjs.
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Worker } from 'node:worker_threads';
 import { Unreachable, fetchDocument } from './fetch.mjs';
+import { checkStore, notChecked } from './store.mjs';
 
 // A check can take the square of the length of a list, so a document of 1 MiB could run for hours. The largest known
 // Collection has about 1500 values, and 50 in its longest list. A document that stays under these numbers and is still
@@ -88,6 +89,15 @@ const checkDocument = async (id, url, doc, spec, ms) => {
   }
 };
 
+// A fault of the check itself is ours and never marks the Thing.
+const storeOf = async (store, url, spec, options, collection) => {
+  try {
+    return await store(url, spec, { deadline: options?.deadline, thumbnail: collection.assets?.thumbnail?.href });
+  } catch (e) {
+    return notChecked(e.message);
+  }
+};
+
 const readThing = async ({ name, id, entry, errors }, spec, options) => {
   const result = { name, id, url: entry?.collection, status: 'invalid', errors: [...errors] };
   if (errors.length > 0) return result;
@@ -104,11 +114,15 @@ const readThing = async ({ name, id, entry, errors }, spec, options) => {
   if (wrong) return { ...result, errors: [wrong] };
   const { errors: found, late, facts, factsError, notes } = await checkDocument(id, entry.collection, collection, spec, limits.ms);
   result.errors.push(...found);
-  // A deeper check of the store, such as its File Items and Parquet files, belongs here. It adds its errors to
-  // result.errors, and both the pull request check and the daily build then use it.
   if (!late) result.errors.push(...await stacErrors(collection, spec, limits.stacMs));
   if (result.errors.length === 0 && factsError) result.errors.push(factsError);
-  return result.errors.length > 0 ? result : { ...result, status: 'valid', collection, facts, notes };
+  if (result.errors.length > 0) return result;
+  // The deeper check of the store, its File Items and Parquet files. The pull request check and the daily build use it.
+  // It has its own process and time limit. options.store is false in the intake, and a stand in in most tests.
+  const store = options?.store ?? checkStore;
+  const { status, errors: broken, warnings, complete } = store ? await storeOf(store, entry.collection, spec, options, collection) : { status: 'valid', errors: [], warnings: [] };
+  const checked = { ...result, status, errors: broken, warnings, storeChecked: complete === true };
+  return status === 'valid' ? { ...checked, collection, facts, notes } : checked;
 };
 
 // Reads and checks one entry. The status is valid, invalid or unreachable. The Collection and its facts are given only
@@ -121,16 +135,18 @@ export const checkThing = async (entry, spec, options) => {
     result = { name: entry.name, id: entry.id, url: entry.entry?.collection, status: 'invalid', errors: [`the document cannot be read as a Thing, ${e.message}`] };
   }
   // Bounded, since a hostile document can make the checks repeat its own text.
-  return { ...result, errors: result.errors.slice(0, 50).map((e) => String(e).slice(0, 1500)) };
+  const bounded = (texts = []) => texts.slice(0, 50).map((e) => String(e).slice(0, 1500));
+  return { ...result, errors: bounded(result.errors), warnings: bounded(result.warnings) };
 };
 
 export const BUDGET_MS = 10 * 60_000;
 export const PARALLEL = 8;
 
-// Checks all entries, a few at a time. No read goes on after the budget, and the checks of a Collection read just before
-// that can still add ms and stacMs of CHECK_LIMITS. Those not read in time are unreachable for this run, and like any
-// failing Thing they keep their history and stay linked. shuffle is a text such as the day. It gives another order for
-// each value, so the same slow stores cannot take the time of the same others every day.
+// Checks all entries, a few at a time. No read of a Collection goes on after the budget. The checks of one read just
+// before that can still add ms and stacMs of CHECK_LIMITS. A check of a store that runs at that time ends within graceMs
+// of STORE_LIMITS, and none starts later. A Collection not read in time makes its Thing unreachable for this run, and
+// like any failing Thing it keeps its history and stays linked. A store not checked in time is a warning.
+// shuffle is a text such as the day. It gives another order for each value, so the same slow stores cannot take the time of the same others every day.
 export const checkThings = async (entries, spec, { budgetMs = BUDGET_MS, shuffle, ...options } = {}) => {
   const deadline = Date.now() + budgetMs;
   const results = [];

@@ -51,7 +51,10 @@ const serve = (pages) => async (url) => {
   if (page === undefined) return new Response('no', { status: 404 });
   return typeof page === 'function' ? page() : new Response(page);
 };
-const fast = (pages, extra = {}) => ({ fetcher: serve(pages), waitMs: 0, ...extra });
+// The check of the store reads the network in a process of its own, so a stand in takes its place too.
+// The tests of that check are in store.test.mjs.
+const goodStore = async () => ({ status: 'valid', errors: [], warnings: [], complete: true });
+const fast = (pages, extra = {}) => ({ fetcher: serve(pages), waitMs: 0, store: goodStore, ...extra });
 const check = (id, body) => checkThing({ name: `${id}.yaml`, id, errors: [], ...parseEntry(yamlOf(id)) }, spec, fast({ [urlOf(id)]: body }));
 const changed = (id, change) => {
   const doc = JSON.parse(example(id));
@@ -609,7 +612,9 @@ test('the jobs that can sign in run no package and no check, and the settings th
   const { jobs } = YAML.parse(read('.github/workflows/daily.yml'));
   assert.equal(jobs.build.permissions['id-token'], undefined);
   assert.equal(jobs.build.environment, undefined);
-  for (const name of ['store', 'deploy']) assert.doesNotMatch(JSON.stringify(jobs[name]), /npm |build\.mjs|validate\.mjs|store-catalog\.mjs/);
+  for (const name of ['store', 'deploy']) assert.doesNotMatch(JSON.stringify(jobs[name]), /npm |npx |build\.mjs|validate\.mjs|store-catalog\.mjs|scripts\/lib|validator/);
+  // The setup fetches and installs the pinned validator, so only a job that cannot sign in runs it.
+  assert.match(JSON.stringify(jobs.build), /npm run setup/);
   assert.deepEqual(Object.keys(jobs).filter((name) => jobs[name].environment === 'catalog'), ['store']);
   // Each job that can sign in. It installs nothing, checks out only this repository and runs only the named scripts.
   const scripts = {

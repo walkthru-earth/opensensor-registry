@@ -10,11 +10,11 @@ const DESCRIPTION = 'Things of different owners that share open sensor data. Eac
 const byTitle = (a, b) => (a.title < b.title ? -1 : Number(a.title > b.title)) || (a.id < b.id ? -1 : 1);
 
 // The next run reads this file back with a limit, so it must stay below it. The titles and errors in it are short, and
-// with very many Things the errors go first. The log of the build has them.
+// with very many Things the errors and warnings go first. The log of the build has them.
 export const indexText = (index, limit = HISTORY_BYTES) => {
   const text = (doc) => `${JSON.stringify(doc, null, 2)}\n`;
   if (Buffer.byteLength(text(index)) <= limit) return text(index);
-  const things = index.things.map((t) => ({ ...t, errors: t.errors.length > 0 ? ['left out, see the log'] : [] }));
+  const things = index.things.map((t) => ({ ...t, errors: t.errors.length > 0 ? ['left out, see the log'] : [], warnings: [] }));
   const smaller = text({ ...index, things });
   if (Buffer.byteLength(smaller) > limit) throw new Error(`index.json is larger than ${limit} bytes, which the next run could not read`);
   return smaller;
@@ -25,7 +25,7 @@ export const buildIndex = (results, spec, now, history) => ({
   spec_commit: spec.commit,
   history: { status: history.status, message: history.message },
   things: results.map((result) => {
-    const { name, id, url, status, errors } = result;
+    const { name, id, url, status, errors, warnings = [] } = result;
     const { known, ...state } = carry(result, history, now);
     let { facts } = result;
     try {
@@ -33,8 +33,9 @@ export const buildIndex = (results, spec, now, history) => ({
     } catch {
       state.stale = false;
     }
+    const lines = (texts) => texts.slice(0, 5).map((e) => short(e, 300));
     const none = { title: null, mobility: null, bbox: null, grid_code: null, temporal: null, updated: null };
-    return { id: id ?? null, entry: `things/${name}`, collection: url ?? null, status, errors: errors.slice(0, 5).map((e) => short(e, 300)), last_checked: now, ...state, ...none, ...facts };
+    return { id: id ?? null, entry: `things/${name}`, collection: url ?? null, status, errors: lines(errors), warnings: lines(warnings), last_checked: now, ...state, ...none, ...facts };
   }),
 });
 

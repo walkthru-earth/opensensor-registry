@@ -15,6 +15,7 @@ import { entryNames, readEntry } from './lib/entry.mjs';
 import { loadHistory, siteOf } from './lib/history.mjs';
 import { buildCatalog, buildIndex, indexText, renderAgents, renderPage, renderReadme } from './lib/network.mjs';
 import { ROOT, loadSpec } from './lib/spec.mjs';
+import { selfTest } from './lib/store.mjs';
 import { complain, printable, say } from './lib/text.mjs';
 
 export const build = async ({ things, out, admin, now, site, form = false, options }) => {
@@ -22,6 +23,7 @@ export const build = async ({ things, out, admin, now, site, form = false, optio
   const changed = hasAdmin ? adminErrors(admin) : [];
   if (changed.length > 0) throw new Error(changed.join(', '));
   const spec = await loadSpec();
+  await selfTest(spec);
   const results = await checkThings(entryNames(things).map((name) => readEntry(things, name)), spec, { shuffle: now.slice(0, 10), ...options });
   const history = await loadHistory(site, options);
   const index = buildIndex(results, spec, now, history);
@@ -58,9 +60,11 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     say(`warning, ${history.message}`);
     if (process.env.GITHUB_ACTIONS && history.status !== 'off') console.log(`::warning title=History::${printable(history.message).replaceAll('%', '%25')}`);
   }
-  for (const { entry, status, errors, stale } of things) {
+  for (const { entry, status, errors, warnings, stale, store_checked: checked, last_checked: now } of things) {
     say(`${status} ${entry}${stale ? ', still linked' : ''}`);
     for (const error of errors) say(`  ${error}`);
+    for (const warning of warnings) say(`  warning, ${warning}`);
+    if (checked !== now) say(`  store last checked in full, ${checked ?? 'never'}`);
     if (status !== 'valid' && process.env.GITHUB_ACTIONS) {
       console.log(`::warning title=${status} Thing::${printable(entry).replaceAll('%', '%25')} is ${status}, see the log of the build step`);
     }

@@ -97,19 +97,93 @@ A pull request is checked only for the entries it changes.
    `item` links stay in that folder.
 8. The author may make the change, as above. A pull request that changes a file outside
    `things/` fails unless its author is a maintainer.
+9. Its store follows the profile, see [below](#the-check-of-the-store). This runs only when
+   steps 2 to 7 pass. It reads the newest 24 data files only, and a redirect to another
+   host is refused there.
 
 When the address is not in the store the Collection names, the check prints a note
 and a reviewer looks at it. It can be a custom domain or a copy.
 
-Eight Collections are read at a time, and no read goes on after the first 10 minutes of a
-run. The checks of a Collection read just before that can add up to 80 seconds. Those
-not read in time count as `unreachable` for that run. The order is another one each day,
-so slow stores do not take the time of the same others every day.
+Eight Things are checked at a time, and no read of a Collection goes on after the first 10
+minutes of a run. The checks of a Collection read just before that can add up to 80 seconds.
+A Thing whose Collection was not read in time counts as `unreachable` for that run. The order
+is another one each day, so slow stores do not take the time of the same others every day.
 
 Steps 4 and 5 run the scripts of stac-opensensor and its locked
 stac-node-validator, at the commit in [spec.json](spec.json). Only the schemas of that
 commit and the copies in `schema/vendor/` are used, never one from the web, so the
 result does not change until the pin does.
+
+### The check of the store
+
+Step 9 runs [opensensor-validator](https://github.com/walkthru-earth/opensensor-validator)
+at the commit in [spec.json](spec.json), with the packages of its own lock file. It reads
+the Catalogs and guides of the Thing, a listing when the store gives one, and its newest 24
+data files, each with its File Item and Parquet footer. Its
+[RULES.md](https://github.com/walkthru-earth/opensensor-validator/blob/main/RULES.md)
+explains each rule id.
+
+A Thing is marked only for what its board wrote, which is `collection.json` with its two
+guides, the File Items and the Parquet files. A finding about anything else is at most a
+warning, whatever its rule. That holds for the root, year and month Catalogs with their
+guides and for `items.parquet`, which the catalog host writes later, for the thumbnail,
+and for a listing. A month Catalog that links a File Item which is gone is a warning too,
+since the stale document is the one of the host. Lost data keeps its own rules. A File Item
+without its Parquet file is `OST-PAR-001`, and with a listing a Parquet file that lost its
+File Item is `OST-PAR-002`. Without a listing, a newest File Item that is gone means that the
+store was not checked in full. The thumbnail counts as one only when its `href` is `./` and a
+plain file name that ends in `.png`, `.jpg`, `.jpeg` or `.webp`, in lower case.
+
+| Rule | Reason | Effect here |
+| --- | --- | --- |
+| `OST-FIL-001` | No thumbnail in the store. The host draws it, and it is optional | A warning |
+| `OST-LNK-001` | A Catalog links a document that is gone or not written yet. The stale document is the one of the host | A warning |
+| `OST-LNK-002` | A month Catalog does not link a File Item yet. The host writes it | A warning |
+| `OST-LNK-004` | The root Catalog does not link the Thing. The host writes it | A warning |
+| `OST-CRL-001` | A read failed, such as by an HTTP 403, 429 or 500 | `unreachable` for a document of the board when no File Item was read with its Parquet file, otherwise a warning |
+| `OST-CRL-002` | A limit of ours stopped the check. A good store that grows can meet it | A warning |
+| `OST-CRL-008` | Something is beyond a limit of the validator, which says nothing bad about it | A warning |
+| `OST-CRL-009` | No data file was found. The Thing can be new | A warning |
+| `OST-CRL-010` | A gap in the validator, not a fault of the store | A warning |
+| `OST-CRL-011` | A symbolic link or a special file, only in a local folder | A warning |
+| `OST-PQT-015` | A file names another board template than the Collection, which is right after an update | Not shown |
+| Any other with severity error | The board wrote it wrongly | `invalid`, and a warning when it is not about a document of the board |
+| Any other with severity warning | | A warning |
+
+A warning never starts the 30 days after which a Thing leaves the Catalog. The check of the
+store gives `unreachable` only when the Collection could not be read, or when a document of the
+board could not be read and none of the newest File Items was read together with its Parquet
+file. When one was, the store counts as not checked in full and the Thing is not marked, since
+some stores answer 403 for a file that its owner deleted. The table in
+`scripts/lib/store.mjs` sets this.
+
+- One Thing costs about 60 requests and 0.5 MB, measured on two Things with 24 files each
+  in one month. Each file costs two requests and each further month three.
+- The daily check reads the newest files only. It covers about 6 hours of a Thing that
+  writes a file every 15 minutes, and an older file is not checked again.
+- A listing of more than 20,000 names is given up. The year and month Catalogs then lead to
+  the newest files they link. When those Catalogs are more than two days behind the
+  Collection, the store counts as not checked in full.
+- The cost grows with the number of months, since the validator reads the Catalog and the two
+  guides of every month before any data file. About 12 months can use up the 60 seconds, with
+  0.45 seconds for one read. After that the store counts as not checked, until the validator
+  can start from the newest month.
+- A store without a listing is only as fresh as the `updated` that its owner writes.
+- A check during an upload can mark a Thing for one day, which never removes it from the
+  Catalog, since that takes 30 days.
+- The check runs in a process of its own. It starts no read after 60 seconds or 64 MiB, and
+  a process that still runs after 90 seconds is stopped.
+- A limit, a crash or a report that cannot be read is no fault of the store. The Thing keeps
+  what its Collection gave, with a warning that the store was not checked. `store_checked`
+  in `index.json` says when it last was.
+- Both commands first run the validator once on a small good store from its own tests. When
+  that fails they stop before they read any Thing.
+- In the worst case one Thing takes 234 seconds. That is 64 for three tries to read the
+  Collection, 80 for its checks and 90 for its store. So at least 16 Things get every check in
+  the 10 minutes, eight at a time and two after each other. At about 15 seconds for one
+  Thing, as measured on two, about 320 fit.
+- A store whose turn comes after the 10 minutes is not checked in that run, which is a
+  warning too.
 
 Run the same check yourself with Node.js 22 or newer and git.
 
@@ -142,7 +216,9 @@ stale.
 | `invalid_since`, `unreachable_since` | When it first failed that way. Both are kept until it is valid again |
 | `stale` | `true` when it fails and is still linked with its last known data |
 | `status` | `valid`, `invalid` when a rule is broken, `unreachable` when the store gave no good answer |
-| `errors`, `last_checked` | What is wrong, at most 5 lines, and when the check ran. `npm run validate` shows all |
+| `errors`, `last_checked` | What is wrong, at most 5 lines, and when the check ran. `npm run validate` shows more |
+| `warnings` | What the check of the store found that does not mark the Thing, at most 5 lines |
+| `store_checked` | When the newest files of the store were last all found and read, whatever was wrong with them, or `null`. A new address starts again |
 | `title`, `mobility`, `bbox`, `temporal`, `updated` | As in the Collection, with the title cut at 200 characters. `temporal` is start and end, and the end is `null` while it runs |
 | `grid_code` | `H3-` and the cell of a fixed Thing. The Collection does not name the cell, so it comes from the bbox, and only when the bbox is exactly that of one cell. Otherwise `null` |
 

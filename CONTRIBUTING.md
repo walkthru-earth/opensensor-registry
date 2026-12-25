@@ -49,8 +49,8 @@ npm ci --ignore-scripts
 npm test
 ```
 
-The first run fetches stac-opensensor and its packages into `.cache/`. After
-that the tests need no network.
+The first run fetches stac-opensensor, opensensor-validator and their packages into
+`.cache/`. After that the tests need no network.
 The tests need Node.js 22.18 or newer, since those of `intake/` are TypeScript.
 
 - Every new rule comes with a test that breaks it.
@@ -77,6 +77,11 @@ opens the pull request.
    schema it refers to in `schema/vendor/<host>/<path>`, add each URL and SHA-256
    under `schemas`, and update `THIRD_PARTY_NOTICES.md`. A schema that is not listed
    is an error, never a download.
-3. Run `npm test`, `npm run validate` and `npm run build`.
+3. Move the `commit` of `validator` in `spec.json` to one that pins the same commit of
+   stac-opensensor. A test compares them.
+4. Run `npm test`, `npm run validate` and `npm run build`.
+
+To move only the validator, change that `commit` and compare its `RULES.md` with the table
+`POLICY` in `scripts/lib/store.mjs`. A new rule that says a run is not complete needs a line there, and a test looks for it.
 
 By contributing you agree that your work is licensed [CC-BY-4.0](LICENSE).

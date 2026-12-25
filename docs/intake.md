@@ -190,6 +190,11 @@ that a hostile Collection is never read where something can sign in.
   refuse a good Thing, which its owner can send again, or open a pull request that the check
   **Entries** looks at again. The job checks each value of a row against a strict pattern and
   writes the file for the pull request itself.
+- `intake-check` looks at the Collection only and not at the
+  [store](../README.md#the-check-of-the-store). A full queue of 100 rows runs in 13 rounds of 8.
+  With the longest time for each row that is 13 times 100 seconds, about 22 minutes, and the
+  job has 25 for it and 35 in all. The store would add 90 seconds to each round, which makes
+  about 41 minutes. The check **Entries** of the pull request looks at the store.
 - `intake-publish` reads each entry itself from `main`, with the small reader in
   `scripts/lib/entry-reader.mjs`. That is not a second copy of the entry check. It only reads, and it
   knows one key on each line, with a plain or quoted value and comments. Any other form makes

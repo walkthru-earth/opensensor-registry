@@ -621,6 +621,16 @@ test('the check of a full queue fits in its time, so no row is called silent wit
   assert.ok(BUDGET_MS + 10 * 60_000 <= jobs['intake-check']['timeout-minutes'] * 60_000);
 });
 
+test('the check of a row stops at the Collection, and its pull request gets the check of the store', async (t) => {
+  const w = world(t);
+  w.good(FIXED);
+  let started = 0;
+  const watched = { ...spec, get validator() { started += 1; throw new Error('the store is checked'); } };
+  const queue = [{ thing: FIXED, version: 'v', collection: urlOf(FIXED) }];
+  const { results } = await checkQueue({ queue, spec: watched, options: { fetcher: w.fetcher, waitMs: 0 } });
+  assert.deepEqual([results.map(({ status }) => status), started], [['valid'], 0]);
+});
+
 test('the retention in the docs is the one of the daily job', () => {
   const docs = readFileSync(new URL('../docs/intake.md', import.meta.url), 'utf8');
   for (const [state, days] of [['waiting', SILENT_DAYS], ['refused', KEEP_REFUSED / DAY]]) {

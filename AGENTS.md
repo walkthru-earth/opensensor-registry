@@ -7,11 +7,11 @@ builds a network Catalog. Read [README.md](README.md) first.
 | --- | --- |
 | `things/<uuid>.yaml` | The entries |
 | `schema/entry.schema.json` | The four fields. `admin/config.yml` repeats the patterns, so change both |
-| `spec.json` | The only place that pins stac-opensensor and the STAC schemas |
+| `spec.json` | The only place that pins stac-opensensor, opensensor-validator and the STAC schemas |
 | `schema/vendor/` | Unchanged copies of the STAC schemas, by host and path. Never edit one |
 | `.github/workflows/` | `validate` for pull requests, `test` on push, `daily` for all the rest |
 | `scripts/validate.mjs`, `scripts/build.mjs` | The two commands |
-| `scripts/lib/` | `entry` reads files, `fetch` reads URLs, `collection` checks a Thing, `document` has the checks that run in a thread with a time limit, `facts` takes the shown values out of it, `network` makes the output, `spec` loads the pin, `text` escapes, `history` carries the last index over, `ownership` says who may change an entry, `admin` checks the copy of the form |
+| `scripts/lib/` | `entry` reads files, `fetch` reads URLs, `collection` checks a Thing, `document` has the checks that run in a thread with a time limit, `facts` takes the shown values out of it, `network` makes the output, `store` runs the validator and has the table of what its rules do here, `spec` loads the pins, `text` escapes, `history` carries the last index over, `ownership` says who may change an entry, `admin` checks the copy of the form |
 | `scripts/store-catalog.mjs`, `scripts/store-upload.mjs` | Plan and upload the root, year and month Catalogs of one store, [docs/store-catalogs.md](docs/store-catalogs.md) |
 | `admin/` | The Sveltia CMS form, [docs/cms.md](docs/cms.md) |
 | `intake/` | The Cloudflare Worker with the form for people who do not use GitHub, [docs/intake.md](docs/intake.md). TypeScript, with its own lock file |
@@ -61,8 +61,8 @@ Rules that hold in every repo.
 
 - An entry holds a pointer, a contact and notes. Never store a title, a place or
   another copy of what the Collection says.
-- Never write a second version of a check that stac-opensensor has. Import it from
-  the pinned checkout. Never use the schemas published on github.io.
+- Never write a second version of a check that stac-opensensor or opensensor-validator
+  has. Import it from the pinned checkout. Never use the schemas published on github.io.
 - `validate.yml` uses `pull_request` and runs the scripts of the base branch. GitHub takes
   the workflow file itself from the pull request, so only the review of a code owner
   protects what is outside `things/`. Keep `.github/CODEOWNERS` covering all of it. Never
@@ -114,14 +114,26 @@ Rules that hold in every repo.
 
 ## Where a deeper check goes
 
-`checkThing` in `scripts/lib/collection.mjs` has the one marked place. A check of the
-File Items and Parquet files of a store adds its errors there, and the pull request
-check and the daily build both use it.
+`checkThing` in `scripts/lib/collection.mjs` has the one marked place. It calls
+`checkStore` of `scripts/lib/store.mjs`, which runs opensensor-validator on the File Items
+and Parquet files of a store. The pull request check and the daily build both use it.
+
+- A new rule belongs in opensensor-validator. Then move its pin in `spec.json`.
+- `POLICY` in `scripts/lib/store.mjs` is the one table that changes what a rule does to a
+  Thing. README has the same table for owners.
+- The validator runs in a process of its own for each Thing, with limits on time, memory
+  and output. Keep it so, since it reads hostile files.
+- That process has an empty working folder of its own, and the pinned checkouts are read only
+  for it by convention.
+- A Thing is marked only for what its board wrote. `writerOf` tells that by the path of a
+  finding. A fault on our side is a warning, never a mark.
 
 ## Later work
 
 Not built, on purpose.
 
+- A check of a store that starts from its newest month. It needs a change in
+  opensensor-validator, which now reads every month first.
 - Group the children in sub Catalogs at 20 Things or more, as PORTO-CORE-078 of the
   Portolan specification asks. A moving Thing has no cell and no Collection names a
   country, so the grouping needs a decision first.
