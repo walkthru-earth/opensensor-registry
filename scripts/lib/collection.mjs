@@ -2,7 +2,7 @@
 //   stac-node-validator, from the lock file of that commit, checks STAC 1.1.0 and every extension schema.
 //   validateDocument of its scripts/checks.mjs checks the profile.
 // This file adds only that the document is a STAC 1.1.0 Collection with the id of the entry file, and that it belongs
-// to the address the entry names.
+// to the address the entry names. A Collection that passes is then checked with its store, see store.mjs.
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { factsOf } from './facts.mjs';
 import { Unreachable, fetchDocument } from './fetch.mjs';
+import { checkStore } from './store.mjs';
 
 // Runs stac-node-validator on one document with local schemas only. The proxy is a closed port, so a schema that is
 // not in spec.json is an error and never a request to an address the document chose.
@@ -95,10 +96,13 @@ const readThing = async ({ name, id, entry, errors }, spec, options) => {
     return result;
   }
   result.errors.push(...placeErrors(id, entry.collection, collection));
-  // A deeper check of the store, such as its File Items and Parquet files, belongs here. It adds its errors to
-  // result.errors, and both the pull request check and the daily build then use it.
   result.errors.push(...await collectionErrors(id, collection, spec));
   if (result.errors.length > 0) return result;
+  // The deeper check of the store, its File Items and Parquet files. Both the pull request check and the daily build use
+  // it. A test gives a stand in as options.store.
+  const { status, errors: broken, warnings } = await (options?.store ?? checkStore)(entry.collection, spec, { deadline: options?.deadline });
+  Object.assign(result, { warnings, errors: broken });
+  if (status !== 'valid') return { ...result, status };
   return { ...result, status: 'valid', collection, facts: factsOf(collection, spec), notes: placeNotes(id, entry.collection, collection) };
 };
 
@@ -112,7 +116,8 @@ export const checkThing = async (entry, spec, options) => {
     result = { name: entry.name, id: entry.id, url: entry.entry?.collection, status: 'invalid', errors: [`the document cannot be read as a Thing, ${e.message}`] };
   }
   // Bounded, since a hostile document can make the checks repeat its own text.
-  return { ...result, errors: result.errors.slice(0, 50).map((e) => String(e).slice(0, 1500)) };
+  const bounded = (texts = []) => texts.slice(0, 50).map((e) => String(e).slice(0, 1500));
+  return { ...result, errors: bounded(result.errors), warnings: bounded(result.warnings) };
 };
 
 export const BUDGET_MS = 10 * 60_000;

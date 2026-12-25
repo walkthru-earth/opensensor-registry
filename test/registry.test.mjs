@@ -19,6 +19,7 @@ import { GRACE_DAYS, carry, loadHistory, siteOf } from '../scripts/lib/history.m
 import { authorOf, ownershipErrors, pathErrors } from '../scripts/lib/ownership.mjs';
 import { buildIndex, indexText, renderPage } from '../scripts/lib/network.mjs';
 import { ROOT, loadSpec } from '../scripts/lib/spec.mjs';
+import { POLICY, checkStore, verdictOf } from '../scripts/lib/store.mjs';
 import { escapeHtml, printable } from '../scripts/lib/text.mjs';
 import { HOST_FILE, upload } from '../scripts/store-upload.mjs';
 
@@ -48,7 +49,9 @@ const serve = (pages) => async (url) => {
   if (page === undefined) return new Response('no', { status: 404 });
   return typeof page === 'function' ? page() : new Response(page);
 };
-const fast = (pages, extra = {}) => ({ fetcher: serve(pages), waitMs: 0, ...extra });
+// The check of the store reads the network in a process of its own, so a stand in takes its place too.
+const goodStore = async () => ({ status: 'valid', errors: [], warnings: [] });
+const fast = (pages, extra = {}) => ({ fetcher: serve(pages), waitMs: 0, store: goodStore, ...extra });
 const check = (id, body) => checkThing({ name: `${id}.yaml`, id, errors: [], ...parseEntry(yamlOf(id)) }, spec, fast({ [urlOf(id)]: body }));
 const changed = (id, change) => {
   const doc = JSON.parse(example(id));
@@ -495,13 +498,93 @@ test('the jobs that can sign in run no package and no check, and the settings th
   const { jobs } = YAML.parse(read('.github/workflows/daily.yml'));
   assert.equal(jobs.build.permissions['id-token'], undefined);
   assert.equal(jobs.build.environment, undefined);
-  for (const name of ['store', 'deploy']) assert.doesNotMatch(JSON.stringify(jobs[name]), /npm |build\.mjs|validate\.mjs|store-catalog\.mjs/);
+  for (const name of ['store', 'deploy']) assert.doesNotMatch(JSON.stringify(jobs[name]), /npm |npx |build\.mjs|validate\.mjs|store-catalog\.mjs|scripts\/lib|validator/);
+  // The setup fetches and installs the pinned validator, so only the build job runs it.
+  assert.match(JSON.stringify(jobs.build), /npm run setup/);
   assert.deepEqual(Object.keys(jobs).filter((name) => jobs[name].environment === 'catalog'), ['store']);
   assert.ok(YAML.parse(read('.github/workflows/validate.yml')).on.pull_request.types.includes('edited'));
   // The last rule that matches a path wins, and one without an owner frees it.
   assert.deepEqual(read('.github/CODEOWNERS').split('\n').filter((l) => l && !l.startsWith('#')).map((l) => l.split(/\s+/).filter(Boolean)),
     [['*', '@walkthru-earth/maintainers'], ['/things/']]);
 });
+
+const finding = (rule, change) => ({ rule, severity: 'error', title: 'Title', count: 1, path: 'a/b.json', message: 'text', ...change });
+const storeOf = (id) => `https://data.example.org/net/thing=${id}/collection.json`;
+const withStore = (id, store) => checkThing({ name: `${id}.yaml`, id, errors: [], entry: { collection: storeOf(id), contact: 'octocat' } }, spec,
+  fast({ [storeOf(id)]: example(id) }, { store }));
+
+test('the table of rules names rules the pinned validator has, and both pins name the same profile', async () => {
+  const { RULES } = await import(join(spec.validator, 'src/index.mjs'));
+  assert.deepEqual(POLICY, { 'OST-FIL-001': 'warning', 'OST-LNK-002': 'warning', 'OST-CRL-001': 'unreachable', 'OST-CRL-002': 'unreachable' });
+  for (const rule of Object.keys(POLICY)) assert.ok(RULES.has(rule), rule);
+  assert.match(RULES.get('OST-FIL-001').title, /thumbnail/);
+  assert.match(RULES.get('OST-LNK-002').title, /not linked by its month Catalog/);
+  assert.equal(JSON.parse(readFileSync(join(spec.validator, 'spec.json'), 'utf8')).commit, spec.commit);
+});
+
+for (const [what, findings, status, errors, warnings] of [
+  ['a missing thumbnail', [finding('OST-FIL-001')], 'valid', [], ['OST-FIL-001']],
+  ['File Items that no Catalog links', [finding('OST-LNK-002', { count: 5000 })], 'valid', [], ['OST-LNK-002']],
+  ['both of them', [finding('OST-FIL-001'), finding('OST-LNK-002')], 'valid', [], ['OST-FIL-001', 'OST-LNK-002']],
+  ['another broken rule', [finding('OST-ITM-005')], 'invalid', ['OST-ITM-005'], []],
+  ['another broken rule beside them', [finding('OST-LNK-002'), finding('OST-PQT-001')], 'invalid', ['OST-PQT-001'], ['OST-LNK-002']],
+  ['a file that could not be read', [finding('OST-CRL-001')], 'unreachable', ['OST-CRL-001'], []],
+  ['a limit that was met', [finding('OST-CRL-002', { severity: 'warning' })], 'unreachable', ['OST-CRL-002'], []],
+  ['a broken rule and a failed read', [finding('OST-CRL-001'), finding('OST-ITM-001')], 'invalid', ['OST-ITM-001', 'OST-CRL-001'], []],
+  ['a warning and an info', [finding('OST-SER-001', { severity: 'warning' }), finding('OST-CRL-003', { severity: 'info' })], 'valid', [], ['OST-SER-001']],
+]) {
+  test(`a store with ${what} is ${status}`, async () => {
+    const result = await withStore(FIXED, async () => verdictOf(findings));
+    const ids = (lines) => lines.map((line) => line.split(' ')[0]);
+    assert.deepEqual([result.status, ids(result.errors), ids(result.warnings)], [status, errors, warnings]);
+    assert.equal(Boolean(result.facts), status === 'valid');
+  });
+}
+
+test('the lines about a store are few and short, in the check and in the index', async () => {
+  const many = (severity) => Array.from({ length: 99 }, (_, n) => finding(`OST-X-${n}`, { severity, message: `<script>${'x'.repeat(9999)}` }));
+  const result = await withStore(FIXED, async () => verdictOf([...many('error'), ...many('warning')]));
+  const { things: [thing] } = buildIndex([result], spec, day(0), await loadHistory(undefined));
+  for (const [lines, most, length] of [[result.errors, 20, 400], [result.warnings, 20, 400], [thing.errors, 5, 300], [thing.warnings, 5, 300]]) {
+    assert.equal(lines.length, most);
+    assert.ok(lines.every((line) => line.length <= length));
+  }
+  assert.doesNotMatch(renderPage({ generated: day(0), things: [thing] }, {}), /OST-|<script/);
+});
+
+// The real validator, on the files in its own tests and on the examples of the spec. A folder needs no network.
+test('the pinned validator runs in a process of its own and gives a verdict', async () => {
+  const store = join(scratch, 'validator-store');
+  cpSync(join(spec.validator, 'test/fixtures/store'), store, { recursive: true });
+  const [thing] = readdirSync(store).filter((name) => name.startsWith('thing='));
+  assert.deepEqual(await checkStore(join(store, thing), spec), { status: 'valid', errors: [], warnings: [] });
+  rmSync(join(store, thing, 'thumbnail.png'));
+  const bare = await checkStore(join(store, thing), spec);
+  assert.deepEqual([bare.status, bare.errors, bare.warnings.length], ['valid', [], 1]);
+  assert.match(bare.warnings[0], /^OST-FIL-001 .*thumbnail\.png/);
+  const noData = await checkStore(join(spec.folder, 'examples', `thing=${FIXED}`), spec);
+  assert.equal(noData.status, 'invalid');
+  assert.match(noData.errors[0], /^OST-PAR-001 /);
+  assert.equal((await checkStore(folder(), spec)).status, 'unreachable');
+  assert.match((await checkStore(store, spec, { deadline: Date.now() - 1 })).errors[0], /time for this run was used up/);
+});
+
+for (const [what, code, status, wanted] of [
+  ['throws', 'throw new Error("evil")', 'invalid', /stopped with 1/],
+  ['hangs', 'for (;;);', 'unreachable', /took too long/],
+  ['fills the memory', 'const all = []; for (;;) all.push(new Array(1e6).fill(Math.random()));', 'invalid', /stopped with/],
+  ['prints without end', 'process.stdout.write("x".repeat(3e6));', 'invalid', /stopped with ERR_CHILD_PROCESS_STDIO_MAXBUFFER/],
+  ['prints no report', 'console.log("hello");', 'invalid', /gave no report/],
+]) {
+  test(`a check of a store that ${what} marks only its Thing`, async () => {
+    const script = join(folder({ 'x.mjs': code }), 'x.mjs');
+    const entries = [FIXED, MOVING].map((id) => ({ name: `${id}.yaml`, id, errors: [], entry: { collection: storeOf(id), contact: 'octocat' } }));
+    const store = (url, ...rest) => (url === storeOf(FIXED) ? checkStore(url, spec, { script, limits: what === 'hangs' ? { totalMs: 1 } : {} }) : goodStore(url, ...rest));
+    const [bad, good] = await checkThings(entries, spec, fast(Object.fromEntries([FIXED, MOVING].map((id) => [storeOf(id), example(id)])), { store }));
+    assert.deepEqual([bad.status, good.status], [status, 'valid']);
+    assert.match(bad.errors.join(), wanted);
+  });
+}
 
 const STORE = 'https://store.example/bucket/net';
 const planned = (change = () => {}) => {

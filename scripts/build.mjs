@@ -58,9 +58,10 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     say(`warning, ${history.message}`);
     if (process.env.GITHUB_ACTIONS && history.status !== 'off') console.log(`::warning title=History::${printable(history.message).replaceAll('%', '%25')}`);
   }
-  for (const { entry, status, errors, stale } of things) {
+  for (const { entry, status, errors, warnings, stale } of things) {
     say(`${status} ${entry}${stale ? ', still linked' : ''}`);
     for (const error of errors) say(`  ${error}`);
+    for (const warning of warnings) say(`  warning, ${warning}`);
     if (status !== 'valid' && process.env.GITHUB_ACTIONS) {
       console.log(`::warning title=${status} Thing::${printable(entry).replaceAll('%', '%25')} is ${status}, see the log of the build step`);
     }

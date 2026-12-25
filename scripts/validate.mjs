@@ -75,10 +75,11 @@ for (const { name, errors } of chosen.removed) {
   say(`${errors.length > 0 ? 'refused' : 'removed'} ${name}`);
   for (const error of errors) say(`  ${error}`);
 }
-for (const { name, status, errors, collection, notes = [] } of await checkThings(chosen.entries, spec)) {
+for (const { name, status, errors, collection, warnings, notes = [] } of await checkThings(chosen.entries, spec)) {
   if (status !== 'valid') failed += 1;
   say(`${status} ${name}${collection ? `, ${collection.title}` : ''}`);
   for (const error of errors) say(`  ${error}`);
+  for (const warning of warnings) say(`  warning, ${warning}`);
   for (const note of notes) say(`  note, ${note}`);
 }
 say(`${chosen.entries.length} entries checked, ${chosen.removed.length} removed, ${failed} failed`);
