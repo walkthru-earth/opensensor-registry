@@ -14,7 +14,12 @@ import { complain, say } from './lib/text.mjs';
 const FILES = { read: 1, check: 2, publish: 1 };
 const read = (file) => JSON.parse(readFileSync(file, 'utf8'));
 
-export const main = async ([command, ...files], env, { fetcher = fetch, options } = {}) => {
+const onDisk = (thing) => {
+  const path = join(ROOT, 'things', `${thing}.yaml`);
+  return existsSync(path) ? readFileSync(path, 'utf8') : undefined;
+};
+
+export const main = async ([command, ...files], env, { fetcher = fetch, options, here = onDisk } = {}) => {
   if (!Object.hasOwn(FILES, command ?? '') || files.length !== FILES[command]) throw new Error('usage, intake.mjs read|publish <file>, or check <queue> <result>');
   if (command === 'check') {
     const [{ checkQueue }, { loadSpec }] = await Promise.all([import('./lib/intake-check.mjs'), import('./lib/spec.mjs')]);
@@ -30,10 +35,6 @@ export const main = async ([command, ...files], env, { fetcher = fetch, options 
   }
   if (!env.GH_TOKEN) throw new Error('GH_TOKEN is not set');
   const github = githubClient({ api: env.GITHUB_API_URL, repository: env.GITHUB_REPOSITORY, token: env.GH_TOKEN, fetcher });
-  const here = (thing) => {
-    const path = join(ROOT, 'things', `${thing}.yaml`);
-    return existsSync(path) ? readFileSync(path, 'utf8') : undefined;
-  };
   // Without a result the new Things wait for the next run. Removals and reviews must go on.
   const found = existsSync(files[0]);
   if (!found) say('there is no result of the check, so new Things wait');

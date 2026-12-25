@@ -116,7 +116,7 @@ export const checkThing = async (entry, spec, options) => {
 };
 
 export const BUDGET_MS = 10 * 60_000;
-const PARALLEL = 8;
+export const PARALLEL = 8;
 
 // Checks all entries, a few at a time and in a fixed total time. Those not read in time are unreachable for this run,
 // and like any failing Thing they keep their history and stay linked. shuffle is a text such as the day. It gives another

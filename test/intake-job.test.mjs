@@ -9,12 +9,15 @@ import { after, test } from 'node:test';
 import { inspect } from 'node:util';
 import YAML from 'yaml';
 import { CONSENT } from '../intake/src/check.ts';
+import { MAX_WAITING } from '../intake/src/config.ts';
 import { handle } from '../intake/src/index.ts';
 import { HOST, PASS, jwk, setup, sign } from '../intake/test/support.ts';
 import { main } from '../scripts/intake.mjs';
 import { parseEntry } from '../scripts/lib/entry.mjs';
-import { MAX_PULLS, entryIsOf, readResults, workerClient } from '../scripts/lib/intake.mjs';
-import { checkQueue, entryText } from '../scripts/lib/intake-check.mjs';
+import { BUDGET_MS, PARALLEL } from '../scripts/lib/collection.mjs';
+import { LIMITS } from '../scripts/lib/fetch.mjs';
+import { KEEP, MAX_PULLS, entryText, publishQueue, readResults, workerClient, wrongValue } from '../scripts/lib/intake.mjs';
+import { checkQueue } from '../scripts/lib/intake-check.mjs';
 import { ROOT, loadSpec } from '../scripts/lib/spec.mjs';
 
 const FIXED = '3f2b9c1e-6a7d-4e58-9b1c-2d4f6a8e0c13';
@@ -26,6 +29,7 @@ const RECEIPT = `osr_${'receipt_canary'.padEnd(43, 'A')}`;
 const spec = await loadSpec();
 const example = readFileSync(join(spec.folder, 'examples', `thing=${FIXED}`, 'collection.json'), 'utf8');
 const idOf = (n) => `${String(n).padStart(8, '0')}-6a7d-4e58-9b1c-2d4f6a8e0c13`;
+const DAY = 86_400;
 const urlOf = (thing) => `https://store.example/net/thing=${thing}/collection.json`;
 const fileOf = (thing) => `things/${thing}.yaml`;
 const scratch = mkdtempSync(join(tmpdir(), 'intake-job-test-'));
@@ -108,10 +112,12 @@ const world = (t) => {
   const stores = {};
   const log = [];
   for (const name of ['log', 'info', 'warn', 'error']) t.mock.method(console, name, (...a) => { log.push(a.map((x) => (typeof x === 'string' ? x : inspect(x))).join(' ')); });
-  const w = { db, env, github, stores, log, during: undefined };
+  const hosts = new Set();
+  const w = { db, env, github, stores, log, hosts, during: undefined };
   const inside = async (url) => Response.json(String(url).includes('siteverify') ? PASS : { keys: [jwk] });
   w.fetcher = async (url, init) => {
     const { host, searchParams } = new URL(url);
+    hosts.add(host);
     if (host === 'api.github.test') {
       const response = await github.fetcher(url, init);
       if (init.method === 'POST' && url.endsWith('/pulls')) await w.during?.();
@@ -125,17 +131,21 @@ const world = (t) => {
     const doc = stores[/thing=([0-9a-f-]+)/.exec(url)[1]];
     return doc === undefined ? new Response('no', { status: 503 }) : new Response(typeof doc === 'string' ? doc : JSON.stringify(doc));
   };
-  // What a person sends comes after each pull request until now. The test is faster than one second.
-  const past = () => { for (const p of github.pulls) p.created_at = '2026-01-01T00:00:00Z'; };
+  // What a person sends comes after each pull request until now. The test is faster than one second, so all that is there
+  // moves one hour back.
+  w.later = (seconds = 3600) => {
+    for (const p of github.pulls) p.created_at = new Date(Date.parse(p.created_at) - seconds * 1000).toISOString();
+    db.prepare('UPDATE registration SET created = created - ?, changed = changed - ?').run(seconds, seconds);
+  };
   w.register = async (thing, extra = {}) => {
-    past();
+    w.later();
     const body = { thing, collection: urlOf(thing), contact: EMAIL, consent: CONSENT, receipt: RECEIPT, token: 'x', ...extra };
     const response = await handle(new Request(`https://${HOST}/v1/registrations`, { method: 'POST', headers: { origin: `https://${HOST}` }, body: JSON.stringify(body) }), env, inside);
     return response.status;
   };
   w.good = (thing) => { stores[thing] = example.replaceAll(FIXED, thing); };
   w.own = async (method, thing) => {
-    if (method === 'DELETE') past();
+    if (method === 'DELETE') w.later();
     return (await handle(new Request(`https://${HOST}/v1/registrations/${thing}`, { method, headers: { authorization: `Bearer ${RECEIPT}` } }), env, inside)).json();
   };
   w.folder = mkdtempSync(join(scratch, 'run-'));
@@ -145,13 +155,13 @@ const world = (t) => {
     INTAKE_URL: `https://${HOST}`, GH_TOKEN, GITHUB_API_URL: 'https://api.github.test', GITHUB_REPOSITORY: REPOSITORY,
     ACTIONS_ID_TOKEN_REQUEST_URL: 'https://token.test/?v=1', ACTIONS_ID_TOKEN_REQUEST_TOKEN: REQUEST_TOKEN,
   };
-  const outside = { fetcher: w.fetcher, options: { fetcher: w.fetcher, waitMs: 0 } };
+  const outside = { fetcher: w.fetcher, here: (thing) => github.branches.get('main').get(fileOf(thing)), options: { fetcher: w.fetcher, waitMs: 0 } };
   w.read = () => main(['read', w.queue], { ...variables, GH_TOKEN: undefined }, outside);
   // The job of the check has no variable at all, and may only ask the stores.
   w.check = () => main(['check', w.queue, w.result], {}, { fetcher: async () => assert.fail('the check signs in nowhere'), options: outside.options });
   w.end = () => main(['publish', w.result], variables, outside);
   w.run = async () => { await w.read(); await w.check(); return w.end(); };
-  w.age = (thing, seconds) => db.prepare('UPDATE registration SET changed = changed - ? WHERE thing = ?').run(seconds, thing);
+  w.age = (thing, seconds) => db.prepare('UPDATE registration SET created = created - ?, changed = changed - ? WHERE thing = ?').run(seconds, seconds, thing);
   w.state = (thing) => db.prepare('SELECT state FROM registration WHERE thing = ?').get(thing)?.state;
   return w;
 };
@@ -199,7 +209,8 @@ test('no email, receipt or token is in the plan, a log line or a call to GitHub,
   await w.run();
   const plan = readFileSync(w.queue, 'utf8') + readFileSync(w.result, 'utf8');
   const sent = JSON.stringify(w.github.calls.map(({ method, path, body }) => ({ method, path, body: body?.content ? { ...body, content: Buffer.from(body.content, 'base64').toString() } : body })));
-  assert.ok(sent.includes('note-canary') && plan.includes('note-canary'), 'the notes are public and are in the file');
+  assert.ok(sent.includes('note-canary'), 'the notes are in the pull request');
+  assert.ok(!plan.includes('note-canary'), 'and never in an artifact');
   for (const canary of [EMAIL, RECEIPT, GH_TOKEN, REQUEST_TOKEN]) assert.ok(!`${plan}${sent}${w.log.join('\n')}`.includes(canary), canary);
   const shown = JSON.stringify([w.log, w.github.pulls, w.github.calls.map(({ path, body }) => [path, body?.message])]);
   for (const canary of ['note-canary', 'title-canary', 'store.example']) assert.ok(!shown.includes(canary), canary);
@@ -223,10 +234,10 @@ test('one run opens at most five pull requests, removals first and then the olde
     w.good(idOf(n));
     await w.register(idOf(n));
     // Far apart, so the order holds on a slow machine too.
-    w.age(idOf(n), n * 1000);
+    w.age(idOf(n), n * 10_000);
   }
   w.github.main.set(fileOf(idOf(1)), entryText({ collection: urlOf(idOf(1)) }));
-  w.db.prepare("UPDATE registration SET state = 'removing', contact = NULL WHERE thing = ?").run(idOf(1));
+  w.db.prepare("UPDATE registration SET state = 'removing', contact = NULL, listed_pull = 77 WHERE thing = ?").run(idOf(1));
   await w.run();
   assert.equal(MAX_PULLS, 5);
   assert.deepEqual(w.github.open().map((p) => p.title), [`Remove Thing ${idOf(1)}`, ...[7, 6, 5, 4].map((n) => `Add Thing ${idOf(n)}`)]);
@@ -248,7 +259,7 @@ test('an entry with a public contact is never removed by the job, and its row go
   await w.register(FIXED);
   w.github.main.set(fileOf(FIXED), `collection: ${urlOf(FIXED)}\ncontact: octocat\n`);
   for (const state of ['removing', 'listed']) {
-    w.db.prepare('UPDATE registration SET state = ?').run(state);
+    w.db.prepare('UPDATE registration SET state = ?, listed_pull = 77').run(state);
     await w.run();
     assert.deepEqual([w.state(FIXED), w.github.pulls.length, w.github.main.size], [undefined, 0, 1]);
     await w.register(FIXED);
@@ -313,7 +324,10 @@ test('an owner who removes or changes it while the job runs leaves no old pull r
   await w.register(FIXED);
   w.during = () => w.own('DELETE', FIXED);
   await w.run();
-  assert.equal(w.github.open().length, 0);
+  assert.deepEqual([w.github.open().length, w.state(FIXED)], [0, 'removing']);
+  w.during = undefined;
+  await w.run();
+  assert.equal(w.state(FIXED), undefined);
   await w.register(FIXED);
   w.during = () => w.register(FIXED, { notes: 'new text' });
   await w.run();
@@ -371,14 +385,204 @@ test('a row with a wrong id stops the job before a file is written', async () =>
     const worker = workerClient({ url: 'https://intake.example', oidc: async () => 'x', fetcher: async () => Response.json({ registrations: pages.shift() }) });
     await assert.rejects(worker.rows(), /wrong id/);
   }
+  const from = (registrations) => workerClient({ url: 'https://intake.example', oidc: async () => 'x', fetcher: async () => Response.json({ registrations }) }).rows();
+  await assert.rejects(from([{ thing: idOf(2) }, { thing: idOf(1) }]), /wrong order/);
+  await assert.rejects(from([{ thing: idOf(1) }, { thing: idOf(1) }]), /wrong order/);
+  for (const list of [undefined, {}, 'x']) await assert.rejects(from(list), /no list/);
+  for (const row of [null, {}, { thing: [idOf(1)] }]) await assert.rejects(from([row]), /wrong id/);
 });
 
+// What the Worker hands over for one waiting Thing.
+const rowOf = (change = {}) => ({ thing: FIXED, version: '0123456789abcdef', state: 'waiting', collection: urlOf(FIXED), notes: null, pull: null, listed_pull: null, created: 1, changed: 1, ...change });
+
 test('text of a row cannot add a key to the entry', () => {
-  for (const text of ['x\ncontact: evil', '"\ncontact: evil', '!!js/function x', '&a b', '- a', '{a: b}', '# x', '\u0085contact: evil', 'yes', '1e3', '']) {
-    const entry = YAML.parse(entryText({ collection: text || 'x', notes: text }));
-    assert.deepEqual(entry, { collection: text || 'x', contact_private: true, ...(text ? { notes: text } : {}) });
-    // The publish job reads the file without the library, and must agree with it or refuse it.
-    if (!text.includes('\n')) assert.ok(entryIsOf(entryText({ collection: text || 'x', notes: text }), { collection: text || 'x', notes: text }), text);
+  for (const notes of ['', 'On the roof', '" # x', '\\', '\\"', '!!js/function x', '&a b', '*a', '- a', '{a: b}', '# x', ': x', 'yes', '1e3', '${{ x }}', '\u{1f6f0} caf\u00e9', '\ufffd', '\ue000']) {
+    const row = rowOf({ notes: notes || null });
+    assert.equal(wrongValue(row), undefined, notes);
+    const { entry, errors } = parseEntry(entryText(row));
+    assert.deepEqual([entry, errors], [{ collection: urlOf(FIXED), contact_private: true, ...(notes ? { notes } : {}) }, []]);
+  }
+});
+
+test('each value of a row is checked before it is used, and its name is all that is said', async (t) => {
+  const log = [];
+  t.mock.method(console, 'log', (line) => log.push(line));
+  const wrong = [
+    ['version', ['', 'x', 1, null, '0123456789ABCDEF']], ['state', ['toString', 'removed', '', null, 'Waiting']],
+    ['pull', ['7', '7/merge', 0, -1, 1.5, 1e9 + 1, 1e21, undefined, [7]]], ['listed_pull', ['7', 0, 1.5, undefined]],
+    ['created', ['1', 0, null]], ['changed', ['1', -1, undefined]],
+    ['collection', [urlOf(FIXED).replace('https', 'http'), urlOf(idOf(1)), `${urlOf(FIXED)}?x`, urlOf(FIXED).replace('store', 'a:b@store'), urlOf(FIXED).replace('/net', '/net\nx: y'), urlOf(FIXED).replace('/net', `/${'n'.repeat(1000)}`), urlOf(FIXED).replace('/net', '/n\u202et'), [urlOf(FIXED)], null]],
+    ['notes', ['a@example.org', 'x\ncontact: evil', '\u0085contact: evil', 'a\u2028b', '\ud800', 'x'.repeat(281), '', 1, undefined, { a: 1 }]],
+  ].flatMap(([name, values]) => values.map((value) => [name, value]));
+  for (const [name, value] of wrong) {
+    const row = rowOf({ [name]: value });
+    assert.equal(wrongValue(row), name, inspect([name, value]));
+    const github = new Proxy({ openPulls: async () => new Map([[`intake/add-${FIXED}`, 3]]) }, { get: (o, key) => o[key] ?? (() => assert.fail(`${String(key)} was called`)) });
+    const worker = { rows: async () => [row], report: async () => assert.fail('reported') };
+    const results = new Map([[FIXED, { version: row.version, status: 'valid' }]]);
+    assert.deepEqual(await publishQueue({ results, worker, github }), { opened: 0, failed: 1 });
+    assert.equal(log.at(-1), `failed ${FIXED}, the Worker sent a wrong ${name}`);
+  }
+  // A row in review has a pull request.
+  assert.equal(wrongValue(rowOf({ state: 'review' })), 'pull');
+});
+
+test('a row with a wrong value does not stop the others', async (t) => {
+  const w = world(t);
+  for (const n of [1, 2]) { w.good(idOf(n)); await w.register(idOf(n)); }
+  w.db.prepare("UPDATE registration SET notes = 'a@example.org' WHERE thing = ?").run(idOf(1));
+  assert.equal(await w.run(), 1);
+  assert.deepEqual([w.state(idOf(1)), w.state(idOf(2))], ['waiting', 'review']);
+});
+
+test('the jobs that sign in ask only the Worker, the token issuer and GitHub', async (t) => {
+  const w = world(t);
+  w.good(FIXED);
+  await w.register(FIXED);
+  await w.read();
+  assert.deepEqual([...w.hosts].sort(), [HOST, 'token.test']);
+  await w.check();
+  w.hosts.clear();
+  await w.end();
+  assert.equal(w.state(FIXED), 'review');
+  assert.deepEqual([...w.hosts].sort(), ['api.github.test', HOST, 'token.test'].sort());
+});
+
+test('a merge no report told about is seen, and the owner is not told removed while the entry is on main', async (t) => {
+  for (const asks of [false, true]) {
+    const w = world(t);
+    w.good(FIXED);
+    await w.register(FIXED);
+    w.reportsFail = true;
+    await w.run();
+    w.reportsFail = false;
+    w.github.merge(1);
+    assert.equal(w.state(FIXED), 'waiting');
+    if (asks) assert.equal((await w.own('DELETE', FIXED)).state, 'removing');
+    await w.run();
+    assert.equal((await w.own('GET', FIXED)).state, asks ? 'removing' : 'listed');
+    if (!asks) { await w.own('DELETE', FIXED); await w.run(); }
+    assert.deepEqual(w.github.open().map((p) => p.title), [`Remove Thing ${FIXED}`]);
+    await w.run();
+    assert.equal(w.state(FIXED), 'removing', 'until the entry is gone');
+    w.github.merge(2);
+    await w.run();
+    assert.deepEqual([w.state(FIXED), w.github.branches.get('main').size], [undefined, 0]);
+  }
+});
+
+test('a refused pull request that is reopened is in review, and listed when it is merged', async (t) => {
+  for (const asks of [false, true]) {
+    const w = world(t);
+    w.good(FIXED);
+    await w.register(FIXED);
+    await w.run();
+    w.github.pulls[0].state = 'closed';
+    const text = w.github.branches.get(`intake/add-${FIXED}`);
+    await w.run();
+    assert.equal(w.state(FIXED), 'refused');
+    // A person restores the branch and reopens it.
+    w.github.branches.set(`intake/add-${FIXED}`, text);
+    w.github.pulls[0].state = 'open';
+    if (!asks) {
+      await w.run();
+      assert.deepEqual([w.state(FIXED), w.github.open().length], ['review', 1]);
+      w.db.exec("UPDATE registration SET state = 'refused'");
+    }
+    w.github.merge(1);
+    // Also when the merge is older than the time a refused row is kept.
+    w.later(KEEP.refused + DAY);
+    if (asks) await w.own('DELETE', FIXED);
+    await w.run();
+    assert.equal(w.state(FIXED), asks ? 'removing' : 'listed');
+    assert.equal(w.github.open().length, asks ? 1 : 0);
+  }
+});
+
+test('a refused row goes after 14 days', async (t) => {
+  const w = world(t);
+  w.stores[FIXED] = { type: 'Collection' };
+  await w.register(FIXED);
+  await w.run();
+  w.later(KEEP.refused - 60);
+  await w.run();
+  assert.equal(w.state(FIXED), 'refused');
+  w.later(120);
+  await w.run();
+  assert.equal(w.state(FIXED), undefined);
+});
+
+test('an entry a maintainer added by hand is never removed through the row of a stranger', async (t) => {
+  for (const state of ['waiting', 'review', 'refused', 'removing']) {
+    const w = world(t);
+    w.good(FIXED);
+    // An older registration of the Thing was listed and removed again, so its merged pull request is no proof for this row.
+    await w.register(FIXED);
+    await w.run();
+    w.github.merge(1);
+    await w.run();
+    w.db.exec('DELETE FROM registration');
+    w.github.branches.set('main', new Map());
+    await w.register(FIXED, { receipt: `osr_${'B'.repeat(43)}` });
+    if (state !== 'waiting') await w.run();
+    w.db.prepare('UPDATE registration SET state = ?').run(state);
+    w.github.branches.get('main').set(fileOf(FIXED), `collection: "${urlOf(FIXED)}"\ncontact_private: true\n`);
+    w.db.prepare("UPDATE registration SET state = 'removing', contact = NULL, pull = NULL").run();
+    await w.run();
+    assert.deepEqual([w.state(FIXED), w.github.pulls.filter((p) => p.title.startsWith('Remove')).length], [undefined, 0], state);
+    assert.ok(w.github.branches.get('main').has(fileOf(FIXED)));
+  }
+});
+
+test('a silent store ends the row after 14 days without one good answer', async (t) => {
+  const w = world(t);
+  await w.register(FIXED);
+  w.later(KEEP.waiting - 60);
+  await w.run();
+  assert.equal(w.state(FIXED), 'waiting');
+  w.later(120);
+  await w.run();
+  assert.equal(w.state(FIXED), 'refused');
+  assert.equal(w.db.prepare('SELECT contact FROM registration').get().contact, null);
+});
+
+// A day passes between two runs. The checks have fixed results, since only the queue is of interest here.
+test('a full queue of good Things is served to the last one, also when removals come first', async (t) => {
+  const removals = 12;
+  const w = world(t);
+  const add = (n, state, listed) => w.db.prepare("INSERT INTO registration VALUES (?, ?, 'c', NULL, 'v', 'r', ?, NULL, ?, lower(hex(randomblob(8))), unixepoch(), unixepoch())").run(idOf(n), urlOf(idOf(n)), state, listed);
+  for (let n = 1; n <= MAX_WAITING; n += 1) add(n, 'waiting', null);
+  for (let n = 1001; n <= 1000 + removals; n += 1) {
+    add(n, 'removing', 77);
+    w.github.main.set(fileOf(idOf(n)), entryText({ collection: urlOf(idOf(n)) }));
+  }
+  const waiting = () => w.db.prepare("SELECT thing, version FROM registration WHERE state = 'waiting'").all();
+  const days = Math.ceil((MAX_WAITING + removals) / MAX_PULLS);
+  assert.ok(days * DAY > KEEP.waiting, 'the queue takes longer than a silent store may');
+  for (let day = 1; day <= days; day += 1) {
+    const results = waiting().map(({ thing, version }) => ({ thing, version, status: 'valid' }));
+    writeFileSync(w.result, JSON.stringify({ results }));
+    assert.equal(await w.end(), 0);
+    w.later(DAY);
+    // A store that is silent on one late day only does not end its row.
+    if (day === days - 1) {
+      writeFileSync(w.result, JSON.stringify({ results: waiting().map(({ thing, version }) => ({ thing, version, status: 'unreachable' })) }));
+      await w.end();
+    }
+  }
+  const states = Object.fromEntries(w.db.prepare('SELECT state, COUNT(*) AS n FROM registration GROUP BY state').all().map(({ state, n }) => [state, n]));
+  assert.deepEqual(states, { removing: removals, review: MAX_WAITING });
+});
+
+test('the check of a full queue fits in its time, so no row is called silent without a try', () => {
+  assert.ok((MAX_WAITING / PARALLEL) * LIMITS.ms < BUDGET_MS);
+});
+
+test('the retention in the docs is the one of the daily job', () => {
+  const docs = readFileSync(new URL('../docs/intake.md', import.meta.url), 'utf8');
+  for (const state of ['waiting', 'refused']) {
+    const kept = new RegExp(`^\\| \`${state}\` \\|[^|]*\\| ([^|]*) \\|`, 'm').exec(docs)?.[1] ?? '';
+    assert.equal(Number(/(\d+) days/.exec(kept)?.[1]) * DAY, KEEP[state], state);
   }
 });
 
@@ -393,14 +597,9 @@ test('the settings are checked before any call', async () => {
 });
 
 test('a result of the check can only say how the check of a row ended', async (t) => {
-  const row = { collection: urlOf(FIXED), notes: 'On the roof' };
-  const good = entryText(row);
-  assert.ok(entryIsOf(good, row));
-  for (const text of [`${good}contact: "octocat"\n`, `x: 1\n${good}`, good.replace('roof', 'wall'), good.replace('store.example', 'evil.example'), good.replace(/notes.*\n/, ''), good.replace('true', 'false'), good.slice(0, -1), '']) assert.ok(!entryIsOf(text, row), text);
-  assert.ok(!entryIsOf(good, { ...row, notes: null }));
-  const one = { thing: FIXED, version: 'v', status: 'valid', text: good };
+  const one = { thing: FIXED, version: 'v', status: 'valid' };
   assert.equal(readResults({ results: [one] }).size, 1);
-  for (const results of [undefined, {}, [null], [one, one], [{ ...one, thing: '../x' }], [{ ...one, status: 'listed' }], [{ ...one, version: 1 }], [{ ...one, text: null }]]) assert.throws(() => readResults({ results }));
+  for (const results of [undefined, {}, [null], [one, one], [{ ...one, thing: '../x' }], [{ ...one, thing: [FIXED] }], [{ ...one, status: 'listed' }], [{ ...one, version: 1 }]]) assert.throws(() => readResults({ results }));
 
   const w = world(t);
   w.good(FIXED);
@@ -408,22 +607,27 @@ test('a result of the check can only say how the check of a row ended', async (t
   await w.read();
   await w.check();
   const { results } = JSON.parse(readFileSync(w.result, 'utf8'));
-  // Another text, a Thing nobody sent and an old version open nothing.
-  writeFileSync(w.result, JSON.stringify({ results: [{ ...results[0], text: results[0].text.replace('store', 'evil') }, { ...results[0], thing: idOf(9) }] }));
-  assert.equal(await w.end(), 1);
-  writeFileSync(w.result, JSON.stringify({ results: [{ ...results[0], version: 'old' }] }));
+  // A Thing nobody sent and an old version open nothing.
+  writeFileSync(w.result, JSON.stringify({ results: [{ ...results[0], version: 'old' }, { ...results[0], thing: idOf(9) }] }));
   assert.equal(await w.end(), 0);
   assert.deepEqual([w.github.pulls.length, w.state(FIXED)], [0, 'waiting']);
+  // The job writes the file from the row. What else the result says is not read.
+  writeFileSync(w.result, JSON.stringify({ results: [{ ...results[0], text: 'evil', collection: 'https://evil.example/' }] }));
+  assert.equal(await w.end(), 0);
+  assert.equal(w.github.branches.get(`intake/add-${FIXED}`).get(fileOf(FIXED)), entryText({ collection: urlOf(FIXED) }));
   await assert.rejects(checkQueue({ queue: [{ thing: '../x' }] }), /wrong id/);
 });
 
-test('only waiting rows are handed over, and only their public values', async (t) => {
+test('only waiting rows are handed over, and the artifacts hold only what the next job needs', async (t) => {
   const w = world(t);
   for (const n of [1, 2]) await w.register(idOf(n), { notes: 'On the roof' });
   w.db.prepare("UPDATE registration SET state = 'listed' WHERE thing = ?").run(idOf(1));
   await w.read();
   const [row, ...others] = JSON.parse(readFileSync(w.queue, 'utf8'));
-  assert.deepEqual([row.thing, Object.keys(row), others], [idOf(2), ['thing', 'version', 'collection', 'notes'], []]);
+  assert.deepEqual([row.thing, Object.keys(row), others], [idOf(2), ['thing', 'version', 'collection'], []]);
+  await w.check();
+  const { results, ...rest } = JSON.parse(readFileSync(w.result, 'utf8'));
+  assert.deepEqual([results.map((result) => Object.keys(result)), rest], [[['thing', 'version', 'status']], {}]);
 });
 
 test('a pull request found again is closed when its owner takes the Thing back at that moment', async (t) => {
@@ -455,7 +659,7 @@ test('a closed pull request of another repository is not found again', async (t)
   await w.register(FIXED);
   await w.read();
   await w.check();
-  const { text } = JSON.parse(readFileSync(w.result, 'utf8')).results[0];
+  const text = entryText({ collection: urlOf(FIXED) });
   // The same branch name and the same file.
   w.github.branches.set('stranger', new Map([[fileOf(FIXED), text]]));
   w.github.pulls.push({ number: 1, state: 'closed', merged_at: null, created_at: '2099-01-01T00:00:00Z', head: { sha: 'stranger', ref: `intake/add-${FIXED}`, repo: { full_name: 'walkthru-earth/other' } } });
@@ -467,7 +671,7 @@ test('a check that gave no result stops new Things only, a removal goes on', asy
   const w = world(t);
   for (const n of [1, 2]) { w.good(idOf(n)); await w.register(idOf(n)); }
   w.github.main.set(fileOf(idOf(1)), entryText({ collection: urlOf(idOf(1)) }));
-  w.db.prepare("UPDATE registration SET state = 'removing', contact = NULL WHERE thing = ?").run(idOf(1));
+  w.db.prepare("UPDATE registration SET state = 'removing', contact = NULL, listed_pull = 77 WHERE thing = ?").run(idOf(1));
   assert.equal(await w.end(), 0);
   assert.deepEqual([w.github.open().map((p) => p.title), w.state(idOf(2))], [[`Remove Thing ${idOf(1)}`], 'waiting']);
 });
@@ -502,12 +706,8 @@ test('a pull request left open is closed when the Thing no longer passes', async
   assert.deepEqual([w.state(FIXED), w.github.open().length], ['refused', 0]);
 });
 
-test('the check Entries lets the bot add and remove, and nobody else', async (t) => {
-  const w = world(t);
-  await w.register(FIXED);
-  await w.read();
-  await w.check();
-  const file = JSON.parse(readFileSync(w.result, 'utf8')).results[0].text;
+test('the check Entries lets the bot add and remove, and nobody else', () => {
+  const file = entryText({ collection: urlOf(FIXED) });
   // A copy of the example at an address of its own is not online, so an add stops at the store and not at a rule.
   const run = (from, to, login, path = fileOf(FIXED)) => {
     const at = mkdtempSync(join(scratch, 'entries-'));
@@ -537,7 +737,7 @@ test('the check Entries lets the bot add and remove, and nobody else', async (t)
 test('the jobs that sign in need no package', () => {
   const at = mkdtempSync(join(scratch, 'bare-'));
   cpSync(join(ROOT, 'scripts'), join(at, 'scripts'), { recursive: true });
-  cpSync(join(ROOT, 'spec.json'), join(at, 'spec.json'));
+  for (const path of ['spec.json', 'schema/entry.schema.json']) cpSync(join(ROOT, path), join(at, path));
   writeFileSync(join(at, 'package.json'), '{"type":"module"}');
   for (const command of ['read', 'publish']) {
     const { stderr } = spawnSync(process.execPath, ['scripts/intake.mjs', command, 'x'], { cwd: at, encoding: 'utf8', env: { PATH: process.env.PATH, INTAKE_URL: 'http://x' } });
@@ -553,6 +753,13 @@ test('the workflow has the values the Worker trusts, and the check signs in nowh
   const all = Object.keys(jobs).filter((name) => name.startsWith('intake'));
   assert.deepEqual(all, ['intake-read', 'intake-check', 'intake-publish']);
   for (const part of ["github.event_name != 'push'", "github.ref == 'refs/heads/main'", "vars.INTAKE_URL != ''"]) assert.ok(jobs['intake-read'].if.includes(part));
+  // The token of the job that reads does not fit the policy of the App, and the Worker takes no report from it.
+  assert.ok(trusted.includes('READ_ENVIRONMENT = "intake-read"'));
+  assert.deepEqual(all.map((name) => jobs[name].environment), ['intake-read', undefined, 'intake']);
+  for (const [name, path] of [['intake-read', 'queue.json'], ['intake-check', 'result.json']]) {
+    const [handed] = jobs[name].steps.filter(({ uses }) => uses?.startsWith('actions/upload-artifact@'));
+    assert.deepEqual([handed.with.path, handed.with['retention-days']], [path, 1], 'one day is the shortest there is');
+  }
   for (const name of all) {
     const { steps, needs = [], permissions, environment } = jobs[name];
     // No expression inside a shell line, and the token of GitHub only in the last step.
@@ -562,16 +769,20 @@ test('the workflow has the values the Worker trusts, and the check signs in nowh
       assert.deepEqual([permissions, environment, JSON.stringify(jobs[name]).includes('GH_TOKEN')], [{ contents: 'read' }, undefined, false]);
       continue;
     }
-    assert.deepEqual([environment, permissions['id-token']], ['intake', 'write']);
-    assert.doesNotMatch(JSON.stringify(steps), /npm |intake\.mjs check/);
+    assert.equal(permissions['id-token'], 'write');
   }
   assert.deepEqual(jobs['intake-publish'].permissions, { contents: 'read', 'id-token': 'write' });
   // The key of the App, if there is one, is an input of one step and stands nowhere else in the repository workflows.
   const app = jobs['intake-publish'].steps.at(-2);
   assert.match(app.uses, /^actions\/create-github-app-token@[0-9a-f]{40}$/);
-  assert.equal(app.with['private-key'], '${{ secrets.INTAKE_APP_PRIVATE_KEY }}');
+  assert.deepEqual(app.with, {
+    'client-id': '${{ vars.INTAKE_APP_CLIENT_ID }}', 'private-key': '${{ secrets.INTAKE_APP_PRIVATE_KEY }}',
+    'permission-contents': 'write', 'permission-pull-requests': 'write',
+  }, 'the token has these two permissions and no other');
   const workflows = ['daily', 'test', 'validate'].map((name) => readFileSync(new URL(`../.github/workflows/${name}.yml`, import.meta.url), 'utf8')).join('');
   assert.equal(workflows.split('secrets').length, 2);
   assert.deepEqual(jobs['intake-publish'].steps.filter((s) => s.env?.GH_TOKEN), [jobs['intake-publish'].steps.at(-1)]);
-  assert.match(jobs['intake-publish'].if, /!cancelled\(\) && needs\.intake-read\.result == 'success'/);
+  assert.match(jobs['intake-publish'].if, /!cancelled\(\) && needs\.intake-read\.result == 'success' && vars\.INTAKE_APP_CLIENT_ID != ''$/);
+  const { jobs: checks } = YAML.parse(readFileSync(new URL('../.github/workflows/validate.yml', import.meta.url), 'utf8'));
+  assert.deepEqual(checks.entries.steps.at(-1).env, { INTAKE_BOT_LOGIN: '${{ vars.INTAKE_BOT_LOGIN }}' });
 });

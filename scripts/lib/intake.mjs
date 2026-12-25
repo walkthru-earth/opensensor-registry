@@ -4,17 +4,54 @@
 //   publish  signs in to the Worker and to GitHub, and reads no document from outside
 // This file uses no package, since a job that can sign in installs none.
 // Every text of a row is hostile. It goes only into the YAML file, never in a title, a branch name or a log line.
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { ROOT } from './spec.mjs';
 import { say } from './text.mjs';
 
 export const MAX_PULLS = 5;
+// Seconds. A waiting row is refused when its store gave no answer for this long. Each good check starts the time again,
+// so a good row that only waits for its turn has no end. A refused row is deleted after this long.
+export const KEEP = { waiting: 14 * 86_400, refused: 14 * 86_400 };
 export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const STATES = ['removing', 'review', 'refused', 'listed', 'waiting'];
+const MAX_PULL = 1_000_000_000;
+const HIDDEN = /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u;
+const { collection: ADDRESS, notes: NOTES } = JSON.parse(readFileSync(join(ROOT, 'schema/entry.schema.json'), 'utf8')).properties;
+const isAddress = new RegExp(ADDRESS.pattern);
+const isEmail = new RegExp(NOTES.not.pattern);
 const fileOf = (thing) => `things/${thing}.yaml`;
 const addBranch = (thing) => `intake/add-${thing}`;
 const removeBranch = (thing) => `intake/remove-${thing}`;
 
-// Only what the check needs. Anyone with a GitHub account can download an artifact of a public repository.
-export const waitingOf = (rows) => rows.filter(({ state }) => state === 'waiting')
-  .map(({ thing, version, collection, notes }) => ({ thing, version, collection, notes }));
+// Every value is checked against its pattern before the job uses it. The answer names the field, never the value.
+export const wrongValue = (row) => {
+  const isPull = (value) => value === null || (Number.isSafeInteger(value) && value > 0 && value <= MAX_PULL);
+  const isTime = (value) => Number.isSafeInteger(value) && value > 0;
+  const good = {
+    thing: typeof row.thing === 'string' && UUID.test(row.thing),
+    version: typeof row.version === 'string' && /^[0-9a-f]{16}$/.test(row.version),
+    state: STATES.includes(row.state),
+    pull: isPull(row.pull) && (row.state !== 'review' || row.pull !== null),
+    listed_pull: isPull(row.listed_pull),
+    created: isTime(row.created),
+    changed: isTime(row.changed),
+    collection: typeof row.collection === 'string' && row.collection.length <= ADDRESS.maxLength && !HIDDEN.test(row.collection)
+      && isAddress.test(row.collection) && row.collection.endsWith(`/thing=${row.thing}/collection.json`),
+    notes: row.notes === null || (typeof row.notes === 'string' && row.notes !== '' && row.notes.length <= NOTES.maxLength
+      && !HIDDEN.test(row.notes) && !isEmail.test(row.notes)),
+  };
+  return Object.keys(good).find((name) => !good[name]);
+};
+
+// The file of an entry, for values that passed wrongValue. JSON quotes are YAML quotes, so a text can never become a key
+// and no package is needed.
+export const entryText = ({ collection, notes }) =>
+  `collection: ${JSON.stringify(collection)}\ncontact_private: true\n${notes ? `notes: ${JSON.stringify(notes)}\n` : ''}`;
+
+// Only what the check needs. Anyone can read an artifact of a public repository, so the notes stay out.
+export const waitingOf = (rows) => rows.filter((row) => row.state === 'waiting' && !wrongValue(row))
+  .map(({ thing, version, collection }) => ({ thing, version, collection }));
 
 // The job of the check reads hostile documents, so its result counts as hostile too. It can only say how the check of
 // one version of a row ended. The rows themselves come from the Worker again.
@@ -22,21 +59,12 @@ export const readResults = (file) => {
   const wrong = () => new Error('the result of the check has a wrong form');
   if (!Array.isArray(file?.results)) throw wrong();
   const results = new Map();
-  for (const { thing, version, status, text } of file.results) {
-    if (!UUID.test(thing) || results.has(thing) || typeof version !== 'string' || typeof text !== 'string'
+  for (const { thing, version, status } of file.results) {
+    if (typeof thing !== 'string' || !UUID.test(thing) || results.has(thing) || typeof version !== 'string'
       || !['valid', 'invalid', 'unreachable'].includes(status)) throw wrong();
-    results.set(thing, { version, status, text });
+    results.set(thing, { version, status });
   }
   return results;
-};
-
-const isText = (quoted, value) => {
-  try { return typeof value === 'string' && JSON.parse(quoted) === value; } catch { return false; }
-};
-// Whether a file has exactly the values of a row and no other line.
-export const entryIsOf = (text, { collection, notes }) => {
-  const [, first, second] = /^collection: (".*")\ncontact_private: true\n(?:notes: (".*")\n)?$/.exec(text) ?? [];
-  return isText(first, collection) && (second === undefined ? !notes : isText(second, notes));
 };
 
 // Asks GitHub for a new token before each call, since one lives for minutes and the checks can take longer.
@@ -57,14 +85,19 @@ export const workerClient = ({ url, oidc, fetcher = fetch }) => {
       const all = [];
       for (let after = ''; ;) {
         const { registrations } = await call(after ? `?after=${after}` : '');
+        if (!Array.isArray(registrations)) throw new Error('the intake Worker sent no list of rows');
         if (registrations.length === 0) return all;
-        // The row names files and branches below, so its id is checked here again.
-        if (registrations.some(({ thing }) => !UUID.test(thing) || thing <= after)) throw new Error('the intake Worker sent a row with a wrong id');
-        all.push(...registrations);
-        after = registrations.at(-1).thing;
+        // The row names files and branches below, so its id is checked here. The order proves that no row is left out.
+        for (const row of registrations) {
+          if (typeof row?.thing !== 'string' || !UUID.test(row.thing) || row.thing <= after) throw new Error('the intake Worker sent a row with a wrong id or in a wrong order');
+          all.push(row);
+          after = row.thing;
+        }
       }
     },
-    report: async ({ thing, version }, state, pull) => (await call('', { thing, version, state, ...(pull ? { pull } : {}) })).applied === true,
+    report: async ({ thing, version }, state, pull, listed) => (await call('', {
+      thing, version, state, ...(pull ? { pull } : {}), ...(listed ? { listed_pull: listed } : {}),
+    })).applied === true,
   };
 };
 
@@ -99,11 +132,11 @@ export const githubClient = ({ api, repository, token, fetcher = fetch }) => {
     file,
     deleteBranch,
     pull: (number) => call('GET', `pulls/${number}`),
-    // The newest pull request of a branch that was made since a time in seconds, open or not.
-    pullOf: async (branch, since) => {
-      const pulls = await call('GET', `pulls?state=all&head=${encodeURIComponent(`${repository.split('/')[0]}:${branch}`)}`);
-      const found = pulls.find(({ head, created_at: made }) => head.ref === branch && head.repo?.full_name === repository && Date.parse(made) >= since * 1000);
-      return found && { number: found.number, state: found.state, sha: found.head.sha };
+    // The pull requests of a branch that were made since a time in seconds, open or not, the newest first.
+    pullsOf: async (branch, since) => {
+      const pulls = await call('GET', `pulls?state=all&per_page=100&head=${encodeURIComponent(`${repository.split('/')[0]}:${branch}`)}`);
+      return pulls.filter(({ head, created_at: made }) => head.ref === branch && head.repo?.full_name === repository && Date.parse(made) >= since * 1000)
+        .map(({ number, state, merged_at: merged, created_at: made, head }) => ({ number, state, merged: Boolean(merged), made: Date.parse(made) / 1000, sha: head.sha }));
     },
     openPulls: async () => {
       const mine = new Map();
@@ -136,22 +169,24 @@ The contact is private and is not in this pull request. A maintainer can look it
 
 Look at the host of the address, see "For reviewers, look at the host" in CONTRIBUTING.md.
 
-Merge to list the Thing. Close without merging to refuse it.`;
+Merge to list the Thing. Close without merging to refuse it. The person can then send it again, so do not reopen it.`;
 const REMOVE = `The owner of this registration asked for the removal, with the receipt or through a maintainer.
 
 Merge to take the Thing out of the registry. The file stays in the git history. Closing without merging keeps the Thing listed.`;
 
-// here says what the checkout has for a Thing, so an unchanged list needs no request.
-export const publishQueue = async ({ results, worker, github, here = () => undefined }) => {
-  const rows = (await worker.rows()).sort((a, b) => a.changed - b.changed);
+// The rows follow what is on main. A report can be lost or come late, and a person can merge a pull request that was
+// refused, so each run compares the rows with the entries on main and with the pull requests of the job.
+// here says what the checkout has for a Thing, so an unchanged row needs no request.
+export const publishQueue = async ({ results, worker, github, here = () => undefined, now = Math.floor(Date.now() / 1000) }) => {
+  const all = await worker.rows();
   const pulls = await github.openPulls();
   let left = MAX_PULLS;
   let failed = 0;
-  // Only an entry this job made can be changed by it. An entry with a public contact belongs to a pull request by hand.
-  const isOurs = (text) => /^contact_private: *true *$/m.test(text ?? '');
+  // An entry with a public contact belongs to a pull request by hand.
+  const isPrivate = (text) => /^contact_private: *true *$/m.test(text ?? '');
   const onMain = async (thing) => {
     const found = await github.file(thing, 'main');
-    return { exists: Boolean(found), ours: isOurs(found?.text) };
+    return { exists: Boolean(found), hidden: isPrivate(found?.text) };
   };
   const closeAdd = async (thing) => {
     const branch = addBranch(thing);
@@ -160,8 +195,8 @@ export const publishQueue = async ({ results, worker, github, here = () => undef
     pulls.delete(branch);
     say(`closed the pull request of ${thing}`);
   };
-  const report = async (row, state, pull) => {
-    const applied = await worker.report(row, state, pull);
+  const report = async (row, state, pull, listed) => {
+    const applied = await worker.report(row, state, pull, listed);
     say(`${applied ? state : 'changed meanwhile'} ${row.thing}${pull ? `, pull request ${pull}` : ''}`);
     return applied;
   };
@@ -172,11 +207,26 @@ export const publishQueue = async ({ results, worker, github, here = () => undef
     return github.open(change);
   };
 
+  // The pull requests that add the Thing of this row. While a row exists no other receipt can send its Thing, so all that
+  // were made since the row was created are its own.
+  const addsOf = (row) => github.pullsOf(addBranch(row.thing), row.created);
+  // Lists a row whose pull request is merged and whose entry is on main, whatever the row says.
+  const listIfMerged = async (row, adds) => {
+    const merged = adds.find((pull) => pull.merged);
+    if (!merged || !(await onMain(row.thing)).hidden) return false;
+    await report(row, 'listed', merged.number, merged.number);
+    return true;
+  };
+
   const steps = {
     removing: async (row) => {
       const branch = removeBranch(row.thing);
       await closeAdd(row.thing);
-      if (!(await onMain(row.thing)).ours) {
+      // Only an entry that a pull request of this row listed. A person can have added one with contact_private by hand,
+      // and the row then ends without a change of that entry.
+      const listed = (await onMain(row.thing)).hidden
+        && (row.listed_pull ?? (await addsOf(row)).find((pull) => pull.merged)?.number);
+      if (!listed) {
         await github.deleteBranch(branch);
         return report(row, 'removed');
       }
@@ -185,52 +235,77 @@ export const publishQueue = async ({ results, worker, github, here = () => undef
         if (state !== 'closed') return undefined;
         // A maintainer said no, or the entry came back after a merge. The owner sees the pull request and can ask again.
         await github.deleteBranch(branch);
-        return report(row, 'listed', row.pull);
+        return report(row, 'listed', row.pull, listed);
       }
-      const number = (await github.pullOf(branch, row.changed))?.number
+      const number = (await github.pullsOf(branch, row.changed))[0]?.number
         ?? await propose({ branch, thing: row.thing, title: `Remove Thing ${row.thing}`, body: REMOVE });
-      return number && report(row, 'removing', number);
+      return number && report(row, 'removing', number, listed);
     },
     review: async (row) => {
       const { merged_at: merged, state } = await github.pull(row.pull);
       if (state !== 'closed') return;
-      await report(row, merged ? 'listed' : 'refused', row.pull);
+      if (merged) await report(row, 'listed', row.pull, row.pull);
+      else await report(row, 'refused', row.pull);
       await github.deleteBranch(addBranch(row.thing));
     },
+    // A maintainer can reopen the pull request, and merge it.
+    refused: async (row) => {
+      const old = now - row.changed > KEEP.refused;
+      if (!old && !pulls.has(addBranch(row.thing)) && !isPrivate(here(row.thing))) return undefined;
+      const adds = await addsOf(row);
+      if (await listIfMerged(row, adds)) return undefined;
+      const open = adds.find(({ state }) => state === 'open');
+      if (open) return report(row, 'review', open.number);
+      return old ? report(row, 'removed') : undefined;
+    },
     // The entry was removed by hand, or now has a public contact. The email address has no more use.
-    listed: async (row) => (isOurs(here(row.thing)) || (await onMain(row.thing)).ours ? undefined : report(row, 'removed')),
+    listed: async (row) => (isPrivate(here(row.thing)) || (await onMain(row.thing)).hidden ? undefined : report(row, 'removed')),
     waiting: async (row) => {
       const branch = addBranch(row.thing);
+      const adds = await addsOf(row);
+      if (await listIfMerged(row, adds)) return undefined;
       const result = results.get(row.thing);
       // Not checked, or changed since the check. The next run takes it.
       if (!result || result.version !== row.version) return undefined;
-      const { status, text } = result;
-      if (!entryIsOf(text, row)) throw new Error('the check handed over another text');
-      // Left from a run that stopped before its report. A maintainer can have merged or closed it by now.
-      const pull = await github.pullOf(branch, row.changed);
-      if (pull && (pull.state === 'closed' || status === 'valid') && (await github.file(row.thing, pull.sha))?.text === text) {
-        if (!await report(row, 'review', pull.number)) await closeAdd(row.thing);
-        return undefined;
-      }
-      // The store gave no answer. The row stays until it does, or until it is 14 days old.
-      if (status === 'unreachable') return undefined;
+      const { status } = result;
+      const text = entryText(row);
+      // Left from a run that stopped before its report. A closed one counts only for what was sent before it was made.
+      const pull = adds.find(({ state, made }) => state === 'open' || made >= row.changed);
+      const known = pull && (await github.file(row.thing, pull.sha))?.text === text;
+      if (known && pull.state === 'closed') return report(row, 'refused', pull.number);
+      // The store gave no answer. The row stays until it does, or until it was silent for too long.
+      if (status === 'unreachable' && now - row.changed <= KEEP.waiting) return undefined;
       if (status !== 'valid' || (await onMain(row.thing)).exists) {
         await closeAdd(row.thing);
         return report(row, 'refused');
       }
-      // One with an older text is still open.
-      await closeAdd(row.thing);
-      const number = await propose({ branch, thing: row.thing, title: `Add Thing ${row.thing}`, body: ADD, text });
-      if (!number) return undefined;
-      pulls.set(branch, number);
+      let number = known ? pull.number : undefined;
+      if (!number) {
+        // One with an older text is still open.
+        await closeAdd(row.thing);
+        number = await propose({ branch, thing: row.thing, title: `Add Thing ${row.thing}`, body: ADD, text });
+        // No room in this run. The report says that the store answered, so the row does not grow old while it waits.
+        if (!number) return report(row, 'waiting');
+        pulls.set(branch, number);
+      }
       // The owner took it back or changed it while this ran, so the pull request must not stay.
       if (!await report(row, 'review', number)) await closeAdd(row.thing);
       return undefined;
     },
   };
 
+  // Those sent first come first. changed cannot say that, since a good check moves it.
+  const rows = [];
+  for (const row of [...all].sort((a, b) => a.created - b.created)) {
+    const wrong = wrongValue(row);
+    if (!wrong) rows.push(row);
+    else {
+      failed += 1;
+      say(`failed ${row.thing}, the Worker sent a wrong ${wrong}`);
+    }
+  }
   // Removals come first, so a full queue cannot hold one back.
-  for (const state of ['removing', 'review', 'listed', 'waiting']) {
+  for (const state of STATES) {
     for (const row of rows.filter((r) => r.state === state)) {
       try {
         await steps[state](row);
@@ -241,7 +316,7 @@ export const publishQueue = async ({ results, worker, github, here = () => undef
     }
   }
   // A pull request without a row was taken back by its owner after a run that stopped early.
-  const known = new Set(rows.map(({ thing }) => addBranch(thing)));
+  const known = new Set(all.map(({ thing }) => addBranch(thing)));
   for (const branch of [...pulls.keys()]) {
     const thing = branch.slice('intake/add-'.length);
     if (!branch.startsWith('intake/add-') || known.has(branch) || !UUID.test(thing)) continue;
