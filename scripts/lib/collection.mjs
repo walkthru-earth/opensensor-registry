@@ -8,7 +8,7 @@ import { createHash } from 'node:crypto';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { factsOf } from './facts.mjs';
+import { Worker } from 'node:worker_threads';
 import { Unreachable, fetchDocument } from './fetch.mjs';
 
 // Runs stac-node-validator on one document with local schemas only. The proxy is a closed port, so a schema that is
@@ -27,6 +27,7 @@ export const stacErrors = async (doc, spec) => {
     const { error, output } = await new Promise((done) => {
       execFile(process.execPath, [cli, file, '--config', config], {
         timeout: 60_000,
+        killSignal: 'SIGKILL',
         maxBuffer: 16 * 1024 * 1024,
         env: { PATH: process.env.PATH, HTTP_PROXY: nowhere, HTTPS_PROXY: nowhere, http_proxy: nowhere, https_proxy: nowhere },
       }, (e, stdout, stderr) => done({ error: e, output: `${stdout}\n${stderr}` }));
@@ -39,48 +40,50 @@ export const stacErrors = async (doc, spec) => {
   }
 };
 
-export const collectionErrors = async (id, doc, spec) => {
-  if (doc?.type !== 'Collection') return ['the document is not a STAC Collection'];
+// What the document must be before anything else looks at it.
+const shapeError = (doc) => {
+  if (doc?.type !== 'Collection') return 'the document is not a STAC Collection';
   // stac-node-validator reads a document with one of these lists as an answer of an API. It then checks the members
   // and not the document, and passes an empty list.
   const list = ['collections', 'features'].find((key) => Object.hasOwn(doc, key));
-  if (list) return [`a Collection has no ${list}`];
-  if (doc.stac_version !== '1.1.0') return ['stac_version is not 1.1.0'];
-  const errors = [];
-  if (doc.id !== id) errors.push(`the Collection id ${JSON.stringify(doc.id)} is not the file name ${id}`);
-  let profile;
-  try {
-    profile = spec.checks.validateDocument('collection.json', doc, spec.checks.loadRegistries()).errors;
-  } catch (e) {
-    profile = [`the profile check failed on this document, ${e.message}`];
+  if (list) return `a Collection has no ${list}`;
+  return doc.stac_version === '1.1.0' ? undefined : 'stac_version is not 1.1.0';
+};
+
+// A check can take the square of the length of a list, so a document of 1 MiB could run for hours. The largest known
+// Collection has about 1500 values, and 50 in its longest list. A document that stays under these numbers and is still
+// slow is stopped after ms.
+export const CHECK_LIMITS = { values: 20_000, items: 1_000, ms: 20_000 };
+export const sizeError = (doc, { values, items }) => {
+  const open = [doc];
+  for (let count = 1; open.length > 0;) {
+    const value = open.pop();
+    if (typeof value !== 'object' || value === null) continue;
+    const inside = Array.isArray(value) ? value : Object.values(value);
+    if (inside.length > items) return `a list or an object of the document has more than ${items} items`;
+    count += inside.length;
+    if (count > values) return `the document has more than ${values} values`;
+    // One by one, since a long list as arguments overflows the stack.
+    for (const item of inside) open.push(item);
   }
-  return [...errors, ...profile, ...await stacErrors(doc, spec)];
+  return undefined;
 };
 
-// The registered address is the collection.json of a Thing folder, and the self, child and item links of the document
-// stay in that folder. A board writes relative links and no self link, so a plain copy on another host passes this.
-export const placeErrors = (id, url, doc) => {
-  const folder = url.slice(0, url.lastIndexOf('/') + 1);
-  if (!folder.endsWith(`/thing=${id}/`)) return [`the address does not end in thing=${id}/collection.json`];
-  return (Array.isArray(doc?.links) ? doc.links : []).filter((l) => ['self', 'child', 'item'].includes(l?.rel))
-    .filter(({ href }) => !URL.canParse(href, url) || !new URL(href, url).href.startsWith(new URL(folder).href))
-    .map(({ rel, href }) => `the ${rel} link ${href} leaves the folder of the registered address`);
-};
-
-// The Collection names its store in partition:glob and storage:schemes. When the address is not in that store it can
-// be a custom domain or a copy. A machine cannot tell, so this is a note for the reviewer and not an error.
-export const placeNotes = (id, url, doc) => {
-  const [, scheme, bucket, prefix] = /^(s3|gs|az):\/\/([^/]+)\/(.*?)thing=/.exec(doc['partition:glob'] ?? '') ?? [];
-  const entry = Object.values(doc['storage:schemes'] ?? {}).find((s) => (scheme === 'az' ? s?.container : s?.bucket) === bucket);
-  const platform = scheme === 'gs' ? 'https://storage.googleapis.com' : String(entry?.platform ?? '')
-    .replace(/\{(bucket|region|account)\}/g, (_, key) => entry[key] ?? '');
-  const { host, pathname } = new URL(url);
-  const store = URL.canParse(platform) ? new URL(platform).host : undefined;
-  const end = `/${prefix}thing=${id}/collection.json`;
-  const inStore = store && ((host === store && (pathname === `/${bucket}${end}` || (store.startsWith(`${bucket}.`) && pathname === end)))
-    || (host === `${bucket}.${store}` && pathname === end));
-  return inStore ? [] : [`the Collection says its data is in ${scheme}://${bucket}/${prefix} on ${store ?? 'a store it does not name'}, `
-    + `and the address is on ${host}. Look whether this is the store of the owner or a copy`];
+// Runs document.mjs in a thread of its own, since only another thread can be stopped while it computes.
+const checkDocument = async (id, url, doc, spec, ms) => {
+  const worker = new Worker(new URL('./document.mjs', import.meta.url), {
+    workerData: { id, url, doc, folder: spec.folder }, resourceLimits: { maxOldGenerationSizeMb: 512 },
+  });
+  let timer;
+  try {
+    return await new Promise((done, fail) => {
+      timer = setTimeout(() => done({ errors: [`the checks of the document took longer than ${ms / 1000} seconds`], late: true }), ms);
+      worker.once('message', done).once('error', fail).once('exit', () => fail(new Error('its check ended with no answer')));
+    });
+  } finally {
+    clearTimeout(timer);
+    await worker.terminate();
+  }
 };
 
 const readThing = async ({ name, id, entry, errors }, spec, options) => {
@@ -94,12 +97,16 @@ const readThing = async ({ name, id, entry, errors }, spec, options) => {
     result.errors.push(`${entry.collection}, ${e.message}`);
     return result;
   }
-  result.errors.push(...placeErrors(id, entry.collection, collection));
+  const limits = { ...CHECK_LIMITS, ...options?.checkLimits };
+  const wrong = shapeError(collection) ?? sizeError(collection, limits);
+  if (wrong) return { ...result, errors: [wrong] };
+  const { errors: found, late, facts, factsError, notes } = await checkDocument(id, entry.collection, collection, spec, limits.ms);
+  result.errors.push(...found);
   // A deeper check of the store, such as its File Items and Parquet files, belongs here. It adds its errors to
   // result.errors, and both the pull request check and the daily build then use it.
-  result.errors.push(...await collectionErrors(id, collection, spec));
-  if (result.errors.length > 0) return result;
-  return { ...result, status: 'valid', collection, facts: factsOf(collection, spec), notes: placeNotes(id, entry.collection, collection) };
+  if (!late) result.errors.push(...await stacErrors(collection, spec));
+  if (result.errors.length === 0 && factsError) result.errors.push(factsError);
+  return result.errors.length > 0 ? result : { ...result, status: 'valid', collection, facts, notes };
 };
 
 // Reads and checks one entry. The status is valid, invalid or unreachable. The Collection and its facts are given only

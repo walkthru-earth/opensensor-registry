@@ -11,7 +11,7 @@ builds a network Catalog. Read [README.md](README.md) first.
 | `schema/vendor/` | Unchanged copies of the STAC schemas, by host and path. Never edit one |
 | `.github/workflows/` | `validate` for pull requests, `test` on push, `daily` for all the rest |
 | `scripts/validate.mjs`, `scripts/build.mjs` | The two commands |
-| `scripts/lib/` | `entry` reads files, `fetch` reads URLs, `collection` checks a Thing, `facts` takes the shown values out of it, `network` makes the output, `spec` loads the pin, `text` escapes, `history` carries the last index over, `ownership` says who may change an entry, `admin` checks the copy of the form |
+| `scripts/lib/` | `entry` reads files, `fetch` reads URLs, `collection` checks a Thing, `document` has the checks that run in a thread with a time limit, `facts` takes the shown values out of it, `network` makes the output, `spec` loads the pin, `text` escapes, `history` carries the last index over, `ownership` says who may change an entry, `admin` checks the copy of the form |
 | `scripts/store-catalog.mjs`, `scripts/store-upload.mjs` | Plan and upload the root, year and month Catalogs of one store, [docs/store-catalogs.md](docs/store-catalogs.md) |
 | `admin/` | The Sveltia CMS form, [docs/cms.md](docs/cms.md) |
 | `test/registry.test.mjs` | All tests, `npm test` |
@@ -69,7 +69,9 @@ Rules that hold in every repo.
 - Text from a store or an entry is hostile. Print it with `say` and put it in HTML
   with `escapeHtml`. A value of a Collection reaches the output only through `factsOf`,
   since its owner can change it at any time and no schema is a limit on size.
-- One Thing must never stop the build. What fails on a document marks that Thing.
+- One Thing must never stop or hold up the build. What fails on a document marks that
+  Thing. A check that computes on a document belongs in `document.mjs`, which runs in a
+  thread with a time limit, after the limit on the number of values.
 - A job that can sign in to the store or to Pages installs no package and reads no
   document of a Thing. `build` does that and hands files over. A test checks it.
 - Write no statement about the present state or a weak point of a live service. Say

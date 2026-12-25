@@ -143,7 +143,8 @@ jobs:
         if: needs.build.outputs.planned == 'success'
         with:
           name: store-plan
-          path: store-plan
+          # Not into the checkout, so no file of it can take the place of a script.
+          path: ${{ runner.temp }}/store-plan
       - name: Sign in to Source Cooperative
         id: login
         if: needs.build.outputs.planned == 'success'
@@ -165,7 +166,7 @@ jobs:
           AWS_SESSION_TOKEN: ${{ steps.login.outputs.aws-session-token }}
           AWS_REQUEST_CHECKSUM_CALCULATION: when_required
           AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
-        run: node scripts/store-upload.mjs store-plan "${STORE_URL}"
+        run: node scripts/store-upload.mjs "${RUNNER_TEMP}/store-plan" "${STORE_URL}"
       - name: Report a plan that is not whole
         if: needs.build.outputs.plan != 'success'
         run: |

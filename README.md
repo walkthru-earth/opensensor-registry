@@ -83,13 +83,17 @@ A pull request is checked only for the entries it changes.
 2. The Collection is read over https within 20 seconds and 1 MiB, with at most 3
    redirects and none to an address that is not https. A store that does not
    answer is tried 3 times.
-3. It is valid STAC 1.1.0, and valid for every extension it names.
-4. It follows the [stac-opensensor](https://github.com/walkthru-earth/stac-opensensor)
+3. The document has at most 20,000 JSON values and 1,000 items in one list or object. The
+   largest known Collection has about 1,500 and 50. Its checks end within 20 seconds, and
+   those of the STAC schemas within 60. A document that is too large or too slow is
+   `invalid`, and the others are still checked.
+4. It is valid STAC 1.1.0, and valid for every extension it names.
+5. It follows the [stac-opensensor](https://github.com/walkthru-earth/stac-opensensor)
    profile.
-5. Its `id` is the file name.
-6. The address ends in `thing=<uuid>/collection.json`, and its `self`, `child` and
+6. Its `id` is the file name.
+7. The address ends in `thing=<uuid>/collection.json`, and its `self`, `child` and
    `item` links stay in that folder.
-7. The author may make the change, as above. A pull request that changes a file outside
+8. The author may make the change, as above. A pull request that changes a file outside
    `things/` fails unless its author is a maintainer.
 
 When the address is not in the store the Collection names, the check prints a note
@@ -99,7 +103,7 @@ Eight Collections are read at a time and a run has 10 minutes for all of them. T
 not read in time count as `unreachable` for that run. The order is another one each day,
 so slow stores do not take the time of the same others every day.
 
-Steps 3 and 4 run the scripts of stac-opensensor and its locked
+Steps 4 and 5 run the scripts of stac-opensensor and its locked
 stac-node-validator, at the commit in [spec.json](spec.json). Only the schemas of that
 commit and the copies in `schema/vendor/` are used, never one from the web, so the
 result does not change until the pin does.
