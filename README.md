@@ -91,6 +91,7 @@ A pull request is checked only for the entries it changes.
    `item` links stay in that folder.
 7. The author may make the change, as above. A pull request that changes a file outside
    `things/` fails unless its author is a maintainer.
+8. Its store follows the profile, see below. This runs only when steps 2 to 6 pass.
 
 When the address is not in the store the Collection names, the check prints a note
 and a reviewer looks at it. It can be a custom domain or a copy.
@@ -103,6 +104,34 @@ Steps 3 and 4 run the scripts of stac-opensensor and its locked
 stac-node-validator, at the commit in [spec.json](spec.json). Only the schemas of that
 commit and the copies in `schema/vendor/` are used, never one from the web, so the
 result does not change until the pin does.
+
+### The check of the store
+
+Step 8 runs [opensensor-validator](https://github.com/walkthru-earth/opensensor-validator)
+at the commit in [spec.json](spec.json), with the packages of its own lock file. It reads
+the Catalogs and guides of the Thing, a listing when the store gives one, and its newest 24
+data files, each with its File Item and Parquet footer. Its
+[RULES.md](https://github.com/walkthru-earth/opensensor-validator/blob/main/RULES.md)
+explains each rule id.
+
+| Rule | Meaning | Effect here |
+| --- | --- | --- |
+| `OST-FIL-001` | The thumbnail that the Collection names is not in the store | A warning |
+| `OST-LNK-002` | A File Item is not linked by its month Catalog | A warning |
+| `OST-CRL-001` | A document or a file could not be read | `unreachable` |
+| `OST-CRL-002` | A limit stopped the check before its end | `unreachable` |
+| Any other with severity error | | `invalid` |
+| Any other with severity warning | | A warning |
+
+A warning is shown and never marks a Thing. The table in `scripts/lib/store.mjs` sets this.
+
+- One Thing costs about 60 requests and 0.5 MB, measured on two Things with 24 files each
+  in one month. Each file costs two requests and each further month three.
+- The check runs in a process of its own, for at most 60 seconds and 64 MiB of reads.
+  When it hangs, that process is stopped 5 seconds later and the Thing is `unreachable`.
+  When it crashes the Thing is `invalid`. The others go on.
+- It follows no redirect to another host, so the registered address must be on the host
+  that serves the files.
 
 Run the same check yourself with Node.js 22 or newer and git.
 
@@ -135,7 +164,8 @@ stale.
 | `invalid_since`, `unreachable_since` | When it first failed that way. Both are kept until it is valid again |
 | `stale` | `true` when it fails and is still linked with its last known data |
 | `status` | `valid`, `invalid` when a rule is broken, `unreachable` when the store gave no good answer |
-| `errors`, `last_checked` | What is wrong, at most 5 lines, and when the check ran. `npm run validate` shows all |
+| `errors`, `last_checked` | What is wrong, at most 5 lines, and when the check ran. `npm run validate` shows more |
+| `warnings` | What the check of the store found that does not mark the Thing, at most 5 lines |
 | `title`, `mobility`, `bbox`, `temporal`, `updated` | As in the Collection, with the title cut at 200 characters. `temporal` is start and end, and the end is `null` while it runs |
 | `grid_code` | `H3-` and the cell of a fixed Thing. The Collection does not name the cell, so it comes from the bbox, and only when the bbox is exactly that of one cell. Otherwise `null` |
 
