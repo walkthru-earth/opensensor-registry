@@ -7,7 +7,7 @@
   "engines": { "node": ">=22.18" },
   "scripts": {
     "setup": "node scripts/lib/spec.mjs",
-    "test": "node --test test/*.test.mjs intake/test/*.test.ts",
+    "test": "npm run --silent setup && node --test test/*.test.mjs intake/test/*.test.ts",
     "validate": "node scripts/validate.mjs",
     "build": "node scripts/build.mjs",
     "store-catalog": "node scripts/store-catalog.mjs"
