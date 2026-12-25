@@ -14,7 +14,7 @@ import { handle } from '../intake/src/index.ts';
 import { HOST, PASS, jwk, setup, sign } from '../intake/test/support.ts';
 import { main } from '../scripts/intake.mjs';
 import { parseEntry } from '../scripts/lib/entry.mjs';
-import { CHECK_LIMITS, PARALLEL, STAC_MS } from '../scripts/lib/collection.mjs';
+import { CHECK_LIMITS, PARALLEL } from '../scripts/lib/collection.mjs';
 import { LIMITS } from '../scripts/lib/fetch.mjs';
 import { KEEP, MAX_PULLS, entryText, publishQueue, readResults, workerClient, wrongValue } from '../scripts/lib/intake.mjs';
 import { BUDGET_MS, checkQueue } from '../scripts/lib/intake-check.mjs';
@@ -576,7 +576,7 @@ test('a full queue of good Things is served to the last one, also when removals 
 
 test('the check of a full queue fits in its time, so no row is called silent without a try', () => {
   const rounds = Math.ceil(MAX_WAITING / PARALLEL);
-  assert.ok(rounds * (LIMITS.ms + CHECK_LIMITS.ms + STAC_MS) < BUDGET_MS);
+  assert.ok(rounds * (LIMITS.ms + CHECK_LIMITS.ms + CHECK_LIMITS.stacMs) < BUDGET_MS);
   const { jobs } = YAML.parse(readFileSync(new URL('../.github/workflows/daily.yml', import.meta.url), 'utf8'));
   assert.ok(BUDGET_MS + 10 * 60_000 <= jobs['intake-check']['timeout-minutes'] * 60_000);
 });

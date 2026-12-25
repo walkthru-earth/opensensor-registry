@@ -101,7 +101,8 @@ A pull request is checked only for the entries it changes.
 When the address is not in the store the Collection names, the check prints a note
 and a reviewer looks at it. It can be a custom domain or a copy.
 
-Eight Collections are read at a time and a run has 10 minutes for all of them. Those
+Eight Collections are read at a time, and no read goes on after the first 10 minutes of a
+run. The checks of a Collection read just before that can add up to 80 seconds. Those
 not read in time count as `unreachable` for that run. The order is another one each day,
 so slow stores do not take the time of the same others every day.
 
