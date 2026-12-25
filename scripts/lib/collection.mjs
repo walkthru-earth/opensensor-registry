@@ -11,9 +11,14 @@ import { join } from 'node:path';
 import { Worker } from 'node:worker_threads';
 import { Unreachable, fetchDocument } from './fetch.mjs';
 
+// A check can take the square of the length of a list, so a document of 1 MiB could run for hours. The largest known
+// Collection has about 1500 values, and 50 in its longest list. A document that stays under these numbers and is still
+// slow is stopped after ms in the thread of document.mjs, and after stacMs in stac-node-validator.
+export const CHECK_LIMITS = { values: 20_000, items: 1_000, ms: 20_000, stacMs: 60_000 };
+
 // Runs stac-node-validator on one document with local schemas only. The proxy is a closed port, so a schema that is
 // not in spec.json is an error and never a request to an address the document chose.
-export const stacErrors = async (doc, spec) => {
+export const stacErrors = async (doc, spec, ms = CHECK_LIMITS.stacMs) => {
   const unknown = (Array.isArray(doc.stac_extensions) ? doc.stac_extensions : []).filter((url) => !spec.stacSchemas.has(url));
   if (unknown.length > 0) return unknown.map((url) => `stac_extensions names ${url}, which spec.json does not have`);
   const folder = mkdtempSync(join(tmpdir(), 'opensensor-registry-'));
@@ -26,7 +31,7 @@ export const stacErrors = async (doc, spec) => {
     const nowhere = 'http://127.0.0.1:9';
     const { error, output } = await new Promise((done) => {
       execFile(process.execPath, [cli, file, '--config', config], {
-        timeout: 60_000,
+        timeout: ms,
         killSignal: 'SIGKILL',
         maxBuffer: 16 * 1024 * 1024,
         env: { PATH: process.env.PATH, HTTP_PROXY: nowhere, HTTPS_PROXY: nowhere, http_proxy: nowhere, https_proxy: nowhere },
@@ -50,10 +55,7 @@ const shapeError = (doc) => {
   return doc.stac_version === '1.1.0' ? undefined : 'stac_version is not 1.1.0';
 };
 
-// A check can take the square of the length of a list, so a document of 1 MiB could run for hours. The largest known
-// Collection has about 1500 values, and 50 in its longest list. A document that stays under these numbers and is still
-// slow is stopped after ms.
-export const CHECK_LIMITS = { values: 20_000, items: 1_000, ms: 20_000 };
+// Counts the values without recursion, since a deep document overflows the stack.
 export const sizeError = (doc, { values, items }) => {
   const open = [doc];
   for (let count = 1; open.length > 0;) {
@@ -104,7 +106,7 @@ const readThing = async ({ name, id, entry, errors }, spec, options) => {
   result.errors.push(...found);
   // A deeper check of the store, such as its File Items and Parquet files, belongs here. It adds its errors to
   // result.errors, and both the pull request check and the daily build then use it.
-  if (!late) result.errors.push(...await stacErrors(collection, spec));
+  if (!late) result.errors.push(...await stacErrors(collection, spec, limits.stacMs));
   if (result.errors.length === 0 && factsError) result.errors.push(factsError);
   return result.errors.length > 0 ? result : { ...result, status: 'valid', collection, facts, notes };
 };
@@ -125,9 +127,10 @@ export const checkThing = async (entry, spec, options) => {
 export const BUDGET_MS = 10 * 60_000;
 const PARALLEL = 8;
 
-// Checks all entries, a few at a time and in a fixed total time. Those not read in time are unreachable for this run,
-// and like any failing Thing they keep their history and stay linked. shuffle is a text such as the day. It gives another
-// order for each value, so the same slow stores cannot take the time of the same others every day.
+// Checks all entries, a few at a time. No read goes on after the budget, and the checks of a Collection read just before
+// that can still add ms and stacMs of CHECK_LIMITS. Those not read in time are unreachable for this run, and like any
+// failing Thing they keep their history and stay linked. shuffle is a text such as the day. It gives another order for
+// each value, so the same slow stores cannot take the time of the same others every day.
 export const checkThings = async (entries, spec, { budgetMs = BUDGET_MS, shuffle, ...options } = {}) => {
   const deadline = Date.now() + budgetMs;
   const results = [];
