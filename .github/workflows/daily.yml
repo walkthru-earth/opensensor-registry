@@ -8,6 +8,15 @@
 #           nothing and reads no document of a Thing
 #   deploy  publishes the site to GitHub Pages
 #
+# The registrations of the intake form take the same shape, see docs/intake.md.
+# These jobs do not run after a merge.
+#
+#   intake-read     signs in to the intake Worker and hands over the waiting rows
+#   intake-check    reads the documents of those Things. It cannot sign in
+#                   anywhere
+#   intake-publish  signs in to the Worker and as the App, and opens the pull
+#                   requests. It installs nothing and reads no document of a Thing
+#
 # A part that is not set up yet is skipped with a notice. The repository
 # variables, see README.md and docs/store-catalogs.md:
 #
@@ -18,6 +27,8 @@
 #                      links to the form
 #   CATALOG_STORE_URL  https://data.source.coop/<account>/<product>/<prefix>
 #   CATALOG_ROLE_ARN   arn:aws:iam::<account>--<name>:role/FullAccess
+#   INTAKE_URL            https address of the intake Worker
+#   INTAKE_APP_CLIENT_ID  client ID of the App that opens the pull requests
 name: Daily
 
 on:
@@ -143,7 +154,8 @@ jobs:
         if: needs.build.outputs.planned == 'success'
         with:
           name: store-plan
-          path: store-plan
+          # Not into the checkout, so no file of it can take the place of a script.
+          path: ${{ runner.temp }}/store-plan
       - name: Sign in to Source Cooperative
         id: login
         if: needs.build.outputs.planned == 'success'
@@ -165,7 +177,7 @@ jobs:
           AWS_SESSION_TOKEN: ${{ steps.login.outputs.aws-session-token }}
           AWS_REQUEST_CHECKSUM_CALCULATION: when_required
           AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
-        run: node scripts/store-upload.mjs store-plan "${STORE_URL}"
+        run: node scripts/store-upload.mjs "${RUNNER_TEMP}/store-plan" "${STORE_URL}"
       - name: Report a plan that is not whole
         if: needs.build.outputs.plan != 'success'
         run: |
@@ -187,3 +199,109 @@ jobs:
     steps:
       - id: deploy
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+
+  # It waits for the jobs above, so that nothing a new registration names is read
+  # while their artifacts are still in use.
+  intake-read:
+    name: Intake, read
+    needs: [build, store, deploy]
+    if: >-
+      !cancelled() && github.repository == 'walkthru-earth/opensensor-registry' && github.ref == 'refs/heads/main'
+      && github.event_name != 'push' && vars.INTAKE_URL != ''
+    runs-on: ubuntu-24.04
+    # The limits of the three jobs are the longest a merge can wait for them,
+    # docs/intake.md.
+    timeout-minutes: 5
+    # An environment of its own. The Worker lets it read the rows, and the App does
+    # not trust it.
+    environment: intake-read
+    permissions:
+      contents: read # To check out the repository
+      id-token: write # To sign in to the intake Worker
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Read the waiting registrations
+        env:
+          INTAKE_URL: ${{ vars.INTAKE_URL }}
+        run: node scripts/intake.mjs read queue.json
+      # Anyone can read it. It has the UUID, the version and the address of each
+      # row, no notes and no contact. One day is the shortest GitHub allows.
+      - name: Hand the registrations over
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: intake-queue
+          path: queue.json
+          retention-days: 1
+
+  intake-check:
+    name: Intake, check
+    needs: intake-read
+    if: "!cancelled() && needs.intake-read.result == 'success'"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    permissions:
+      contents: read # To check out the repository
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm run setup
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: intake-queue
+          # Not into the checkout, so no file of it can take the place of a script.
+          path: ${{ runner.temp }}/intake-queue
+      - name: Check the registrations
+        run: node scripts/intake.mjs check "${RUNNER_TEMP}/intake-queue/queue.json" result.json
+      - name: Hand the result over
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: intake-result
+          path: result.json
+          retention-days: 1
+
+  # It reads the rows from the Worker again and takes from the result only how
+  # each check of a waiting row ended. Without a result it still handles removals.
+  intake-publish:
+    name: Intake, publish
+    needs: [intake-read, intake-check]
+    if: "!cancelled() && needs.intake-read.result == 'success' && vars.INTAKE_APP_CLIENT_ID != ''"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    # The Worker takes reports only from this environment, and the App trusts only it.
+    environment: intake
+    permissions:
+      contents: read # To check out the repository
+      id-token: write # To sign in to the intake Worker and as the App
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: needs.intake-check.result == 'success'
+        # Without it new Things wait, and removals go on.
+        continue-on-error: true
+        with:
+          name: intake-result
+          # Not into the checkout, as above. This job can sign in.
+          path: ${{ runner.temp }}/intake-result
+      # Without the secret the App trusts the token of this job. With it the action
+      # uses only the key, see docs/intake.md.
+      - name: Sign in as the App
+        id: app
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: ${{ vars.INTAKE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.INTAKE_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+      - name: Open the pull requests
+        env:
+          INTAKE_URL: ${{ vars.INTAKE_URL }}
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+        run: node scripts/intake.mjs publish "${RUNNER_TEMP}/intake-result/result.json"

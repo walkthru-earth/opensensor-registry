@@ -10,8 +10,8 @@ The data stays in the store of its owner. Nothing is copied here.
 
 ## Add a Thing
 
-You need a GitHub account and a Thing whose `collection.json` anyone can read over
-https.
+You need a Thing whose `collection.json` anyone can read over https, and for the first
+two ways a GitHub account.
 
 **By hand.** Open a pull request that adds `things/<thing-uuid>.yaml`. The UUID is
 the `id` in the `collection.json`, in lower case.
@@ -26,11 +26,14 @@ notes: Optional short text for the reviewers
 request for you, see [docs/cms.md](docs/cms.md). The network page links to it once
 its sign in is set up.
 
+**With the intake form, without GitHub.** It asks only for an email address, and keeps it
+private. A daily job turns it into a pull request, see [docs/intake.md](docs/intake.md).
+
 | Field | Required | Meaning |
 | --- | --- | --- |
 | `collection` | Yes | The https address of the `collection.json`. No user, `?` or `#`, so a signed URL cannot slip in |
 | `contact` | Yes, or `contact_private` | The person who answers for the entry, as a GitHub username or an email address. **It is public**, here and in the git history |
-| `contact_private` | Instead of `contact` | Always `true`. For someone without a GitHub account. The address is not in this repository. Meant for the planned intake, see below |
+| `contact_private` | Instead of `contact` | Always `true`. For someone without a GitHub account. The address is not in this repository. The intake writes it, see below |
 | `notes` | No | At most 280 characters, no email address |
 
 An entry only points. The title, the place, the columns and the dates are read
@@ -53,13 +56,12 @@ The check compares the author of a pull request with the contact.
 | Add an entry with an email address | Anyone. A maintainer asks when in doubt |
 | Change or remove an entry with a GitHub username | The contact on `main` |
 | Change or remove an entry with an email address | Maintainers |
-| Add an entry with `contact_private` | The bot of the planned intake |
-| Remove an entry with `contact_private` | The bot of the planned intake, not in a pull request that also adds one |
+| Add an entry with `contact_private` | The bot of the intake |
+| Remove an entry with `contact_private` | The bot of the intake, not in a pull request that also adds one |
 | Change an entry with `contact_private`, or make a contact private | Maintainers |
 | Any of these | Maintainers, the owner and members of the organization as GitHub reports them in `author_association` |
 
-An intake for people without a GitHub account is planned and not built yet. Its rules are
-in the check already.
+[The intake](docs/intake.md) opens pull requests for people without a GitHub account.
 
 - The repository variable `INTAKE_BOT_LOGIN` names its bot. It must be the login of a
   GitHub App made for the intake alone, as in `name[bot]`. The check stops with an error
@@ -83,31 +85,38 @@ A pull request is checked only for the entries it changes.
 2. The Collection is read over https within 20 seconds and 1 MiB, with at most 3
    redirects and none to an address that is not https. A store that does not
    answer is tried 3 times.
-3. It is valid STAC 1.1.0, and valid for every extension it names.
-4. It follows the [stac-opensensor](https://github.com/walkthru-earth/stac-opensensor)
+3. The document has at most 20,000 JSON values and 1,000 items in one list or object. The
+   largest known Collection has about 1,500 and 50. Its checks end within 20 seconds, and
+   those of the STAC schemas within 60. A document that is too large or too slow is
+   `invalid`, and the others are still checked.
+4. It is valid STAC 1.1.0, and valid for every extension it names.
+5. It follows the [stac-opensensor](https://github.com/walkthru-earth/stac-opensensor)
    profile.
-5. Its `id` is the file name.
-6. The address ends in `thing=<uuid>/collection.json`, and its `self`, `child` and
+6. Its `id` is the file name.
+7. The address ends in `thing=<uuid>/collection.json`, and its `self`, `child` and
    `item` links stay in that folder.
-7. The author may make the change, as above. A pull request that changes a file outside
+8. The author may make the change, as above. A pull request that changes a file outside
    `things/` fails unless its author is a maintainer.
-8. Its store follows the profile, see below. This runs only when steps 2 to 6 pass.
+9. Its store follows the profile, see [below](#the-check-of-the-store). This runs only when
+   steps 2 to 7 pass. It reads the newest 24 data files only, and a redirect to another
+   host is refused there.
 
 When the address is not in the store the Collection names, the check prints a note
 and a reviewer looks at it. It can be a custom domain or a copy.
 
-Eight Collections are read at a time and a run has 10 minutes for all of them. Those
-not read in time count as `unreachable` for that run. The order is another one each day,
-so slow stores do not take the time of the same others every day.
+Eight Things are checked at a time, and no read of a Collection goes on after the first 10
+minutes of a run. The checks of a Collection read just before that can add up to 80 seconds.
+A Thing whose Collection was not read in time counts as `unreachable` for that run. The order
+is another one each day, so slow stores do not take the time of the same others every day.
 
-Steps 3 and 4 run the scripts of stac-opensensor and its locked
+Steps 4 and 5 run the scripts of stac-opensensor and its locked
 stac-node-validator, at the commit in [spec.json](spec.json). Only the schemas of that
 commit and the copies in `schema/vendor/` are used, never one from the web, so the
 result does not change until the pin does.
 
 ### The check of the store
 
-Step 8 runs [opensensor-validator](https://github.com/walkthru-earth/opensensor-validator)
+Step 9 runs [opensensor-validator](https://github.com/walkthru-earth/opensensor-validator)
 at the commit in [spec.json](spec.json), with the packages of its own lock file. It reads
 the Catalogs and guides of the Thing, a listing when the store gives one, and its newest 24
 data files, each with its File Item and Parquet footer. Its
@@ -118,8 +127,11 @@ explains each rule id.
 | --- | --- | --- |
 | `OST-FIL-001` | The thumbnail that the Collection names is not in the store | A warning |
 | `OST-LNK-002` | A File Item is not linked by its month Catalog | A warning |
-| `OST-CRL-001` | A document or a file could not be read | `unreachable` |
-| `OST-CRL-002` | A limit stopped the check before its end | `unreachable` |
+| `OST-CRL-001` | A document or a file could not be read, such as by an HTTP 403, 429 or 500 | `unreachable` |
+| `OST-CRL-002`, `OST-CRL-008` | A limit stopped the check, or one file is beyond a limit | A warning, so a good store that grows stays listed |
+| `OST-CRL-009` | There is no data file that the check can find | A warning |
+| `OST-CRL-010`, `OST-CRL-011` | The check met a value or a file it cannot handle | `unreachable` |
+| `OST-PQT-015` | A file names another board template than the Collection | Not shown |
 | Any other with severity error | | `invalid` |
 | Any other with severity warning | | A warning |
 
@@ -127,11 +139,17 @@ A warning is shown and never marks a Thing. The table in `scripts/lib/store.mjs`
 
 - One Thing costs about 60 requests and 0.5 MB, measured on two Things with 24 files each
   in one month. Each file costs two requests and each further month three.
-- The check runs in a process of its own, for at most 60 seconds and 64 MiB of reads.
-  When it hangs, that process is stopped 5 seconds later and the Thing is `unreachable`.
-  When it crashes the Thing is `invalid`. The others go on.
-- It follows no redirect to another host, so the registered address must be on the host
-  that serves the files.
+- The daily check reads the newest files only. It covers about 6 hours of a Thing that
+  writes a file every 15 minutes, and an older file is not checked again.
+- The check runs in a process of its own. It starts no read after 60 seconds or 64 MiB, and
+  gives a warning then. A process that still runs after 90 seconds is stopped and the Thing is
+  `unreachable`. When it crashes the Thing is `invalid`. The others go on.
+- In the worst case one Thing takes 234 seconds. That is 64 for three tries to read the
+  Collection, 80 for its checks and 90 for its store. So at least 16 Things get every check in
+  the 10 minutes, eight at a time and two after each other. At about 15 seconds for one
+  Thing, as measured on two, about 320 fit.
+- A store whose turn comes after the 10 minutes is not checked in that run. Its Thing gets a
+  warning and stays `valid`, since its Collection was good.
 
 Run the same check yourself with Node.js 22 or newer and git.
 
@@ -204,8 +222,10 @@ them. Their check is the one above. CI does not run rashid.
 | npm registry | The packages of the scripts. Each run installs them with `npm ci` from the lock file | Runs stop until the packages come from somewhere else. The lock files name each one by hash |
 | Object stores | The data and the Collections. Each owner picks theirs. The store of Walkthru.Earth is on [Source Cooperative](https://source.coop) | The Things in that store become `unreachable` and the others stay. For the store of Walkthru.Earth, move the files, change the repository variables and the `collection` address of its entries. Another store also needs its own sign in step in `daily.yml` |
 | One Cloudflare Worker, free tier | Only the sign in of the form in `admin/` | The form stops. A pull request by hand still works, and so does the daily job |
+| One more Cloudflare Worker with D1 and Turnstile, free tier | The form for people who do not use GitHub, [docs/intake.md](docs/intake.md) | New registrations with that form stop, and the contacts are lost unless they were exported. Listed Things stay, and everything else works |
 
-There is no database and no server. The network page loads nothing from another
+The only database is the queue of the intake Worker. It holds the private contacts and
+nothing the network page needs. The network page loads nothing from another
 host, and the STAC schemas the check needs are in `schema/vendor/`.
 
 ## Set up the repository, once
@@ -321,6 +341,8 @@ R=walkthru-earth/opensensor-registry
    the variable `FORM_SIGN_IN` to `true`, and the network page links to it. Until then
    it links to [CONTRIBUTING.md](CONTRIBUTING.md).
 10. The store Catalogs if you want them, see [docs/store-catalogs.md](docs/store-catalogs.md).
+11. The intake form if you want it, with its own two environments, App and variables, see
+    [Owner setup](docs/intake.md#owner-setup-once).
 
 In a public repository GitHub turns scheduled workflows off after 60 days with no
 repository activity [6]. Open **Actions**, choose **Daily** and click **Enable

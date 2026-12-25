@@ -1,17 +1,20 @@
 // Runs offline after `npm run setup`. The good Collections are the examples of the pinned stac-opensensor commit, and
 // each broken case changes one thing in a copy of one of them.
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import childProcess, { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createServer } from 'node:http';
+import { pathToFileURL } from 'node:url';
 import { after, test } from 'node:test';
 import { adminErrors } from '../scripts/lib/admin.mjs';
 import YAML from 'yaml';
 import { build } from '../scripts/build.mjs';
-import { checkThing, checkThings, placeErrors, placeNotes, stacErrors } from '../scripts/lib/collection.mjs';
+import { CHECK_LIMITS, checkThing, checkThings, sizeError, stacErrors } from '../scripts/lib/collection.mjs';
+import { placeErrors, placeNotes } from '../scripts/lib/document.mjs';
 import { changedNames, parseEntry, readEntry } from '../scripts/lib/entry.mjs';
 import { factsOf, short } from '../scripts/lib/facts.mjs';
 import { fetchDocument } from '../scripts/lib/fetch.mjs';
@@ -19,7 +22,7 @@ import { GRACE_DAYS, carry, loadHistory, siteOf } from '../scripts/lib/history.m
 import { authorOf, ownershipErrors, pathErrors } from '../scripts/lib/ownership.mjs';
 import { buildIndex, indexText, renderPage } from '../scripts/lib/network.mjs';
 import { ROOT, loadSpec } from '../scripts/lib/spec.mjs';
-import { POLICY, checkStore, verdictOf } from '../scripts/lib/store.mjs';
+import { POLICY, STORE_LIMITS, checkStore, rulesOf, verdictOf } from '../scripts/lib/store.mjs';
 import { escapeHtml, printable } from '../scripts/lib/text.mjs';
 import { HOST_FILE, upload } from '../scripts/store-upload.mjs';
 
@@ -419,10 +422,121 @@ test('one hostile Collection does not stop the build of the others', async () =>
 });
 
 test('a throw while one Thing is read marks only that Thing', async () => {
-  const broken = { ...spec, get h3() { throw new Error('boom'); } };
+  // Its thread cannot start its checks.
+  const broken = { ...spec, folder: join(scratch, 'nowhere') };
   const result = await checkThing({ name: `${FIXED}.yaml`, id: FIXED, errors: [], ...parseEntry(yamlOf(FIXED)) }, broken, fast({ [urlOf(FIXED)]: example(FIXED) }));
   assert.deepEqual([result.status, result.collection], ['invalid', undefined]);
-  assert.match(result.errors[0], /cannot be read as a Thing, boom/);
+  assert.match(result.errors[0], /cannot be read as a Thing, .*nowhere/);
+});
+
+test('a document with far too many values is refused before any check runs', async () => {
+  const wide = (n) => changed(FIXED, (d) => { d.item_assets.data['table:columns'] = Array.from({ length: n }, () => ({})); });
+  const start = Date.now();
+  const { status, errors } = await check(FIXED, wide(300_000));
+  assert.deepEqual([status, errors], ['invalid', ['a list or an object of the document has more than 1000 items']]);
+  assert.ok(Date.now() - start < 2000);
+  const many = changed(FIXED, (d) => { d.extra = Array.from({ length: 30 }, () => Array(900).fill(0)); });
+  assert.deepEqual((await check(FIXED, many)).errors, ['the document has more than 20000 values']);
+  const keys = changed(FIXED, (d) => { d.extra = Object.fromEntries(Array.from({ length: 1001 }, (_, n) => [`k${n}`, 0])); });
+  assert.match((await check(FIXED, keys)).errors[0], /more than 1000 items/);
+  const deep = `${'['.repeat(400_000)}${']'.repeat(400_000)}`;
+  assert.equal((await check(FIXED, changed(FIXED, () => {}).replace('{', `{"extra":${deep},`))).status, 'invalid');
+  // Ten times more than any example has still passes.
+  for (const id of [FIXED, MOVING]) assert.equal(sizeError(JSON.parse(example(id)), { values: CHECK_LIMITS.values / 10, items: CHECK_LIMITS.items / 10 }), undefined);
+  assert.equal(sizeError([1, 2, [3]], { values: 5, items: 3 }), undefined);
+  assert.match(sizeError([1, 2, [3]], { values: 4, items: 3 }), /more than 4 values/);
+});
+
+// A stand in for the pinned checkout. thread runs in the thread of a Thing before its checks, and cli is the STAC validator.
+// Whatever does not end in a test ends by itself after some seconds, so a missing limit is a failure and never a hang.
+const standIn = ({ thread = '', cli = '' }) => {
+  const at = folder();
+  mkdirSync(join(at, 'scripts'));
+  mkdirSync(join(at, 'node_modules/stac-node-validator/bin'), { recursive: true });
+  symlinkSync(join(spec.folder, 'node_modules/h3-js'), join(at, 'node_modules/h3-js'));
+  for (const name of ['canonical', 'checks', 'portolan']) {
+    writeFileSync(join(at, `scripts/${name}.mjs`), `export * from ${JSON.stringify(pathToFileURL(join(spec.folder, `scripts/${name}.mjs`)).href)};\n`);
+  }
+  writeFileSync(join(at, 'scripts/canonical.mjs'), `import { writeFileSync } from 'node:fs';\nimport { workerData } from 'node:worker_threads';\n${thread}\n`, { flag: 'a' });
+  writeFileSync(join(at, 'node_modules/stac-node-validator/bin/cli.js'), cli);
+  return { ...spec, folder: at };
+};
+const entryOf = (id) => ({ name: `${id}.yaml`, id, errors: [], ...parseEntry(yamlOf(id)) });
+const both = { [urlOf(FIXED)]: example(FIXED), [urlOf(MOVING)]: example(MOVING) };
+
+test('a document whose check does not end marks only its own Thing, and the others are still read', { timeout: 60_000 }, async () => {
+  // Eight of them take every place, so the good Thing gets its turn only when they are stopped.
+  const ids = Array.from({ length: 8 }, (_, n) => `00000000-0000-4000-8000-00000000000${n}`);
+  const slow = standIn({ thread: `const end = Date.now() + 12_000; while (workerData.id !== '${FIXED}' && Date.now() < end);` });
+  const pages = { ...Object.fromEntries(ids.map((id) => [urlOf(id), changed(FIXED, (d) => { d.id = id; })])), [urlOf(FIXED)]: example(FIXED) };
+  const results = await checkThings([...ids, FIXED].map(entryOf), slow, fast(pages, { checkLimits: { ms: 5000 } }));
+  for (const result of results.slice(0, 8)) assert.deepEqual([result.status, result.errors], ['invalid', ['the checks of the document took longer than 5 seconds']]);
+  assert.deepEqual([results[8].status, results[8].errors], ['valid', []]);
+});
+
+test('a thread that takes too long is stopped and does not go on in the background', { timeout: 20_000 }, async () => {
+  const beat = join(folder(), 'beat');
+  const slow = standIn({ thread: `const end = Date.now() + 6000; while (Date.now() < end) writeFileSync(${JSON.stringify(beat)}, String(Date.now()));` });
+  const { status, errors } = await checkThing(entryOf(FIXED), slow, fast(both, { checkLimits: { ms: 2000 } }));
+  assert.deepEqual([status, errors], ['invalid', ['the checks of the document took longer than 2 seconds']]);
+  const last = readFileSync(beat, 'utf8');
+  await new Promise((done) => { setTimeout(done, 300); });
+  assert.equal(readFileSync(beat, 'utf8'), last);
+});
+
+test('a thread that uses too much memory marks only its own Thing', { timeout: 60_000 }, async () => {
+  // 800 MB, more than the limit of the thread and less than Node.js allows without one.
+  const large = standIn({ thread: `const held = []; if (workerData.id === '${FIXED}') while (held.length < 100) held.push(Array(1e6).fill(0.5));` });
+  const [bad, good] = await checkThings([FIXED, MOVING].map(entryOf), large, fast(both));
+  assert.deepEqual([bad.status, good.status, good.errors], ['invalid', 'valid', []]);
+  assert.match(bad.errors.join(), /cannot be read as a Thing, .*memory limit/);
+});
+
+test('a thread that ends with no answer marks only its own Thing', { timeout: 20_000 }, async () => {
+  const silent = standIn({ thread: `if (workerData.id === '${FIXED}') process.exit(0);` });
+  const [bad, good] = await checkThings([FIXED, MOVING].map(entryOf), silent, fast(both, { checkLimits: { ms: 5000 } }));
+  assert.deepEqual([bad.status, bad.errors], ['invalid', ['the document cannot be read as a Thing, its check ended with no answer']]);
+  assert.deepEqual([good.status, good.errors], ['valid', []]);
+});
+
+test('a STAC validator that does not answer and ignores SIGTERM is killed, and its Thing is marked', { timeout: 20_000 }, async () => {
+  const pid = join(folder(), 'pid');
+  const deaf = standIn({ cli: `process.on('SIGTERM', () => {}); require('node:fs').writeFileSync(${JSON.stringify(pid)}, String(process.pid)); setTimeout(() => {}, 8000);` });
+  const start = Date.now();
+  const { status, errors } = await checkThing(entryOf(FIXED), deaf, fast(both, { checkLimits: { stacMs: 2000 } }));
+  assert.ok(Date.now() - start < 7000);
+  assert.equal(status, 'invalid');
+  assert.match(errors.join(), /^stac-node-validator, /);
+  assert.throws(() => process.kill(Number(readFileSync(pid, 'utf8')), 0), { code: 'ESRCH' });
+});
+
+test('without other limits a thread has 20 seconds and the STAC validator has 60', async (t) => {
+  const timers = t.mock.method(globalThis, 'setTimeout');
+  const children = t.mock.method(childProcess, 'execFile');
+  // Gives the replaced function to the modules that import it by name.
+  syncBuiltinESMExports();
+  try {
+    assert.equal((await checkThing(entryOf(FIXED), standIn({}), fast(both))).status, 'valid');
+    // The build checks the network Catalog with this call.
+    assert.deepEqual(await stacErrors({}, standIn({})), []);
+  } finally {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  }
+  assert.deepEqual(timers.mock.calls.map((c) => c.arguments[1]), [20_000]);
+  assert.deepEqual(children.mock.calls.map((c) => [c.arguments[2].timeout, c.arguments[2].killSignal]), [[60_000, 'SIGKILL'], [60_000, 'SIGKILL']]);
+});
+
+test('a document both validators accept and the index cannot show marks only its own Thing', async () => {
+  const body = changed(FIXED, (d) => { d.updated = d.updated.replace(/(\.\d+)?Z$/, (end) => `${end.length > 1 ? end.slice(0, -1) : '.'}${'0'.repeat(500)}Z`); });
+  const doc = JSON.parse(body);
+  assert.deepEqual(spec.checks.validateDocument('collection.json', doc, spec.checks.loadRegistries()).errors, []);
+  assert.deepEqual(await stacErrors(doc, spec), []);
+  const things = folder({ [`${FIXED}.yaml`]: yamlOf(FIXED), [`${MOVING}.yaml`]: yamlOf(MOVING) });
+  const { things: [bad, good] } = await build({ things, out: join(scratch, 'refused'), admin: join(scratch, 'none'), now: day(0),
+    options: fast({ ...both, [urlOf(FIXED)]: body }) });
+  assert.deepEqual([bad.status, bad.errors], ['invalid', ['the document cannot be read as a Thing, updated cannot be used']]);
+  assert.deepEqual([good.status, good.errors], ['valid', []]);
 });
 
 test('the STAC validator cannot be sent to an address a document names', async () => {
@@ -499,9 +613,33 @@ test('the jobs that can sign in run no package and no check, and the settings th
   assert.equal(jobs.build.permissions['id-token'], undefined);
   assert.equal(jobs.build.environment, undefined);
   for (const name of ['store', 'deploy']) assert.doesNotMatch(JSON.stringify(jobs[name]), /npm |npx |build\.mjs|validate\.mjs|store-catalog\.mjs|scripts\/lib|validator/);
-  // The setup fetches and installs the pinned validator, so only the build job runs it.
+  // The setup fetches and installs the pinned validator, so only a job that cannot sign in runs it.
   assert.match(JSON.stringify(jobs.build), /npm run setup/);
   assert.deepEqual(Object.keys(jobs).filter((name) => jobs[name].environment === 'catalog'), ['store']);
+  // Each job that can sign in. It installs nothing, checks out only this repository and runs only the named scripts.
+  const scripts = {
+    store: ['scripts/store-upload.mjs'], deploy: [], 'intake-read': ['scripts/intake.mjs read'], 'intake-publish': ['scripts/intake.mjs publish'],
+  };
+  assert.deepEqual(Object.keys(jobs).filter((name) => jobs[name].permissions['id-token'] || jobs[name].environment), Object.keys(scripts));
+  for (const [name, wanted] of Object.entries(scripts)) {
+    const { steps } = jobs[name];
+    const runs = steps.flatMap(({ run }) => run ?? []).join('\n');
+    assert.deepEqual([...runs.matchAll(/\bnode (scripts\/intake\.mjs \S+|\S+)/g)].map((m) => m[1]), wanted, name);
+    assert.doesNotMatch(runs, /\b(npm|npx|pnpm|yarn|corepack|pip|pipx|uv|pixi|apt|apt-get|brew|curl|wget|gh|git|docker)\b/, name);
+    for (const { uses = '', with: input } of steps) {
+      assert.doesNotMatch(uses, /^(actions\/(setup-|cache)|\.|docker:)/, name);
+      if (uses.startsWith('actions/checkout@')) assert.deepEqual(input, { 'persist-credentials': false }, name);
+    }
+  }
+  // What the two intake jobs load. The parts that read a Collection are not there, and check loads its own later.
+  const loads = (path) => [...read(path).matchAll(/^import [^;]*?'([^']+)';/gms)].map((m) => m[1]).filter((from) => !from.startsWith('node:'));
+  assert.deepEqual(loads('scripts/intake.mjs'), ['./lib/intake.mjs', './lib/spec.mjs', './lib/text.mjs']);
+  assert.deepEqual(loads('scripts/lib/intake.mjs'), ['./entry-reader.mjs', './text.mjs']);
+  assert.deepEqual(loads('scripts/lib/entry-reader.mjs'), ['./spec.mjs']);
+  assert.deepEqual([loads('scripts/lib/spec.mjs'), loads('scripts/lib/text.mjs')], [[], []]);
+  for (const name of ['intake', 'entry-reader']) assert.doesNotMatch(read(`scripts/lib/${name}.mjs`), /import\(/);
+  assert.equal(read('scripts/intake.mjs').split('import(').length, 3);
+  assert.match(read('scripts/intake.mjs'), /if \(command === 'check'\) \{\n[^\n]*import\('\.\/lib\/intake-check\.mjs'\), import\('\.\/lib\/spec\.mjs'\)/);
   assert.ok(YAML.parse(read('.github/workflows/validate.yml')).on.pull_request.types.includes('edited'));
   // The last rule that matches a path wins, and one without an owner frees it.
   assert.deepEqual(read('.github/CODEOWNERS').split('\n').filter((l) => l && !l.startsWith('#')).map((l) => l.split(/\s+/).filter(Boolean)),
@@ -513,10 +651,14 @@ const storeOf = (id) => `https://data.example.org/net/thing=${id}/collection.jso
 const withStore = (id, store) => checkThing({ name: `${id}.yaml`, id, errors: [], entry: { collection: storeOf(id), contact: 'octocat' } }, spec,
   fast({ [storeOf(id)]: example(id) }, { store }));
 
-test('the table of rules names rules the pinned validator has, and both pins name the same profile', async () => {
-  const { RULES } = await import(join(spec.validator, 'src/index.mjs'));
-  assert.deepEqual(POLICY, { 'OST-FIL-001': 'warning', 'OST-LNK-002': 'warning', 'OST-CRL-001': 'unreachable', 'OST-CRL-002': 'unreachable' });
+test('the table of rules fits the pinned validator, and both pins name the same profile', async () => {
+  const { INCOMPLETE, RULES } = await import(join(spec.validator, 'src/core/rules.mjs'));
+  assert.deepEqual(POLICY, {
+    'OST-FIL-001': 'warning', 'OST-LNK-002': 'warning', 'OST-CRL-001': 'unreachable', 'OST-CRL-002': 'warning', 'OST-CRL-008': 'warning',
+    'OST-CRL-009': 'warning', 'OST-CRL-010': 'unreachable', 'OST-CRL-011': 'unreachable', 'OST-PQT-015': 'info',
+  });
   for (const rule of Object.keys(POLICY)) assert.ok(RULES.has(rule), rule);
+  for (const rule of INCOMPLETE) assert.ok(Object.hasOwn(POLICY, rule), `${rule} says that a run is not complete and has no line in POLICY`);
   assert.match(RULES.get('OST-FIL-001').title, /thumbnail/);
   assert.match(RULES.get('OST-LNK-002').title, /not linked by its month Catalog/);
   assert.equal(JSON.parse(readFileSync(join(spec.validator, 'spec.json'), 'utf8')).commit, spec.commit);
@@ -529,7 +671,10 @@ for (const [what, findings, status, errors, warnings] of [
   ['another broken rule', [finding('OST-ITM-005')], 'invalid', ['OST-ITM-005'], []],
   ['another broken rule beside them', [finding('OST-LNK-002'), finding('OST-PQT-001')], 'invalid', ['OST-PQT-001'], ['OST-LNK-002']],
   ['a file that could not be read', [finding('OST-CRL-001')], 'unreachable', ['OST-CRL-001'], []],
-  ['a limit that was met', [finding('OST-CRL-002', { severity: 'warning' })], 'unreachable', ['OST-CRL-002'], []],
+  ['a limit that was met', [finding('OST-CRL-002', { severity: 'warning' }), finding('OST-CRL-008', { severity: 'warning' })], 'valid', [], ['OST-CRL-002', 'OST-CRL-008']],
+  ['no data file', [finding('OST-CRL-009')], 'valid', [], ['OST-CRL-009']],
+  ['a limit that was met and a failed read', [finding('OST-CRL-002', { severity: 'warning' }), finding('OST-CRL-001')], 'unreachable', ['OST-CRL-001'], ['OST-CRL-002']],
+  ['a value that stops a check', [finding('OST-CRL-010')], 'unreachable', ['OST-CRL-010'], []],
   ['a broken rule and a failed read', [finding('OST-CRL-001'), finding('OST-ITM-001')], 'invalid', ['OST-ITM-001', 'OST-CRL-001'], []],
   ['a warning and an info', [finding('OST-SER-001', { severity: 'warning' }), finding('OST-CRL-003', { severity: 'info' })], 'valid', [], ['OST-SER-001']],
 ]) {
@@ -566,25 +711,169 @@ test('the pinned validator runs in a process of its own and gives a verdict', as
   assert.equal(noData.status, 'invalid');
   assert.match(noData.errors[0], /^OST-PAR-001 /);
   assert.equal((await checkStore(folder(), spec)).status, 'unreachable');
-  assert.match((await checkStore(store, spec, { deadline: Date.now() - 1 })).errors[0], /time for this run was used up/);
+  // Our own time is used up, and the Collection was good.
+  const late = await checkStore(store, spec, { deadline: Date.now() - 1 });
+  assert.deepEqual([late.status, late.errors, late.warnings.length], ['valid', [], 1]);
+  // Our own limit cuts the read short.
+  const cut = await checkStore(join(store, thing), spec, { limits: { totalBytes: 1 } });
+  assert.deepEqual([cut.status, cut.errors], ['valid', []]);
+  assert.match(cut.warnings.join('\n'), /^OST-CRL-002 /m);
 });
 
+test('a store that answers 403, 429 or 503 to any one read, or to all, is never invalid', { timeout: 60_000 }, async () => {
+  const { EntryError, RULES, validate } = await import(join(spec.validator, 'src/index.mjs'));
+  const root = join(spec.validator, 'test/fixtures/store');
+  const thing = readdirSync(root).filter((name) => name.startsWith('thing=')).sort().at(-1);
+  // The Collection names this address too, so the validator also asks for a listing.
+  const bucket = 'https://data.example.org/walkthru-earth';
+  const base = `${bucket}/opensensor-space/dev/`;
+  const bytesOf = (path) => (path.endsWith('.parquet') ? readFileSync(join(root, path))
+    : Buffer.from(readFileSync(join(root, path), 'utf8').replaceAll('https://data.source.coop', 'https://data.example.org')));
+  const names = readdirSync(join(root, thing), { recursive: true }).map((name) => `${thing}/${name}`).filter((path) => lstatSync(join(root, path)).isFile());
+  const listing = `<ListBucketResult><IsTruncated>false</IsTruncated>${names.map((path) => `<Contents><Key>opensensor-space/dev/${path}</Key><Size>${bytesOf(path).length}</Size></Contents>`).join('')}</ListBucketResult>`;
+  // busy says for each path whether the store has too much to do.
+  const run = async (status, busy) => {
+    const asked = [];
+    const fetcher = async (url, { headers }) => {
+      const path = url.startsWith(`${bucket}?`) ? 'listing' : url.slice(base.length);
+      if (!asked.includes(path)) asked.push(path);
+      if (busy(path)) return new Response('busy', { status });
+      if (path === 'listing') return new Response(listing);
+      if (!existsSync(join(root, path))) return new Response('', { status: 404 });
+      const bytes = bytesOf(path);
+      const last = Number(/^bytes=-(\d+)$/.exec(headers.range ?? '')?.[1]);
+      if (!last) return new Response(bytes);
+      const from = Math.max(0, bytes.length - last);
+      return new Response(bytes.subarray(from), { status: 206, headers: { 'content-range': `bytes ${from}-${bytes.length - 1}/${bytes.length}` } });
+    };
+    try {
+      return { asked, ...verdictOf(rulesOf(await validate(`${base}${thing}/collection.json`, { fetcher, limits: { waitMs: 1 } }), RULES)) };
+    } catch (e) {
+      // checkStore calls this unreachable, as for a folder with nothing in it.
+      assert.ok(e instanceof EntryError);
+      return { asked, status: 'unreachable', errors: [e.message] };
+    }
+  };
+  const good = await run(200, () => false);
+  assert.deepEqual([good.status, good.errors], ['valid', []]);
+  // The files are a part of a real store. Only a run that used the listing can say so.
+  assert.deepEqual(good.warnings.map((line) => line.split(' ')[0]), ['OST-COL-006']);
+  assert.ok(good.asked.length > 10 && good.asked.includes('listing'));
+  for (const status of [403, 429, 503]) {
+    assert.equal((await run(status, () => true)).status, 'unreachable');
+    for (const path of good.asked) {
+      // A store may refuse a listing with 403. Then the links lead to the files.
+      const wanted = path === 'listing' && status === 403 ? 'valid' : 'unreachable';
+      assert.equal((await run(status, (p) => p === path)).status, wanted, `${status} ${path}`);
+    }
+  }
+});
+
+test('a rule with more findings than a report holds has its whole count', () => {
+  const findings = Array.from({ length: 1000 }, (_, n) => finding('OST-LNK-002', { path: `${n}` }));
+  const [rule, ...others] = rulesOf({ findings, summary: { by_rule: { 'OST-LNK-002': 4321 } } }, new Map([['OST-LNK-002', { title: 'T' }]]));
+  assert.deepEqual([rule.count, rule.path, others], [4321, '0', []]);
+});
+
+// A stand in for the pinned validator, run by the real process of checkStore. Whatever does not end in a test ends by
+// itself after some seconds and then passes, so a missing limit is a failure and never a hang.
+const fakeValidator = (code) => {
+  const at = folder();
+  mkdirSync(join(at, 'src'));
+  writeFileSync(join(at, 'package.json'), '{"type":"module"}');
+  writeFileSync(join(at, 'src/index.mjs'), `export class EntryError extends Error {}
+export const RULES = new Map();
+export const validate = async () => { ${code}; return { findings: [], summary: { by_rule: {} } }; };`);
+  return { ...spec, validator: at };
+};
 for (const [what, code, status, wanted] of [
-  ['throws', 'throw new Error("evil")', 'invalid', /stopped with 1/],
-  ['hangs', 'for (;;);', 'unreachable', /took too long/],
-  ['fills the memory', 'const all = []; for (;;) all.push(new Array(1e6).fill(Math.random()));', 'invalid', /stopped with/],
-  ['prints without end', 'process.stdout.write("x".repeat(3e6));', 'invalid', /stopped with ERR_CHILD_PROCESS_STDIO_MAXBUFFER/],
-  ['prints no report', 'console.log("hello");', 'invalid', /gave no report/],
+  ['throws', 'throw new Error("evil")', 'invalid', /failed on this Thing, evil/],
+  ['ends its process', 'process.exit(3)', 'invalid', /stopped with 3/],
+  ['cannot read the store', 'throw new EntryError("no answer")', 'unreachable', /could not start, no answer/],
+  ['hangs', 'const end = Date.now() + 8000; while (Date.now() < end)', 'unreachable', /took too long/],
+  ['fills the memory', 'const all = []; while (all.length < 100) all.push(new Array(1e6).fill(0.5))', 'invalid', /stopped with/],
+  ['prints without end', 'process.stdout.write("x".repeat(3e6))', 'invalid', /stopped with ERR_CHILD_PROCESS_STDIO_MAXBUFFER/],
+  ['prints no report', 'process.stdout.write("hello")', 'invalid', /gave no report/],
 ]) {
-  test(`a check of a store that ${what} marks only its Thing`, async () => {
-    const script = join(folder({ 'x.mjs': code }), 'x.mjs');
+  test(`a check of a store that ${what} marks only its Thing`, { timeout: 30_000 }, async () => {
+    const broken = fakeValidator(code);
     const entries = [FIXED, MOVING].map((id) => ({ name: `${id}.yaml`, id, errors: [], entry: { collection: storeOf(id), contact: 'octocat' } }));
-    const store = (url, ...rest) => (url === storeOf(FIXED) ? checkStore(url, spec, { script, limits: what === 'hangs' ? { totalMs: 1 } : {} }) : goodStore(url, ...rest));
+    const limits = what === 'hangs' ? { totalMs: 1000, graceMs: 1000 } : {};
+    const store = (url) => checkStore(url, url === storeOf(FIXED) ? broken : fakeValidator(''), { limits });
     const [bad, good] = await checkThings(entries, spec, fast(Object.fromEntries([FIXED, MOVING].map((id) => [storeOf(id), example(id)])), { store }));
-    assert.deepEqual([bad.status, good.status], [status, 'valid']);
+    assert.deepEqual([bad.status, bad.facts, good.status, good.errors], [status, undefined, 'valid', []]);
     assert.match(bad.errors.join(), wanted);
   });
 }
+
+test('a store check that throws in this process marks only its Thing', async () => {
+  const store = async (url) => { if (url === storeOf(FIXED)) throw new Error('evil'); return goodStore(); };
+  assert.equal((await withStore(MOVING, store)).status, 'valid');
+  const bad = await withStore(FIXED, store);
+  assert.deepEqual([bad.status, bad.errors], ['invalid', ['the document cannot be read as a Thing, evil']]);
+});
+
+test('the process of a store check gets no variable but PATH, and a slow store can end by itself before it is killed', async (t) => {
+  const { LIMITS } = await import(join(spec.validator, 'src/index.mjs'));
+  const { totalMs, graceMs } = STORE_LIMITS;
+  // The last read starts just before totalMs and can take requestMs.
+  assert.ok(graceMs >= LIMITS.requestMs + 5000);
+  const children = t.mock.method(childProcess, 'execFile');
+  syncBuiltinESMExports();
+  try {
+    assert.equal((await checkStore(storeOf(FIXED), fakeValidator(''))).status, 'valid');
+  } finally {
+    children.mock.restore();
+    syncBuiltinESMExports();
+  }
+  const [, args, { timeout, killSignal, env }] = children.mock.calls[0].arguments;
+  assert.deepEqual([timeout, killSignal, env], [totalMs + graceMs, 'SIGKILL', { PATH: process.env.PATH }]);
+  assert.equal(JSON.parse(args.at(-1)).maxFiles, 24);
+});
+
+test('each workflow has no permission at the top, pins its actions and keeps no credential after a checkout', () => {
+  for (const name of readdirSync(join(ROOT, '.github/workflows'))) {
+    const text = readFileSync(join(ROOT, '.github/workflows', name), 'utf8');
+    const { permissions, jobs, on: events } = YAML.parse(text);
+    assert.deepEqual(permissions, {}, name);
+    assert.ok(!Object.hasOwn(events, 'pull_request_target'), name);
+    assert.equal(Object.hasOwn(events, 'schedule'), name === 'daily.yml', name);
+    for (const line of text.split('\n').filter((l) => /^\s*(- )?uses:/.test(l))) assert.match(line, /@[0-9a-f]{40} # v\d+\.\d+\.\d+$/, name);
+    for (const { steps } of Object.values(jobs)) {
+      for (const { uses, with: input } of steps) if (uses?.startsWith('actions/checkout@')) assert.equal(input['persist-credentials'], false, name);
+    }
+  }
+});
+
+test('no backup and no key is in the repository, and git ignores one that is put here', () => {
+  const git = (...args) => spawnSync('git', args, { cwd: ROOT, encoding: 'utf8' });
+  const { status, stdout } = git('ls-files', '-z');
+  assert.equal(status, 0);
+  const names = ['intake/intake-backup.sql', 'intake/x.sql', 'backup.sqlite', 'key.pem', 'intake/key.pem', 'app.private-key.pem', 'intake/x.key', 'intake/x.p8', 'intake/.dev.vars', 'intake/.dev.vars.production', '.env', 'intake/.env.local'];
+  const secret = /(\.(sql|sqlite3?|db|dump|pem|key|p8|p12|pfx)|(^|\/)\.(env|dev\.vars)(\.[^/]*)?)$/;
+  for (const name of names) {
+    assert.match(name, secret);
+    assert.equal(git('check-ignore', '--no-index', '-q', name).status, 0, name);
+  }
+  assert.deepEqual(stdout.split('\0').filter((path) => secret.test(path)), ['intake/schema.sql']);
+  assert.equal(git('check-ignore', '--no-index', '-q', 'intake/schema.sql').status, 1);
+  // The commands in the docs write a backup and read a key outside of any repository.
+  const docs = readFileSync(join(ROOT, 'docs/intake.md'), 'utf8');
+  const paths = [...docs.matchAll(/--output (\S+)|< (\S*\.pem\S*)|\brm (\S+)/g)].map((m) => m[1] ?? m[2] ?? m[3]);
+  assert.ok(paths.length >= 3);
+  for (const path of paths) assert.match(path, /^"\$HOME\//);
+});
+
+test('the store plan is kept out of the checkout and uploaded from where it was put', () => {
+  const { jobs } = YAML.parse(readFileSync(join(ROOT, '.github/workflows/daily.yml'), 'utf8'));
+  const downloads = Object.values(jobs).flatMap(({ steps }) => steps).filter((s) => s.uses?.startsWith('actions/download-artifact@'));
+  assert.deepEqual(downloads.map((s) => s.with), ['store-plan', 'intake-queue', 'intake-result']
+    .map((name) => ({ name, path: `\${{ runner.temp }}/${name}` })), 'nothing is downloaded into the checkout');
+  const { steps } = jobs.store;
+  assert.ok(steps.includes(downloads[0]));
+  const uploads = steps.filter((s) => s.run?.includes('store-upload.mjs')).map((s) => s.run.trim());
+  assert.deepEqual(uploads, ['node scripts/store-upload.mjs "${RUNNER_TEMP}/store-plan" "${STORE_URL}"']);
+});
 
 const STORE = 'https://store.example/bucket/net';
 const planned = (change = () => {}) => {
