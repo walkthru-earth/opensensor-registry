@@ -261,7 +261,8 @@ R=walkthru-earth/opensensor-registry
        {"type": "pull_request", "parameters": {
          "required_approving_review_count": 1, "require_code_owner_review": true,
          "dismiss_stale_reviews_on_push": true, "require_last_push_approval": true,
-         "required_review_thread_resolution": false}},
+         "required_review_thread_resolution": false,
+         "require_extra_approval_for_unattributed_changes": true}},
        {"type": "required_status_checks", "parameters": {
          "strict_required_status_checks_policy": false,
          "required_status_checks": [{"context": "Entries", "integration_id": 15368}]}}
@@ -273,19 +274,24 @@ R=walkthru-earth/opensensor-registry
 
    The last call must give an empty list. **The review of code owners is not optional.**
    GitHub takes the file of the check from the pull request itself, so the check alone
-   cannot protect the workflows, the scripts or the form.
-8. **Make the membership of each maintainer public.** The check takes members of the
-   organization as maintainers, from `author_association` in the event of the pull request.
-   A member whose membership is private can appear there as `CONTRIBUTOR` and is then
-   refused, the owner too. Each maintainer runs this for themselves, since nobody can do it
-   for another [7].
+   cannot protect the workflows, the scripts or the form. A bypass of the ruleset also
+   skips the required check `Entries`, so read the result of the check before a bypass.
+
+   Keep `require_extra_approval_for_unattributed_changes` set to `true`. A pull request
+   that Copilot opens without attribution to a person then needs one approval more than
+   the count above [5].
+8. Members of the organization are maintainers for the check. The pull request event
+   names a person `MEMBER` only when the membership is public, so the membership of each
+   maintainer must be public. Each member runs this call for their own login [7].
 
    ```sh
    gh api -X PUT orgs/walkthru-earth/public_members/<login>
    ```
 
-   Then test it with one pull request that changes a file outside `things/`. `Entries` must
-   pass. A run that failed before keeps its old event, so close and open its pull request.
+   After a change of a membership, a re-run of the check is not enough, since a re-run
+   uses the old event. Close and reopen the pull request, or push a commit, to get a
+   new event. Test it with one pull request that changes a file outside `things/`, where
+   `Entries` must pass.
 9. The form, see "Owner setup" in [docs/cms.md](docs/cms.md). When its sign in works, set
    the variable `FORM_SIGN_IN` to `true`, and the network page links to it. Until then
    it links to [CONTRIBUTING.md](CONTRIBUTING.md).
@@ -303,7 +309,8 @@ Sources.
 3. <https://docs.github.com/en/rest/deployments/environments> and
    <https://docs.github.com/en/rest/deployments/branch-policies>
 4. <https://docs.github.com/en/rest/pages/pages>
-5. <https://docs.github.com/en/rest/repos/rules>
+5. <https://docs.github.com/en/rest/repos/rules> and
+   <https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/available-rules-for-rulesets>
 6. <https://docs.github.com/en/actions/how-tos/manage-workflow-runs/disable-and-enable-workflows>
 7. <https://docs.github.com/en/rest/orgs/members#set-public-organization-membership-for-the-authenticated-user>
 
