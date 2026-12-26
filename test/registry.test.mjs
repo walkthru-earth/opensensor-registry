@@ -679,8 +679,8 @@ test('a store that gives no answer in its own time is unreachable, and one that 
   const limits = { bytes: 1000, ms: 50, redirects: 3 };
   try {
     for (const fetcher of [hang, halfway, busy]) assert.equal((await one({ fetcher, limits, budgetMs: 10_000 })).status, 'unreachable');
-    // Cut off in the first try, between two tries, and before any try.
-    for (const options of [{ fetcher: hang, budgetMs: 100 }, { fetcher: halfway, budgetMs: 100 }, { fetcher: busy, budgetMs: 100, waitMs: 200 }, { fetcher: slowly, budgetMs: 150 }, { fetcher: hang, budgetMs: 0 }]) {
+    // Cut off in the first try, in the only try as in the intake, between two tries, and before any try.
+    for (const options of [{ fetcher: hang, budgetMs: 100, tries: 1 }, { fetcher: halfway, budgetMs: 100, tries: 1 }, { fetcher: hang, budgetMs: 100 }, { fetcher: halfway, budgetMs: 100 }, { fetcher: busy, budgetMs: 100, waitMs: 200 }, { fetcher: slowly, budgetMs: 150 }, { fetcher: hang, budgetMs: 0 }]) {
       const { status, errors } = await one(options);
       assert.deepEqual([status, errors.length], ['unread', 1]);
       assert.match(errors[0], /not read, the time for this run was used up/);
@@ -745,7 +745,7 @@ test('a last index with other values cannot give a status, a date or an old addr
   const failing = { status: 'invalid', invalid_since: day(0), last_checked: day(1) };
   assert.deepEqual([(await next(failing)).index.things[0].stale, (await next({ ...failing, stale: 'x' })).index.things[0].stale], [true, true]);
   for (const change of [
-    { status: 'listed' }, { status: ['valid'] }, { status: 'unread' }, { status: null }, { status: '<script>' },
+    { status: 'listed' }, { status: 'listed', listed_since: day(0) }, { status: '<b>', '<b>_since': day(0) }, { status: ['valid'] }, { status: 'unread' }, { status: null }, { status: '<script>' },
     { last_checked: day(9) }, { last_checked: 7 }, { last_checked: null }, { last_checked: 'soon' }, { last_checked: [day(0)] },
     { collection: urlOf(MOVING) }, { title: '' }, { title: null }, { bbox: 'x' }, { mobility: '<b>' },
     { ...failing, invalid_since: null }, { ...failing, invalid_since: day(9) }, { ...failing, invalid_since: day(2) }, { ...failing, status: 'unreachable' },
