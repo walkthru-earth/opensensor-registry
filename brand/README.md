@@ -10,3 +10,4 @@ from, as the license asks.
 | `logo.png`, `logo.webp`, `favicon.png`, `favicon.ico`, `apple-touch-icon.png` | The peacock, all rights reserved |
 | `walkthru-earth.svg` | The arrow, all rights reserved |
 | `quicksand.woff2` | SIL Open Font License 1.1, see `quicksand.LICENSE.txt` |
+| `cairo.woff2` | SIL Open Font License 1.1, see `cairo.LICENSE.txt` |
