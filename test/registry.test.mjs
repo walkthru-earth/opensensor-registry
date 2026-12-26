@@ -315,12 +315,12 @@ test('the address and the links of a Collection belong together', () => {
   assert.equal(errors(doc({ rel: 'self', href: urlOf(FIXED) }, { rel: 'root', href: '../catalog.json' })), 0);
   assert.equal(errors(doc(), 'https://store.example/net/collection.json'), 1);
   assert.equal(errors(doc(), urlOf(MOVING)), 1);
-  for (const href of ['https://real.example/net/thing=x/collection.json', '../other/catalog.json', './%2e%2e/x.json', 'https://store.example.evil/net/x']) {
+  for (const href of ['https://real.example/net/thing=x/collection.json', '../other/catalog.json', './%2e%2e/x.json', 'https://store.example.evil/net/x', `../thing=${FIXED}-copy/catalog.json`]) {
     for (const rel of ['self', 'child', 'item']) assert.equal(errors(doc({ rel, href })), 1, `${rel} ${href}`);
   }
 });
 
-test('an address outside the store the Collection names gets a note', () => {
+test('an address outside the store the Collection names gets a note', async () => {
   const notes = (id, url) => placeNotes(id, url, JSON.parse(example(id))).length;
   const AZURE = 'b4d9e2a7-5c31-4f08-9e6a-1a7c3f2d8e54';
   assert.equal(notes(FIXED, `https://data.source.coop/walkthru-earth/opensensor-space/thing=${FIXED}/collection.json`), 0);
@@ -328,6 +328,10 @@ test('an address outside the store the Collection names gets a note', () => {
   assert.equal(notes(AZURE, `https://ridgeairdata.blob.core.windows.net/opensensor/thing=${AZURE}/collection.json`), 0);
   assert.equal(notes(FIXED, `https://copy.example/walkthru-earth/opensensor-space/thing=${FIXED}/collection.json`), 1);
   assert.equal(notes(FIXED, `https://data.source.coop/mallory/opensensor-space/thing=${FIXED}/collection.json`), 1);
+  // The check of a Thing hands the note on.
+  const checked = await check(FIXED, example(FIXED));
+  assert.equal(checked.status, 'valid');
+  assert.match(checked.notes.join(), /the address is on store\.example/);
 });
 
 const HOSTILE = ['<script>alert(1)</script>', '"><img src=x onerror=alert(1)>', "' onmouseover='alert(1)", '&lt;script&gt;', '</td></table><script>', 'javascript:alert(1)'];
@@ -482,12 +486,24 @@ test('a document whose check does not end marks only its own Thing, and the othe
 
 test('a thread that takes too long is stopped and does not go on in the background', { timeout: 20_000 }, async () => {
   const beat = join(folder(), 'beat');
-  const slow = standIn({ thread: `const end = Date.now() + 6000; while (Date.now() < end) writeFileSync(${JSON.stringify(beat)}, String(Date.now()));` });
+  const ran = join(folder(), 'ran');
+  const slow = standIn({ thread: `const end = Date.now() + 6000; while (Date.now() < end) writeFileSync(${JSON.stringify(beat)}, String(Date.now()));`, cli: `require('node:fs').writeFileSync(${JSON.stringify(ran)}, 'x');` });
   const { status, errors } = await checkThing(entryOf(FIXED), slow, fast(both, { checkLimits: { ms: 2000 } }));
   assert.deepEqual([status, errors], ['invalid', ['the checks of the document took longer than 2 seconds']]);
   const last = readFileSync(beat, 'utf8');
   await new Promise((done) => { setTimeout(done, 300); });
   assert.equal(readFileSync(beat, 'utf8'), last);
+  // Its document is not handed to the STAC validator either.
+  assert.equal(existsSync(ran), false);
+});
+
+test('the tests run a check that threw again the next time', async () => {
+  // A thread cannot load its checks from a folder that is not there.
+  const own = { ...spec, folder: join(folder(), 'none') };
+  const once = () => checkOnce(FIXED, urlOf(FIXED), JSON.parse(example(FIXED)), own, CHECK_LIMITS);
+  await assert.rejects(once());
+  own.folder = spec.folder;
+  assert.deepEqual((await once()).errors, []);
 });
 
 test('a thread that uses too much memory marks only its own Thing', { timeout: 60_000 }, async () => {
