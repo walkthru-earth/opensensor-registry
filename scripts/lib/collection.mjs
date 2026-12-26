@@ -94,7 +94,7 @@ const storeOf = async (store, url, spec, options, collection) => {
   try {
     return await store(url, spec, { deadline: options?.deadline, thumbnail: collection.assets?.thumbnail?.href });
   } catch (e) {
-    return notChecked(e.message);
+    return notChecked(e.message, true);
   }
 };
 
@@ -120,14 +120,14 @@ const readThing = async ({ name, id, entry, errors }, spec, options) => {
   // The deeper check of the store, its File Items and Parquet files. The pull request check and the daily build use it.
   // It has its own process and time limit. options.store is false in the intake, and a stand in in most tests.
   const store = options?.store ?? checkStore;
-  const { status, errors: broken, warnings, complete } = store ? await storeOf(store, entry.collection, spec, options, collection) : { status: 'valid', errors: [], warnings: [] };
-  const checked = { ...result, status, errors: broken, warnings, storeChecked: complete === true };
+  const { status, errors: broken, warnings, complete, read, missed } = store ? await storeOf(store, entry.collection, spec, options, collection) : { status: 'valid', errors: [], warnings: [] };
+  const checked = { ...result, status, errors: broken, warnings, storeChecked: complete === true, storeRead: read === true, storeMissed: missed === true };
   return status === 'valid' ? { ...checked, collection, facts, notes } : checked;
 };
 
 // Reads and checks one entry. The status is valid, invalid, unreachable, or unread when the time of the run ended first,
-// which is no fault of the Thing. The Collection and its facts are given only when valid. It never
-// throws, since the owner of one store must not be able to stop the build of the network.
+// which is no fault of the Thing. The Collection and its facts are given only when valid. The three store fields are
+// given only when the store had its turn, and storeMissed says that this run had no time to check it. It never throws, since the owner of one store must not be able to stop the build of the network.
 export const checkThing = async (entry, spec, options) => {
   let result;
   try {
@@ -147,7 +147,7 @@ export const PARALLEL = 8;
 // before that can still add ms and stacMs of CHECK_LIMITS. A check of a store that runs at that time ends within graceMs
 // of STORE_LIMITS, and none starts later. A Thing whose Collection was not read in time is unread. A store not checked
 // in time is a warning.
-// lastRead gives for an entry when it was last read, in ms, and the one read longest ago comes first. shuffle is a text
+// lastRead gives for an entry when it last had its turn, in ms, and the one that waits longest comes first. shuffle is a text
 // that is another one in each run. It sets the order of those that were last read at the same time.
 export const checkThings = async (entries, spec, { budgetMs = BUDGET_MS, shuffle, lastRead = () => 0, ...options } = {}) => {
   const deadline = Date.now() + budgetMs;

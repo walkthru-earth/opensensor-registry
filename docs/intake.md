@@ -169,7 +169,7 @@ For both.
 
 To know how a listed Thing is doing, read the whole `index.json` of the registry. Never ask
 the intake for one Thing to learn that. `stale` there means that the check of the
-**Collection** by the registry fails now, and the last known data is shown. It does **not**
+**Collection** or of its store by the registry fails, and the last known data is shown. It does **not**
 mean that the sensor is silent. A silent sensor can have a good Collection, and a working
 one can be stale because its store did not answer.
 

@@ -108,20 +108,27 @@ export const verdictOf = ({ rules, pairs, complete }) => {
     errors: [...broken, ...unread].slice(0, MAX_LINES),
     // First, so that a cut never takes it away.
     warnings: [...(complete ? [] : ['the store was not checked in full']), ...lines('warning')].slice(0, MAX_LINES),
-    complete,
+    complete, read: pairs > 0, missed: false,
   };
 };
 
-// Our own time or a fault on our side. It says nothing about the store, so the Thing keeps what its Collection gave.
-export const notChecked = (why) => ({ status: 'valid', errors: [], warnings: [`the store was not checked, ${why}`.slice(0, MAX_TEXT)], complete: false });
+// The check gave no result. It never marks a Thing, and it never clears a mark, see carry in history.mjs. missed says
+// that the run had no time for the check or could not start it, which no store can cause. A check that started and then
+// failed or ran out of the time for one Thing is not missed, since the self test showed that the validator works here.
+export const notChecked = (why, missed = false) => ({
+  status: 'valid', errors: [], warnings: [`the store was not checked, ${why}`.slice(0, MAX_TEXT)], complete: false, read: false, missed,
+});
 
 // Runs the validator in a process of its own, with no variable of this one but PATH and a working folder of its own. So a
 // throw, a hang or a document that fills the memory ends that process only. It never throws.
 export const checkStore = async (target, spec, { deadline = Infinity, limits = {}, thumbnail } = {}) => {
   const { graceMs, maxFiles, ...given } = { ...STORE_LIMITS, ...limits };
   const totalMs = Math.min(given.totalMs, Math.ceil(deadline - Date.now()));
-  if (totalMs <= 0) return notChecked('the time for this run was used up');
+  if (totalMs <= 0) return notChecked('the time for this run was used up', true);
+  // The end of the run comes before the end of the time that one Thing has.
+  const cut = totalMs < given.totalMs;
   let folder;
+  let started = false;
   try {
     folder = mkdtempSync(join(tmpdir(), 'opensensor-store-'));
     const input = JSON.stringify({ thumbnail, options: { maxFiles, limits: { ...given, totalMs } } });
@@ -130,13 +137,15 @@ export const checkStore = async (target, spec, { deadline = Infinity, limits = {
         cwd: folder, timeout: totalMs + graceMs, killSignal: 'SIGKILL', maxBuffer: 1024 * 1024, env: { PATH: process.env.PATH },
       }, (e, out) => done({ error: e, stdout: out }));
     });
-    if (error) return notChecked(`the validator stopped with ${error.code ?? error.signal}`);
+    started = !error?.syscall?.startsWith('spawn');
+    if (error) return notChecked(`the validator stopped with ${error.code ?? error.signal}`, !started || (cut && error.killed === true));
     const { report, unread, thrown } = JSON.parse(stdout);
     if (thrown !== undefined) return notChecked(`the validator failed, ${thrown}`);
-    if (unread !== undefined) return { status: 'unreachable', errors: [`the store could not be read, ${unread}`.slice(0, MAX_TEXT)], warnings: [], complete: false };
-    return verdictOf(report);
+    if (unread !== undefined) return { status: 'unreachable', errors: [`the store could not be read, ${unread}`.slice(0, MAX_TEXT)], warnings: [], complete: false, read: false, missed: false };
+    const verdict = verdictOf(report);
+    return { ...verdict, missed: cut && verdict.status === 'valid' && !verdict.complete && report.rules.some(({ rule }) => rule === 'OST-CRL-002') };
   } catch (e) {
-    return notChecked(`the validator gave no usable report, ${e.name}`);
+    return notChecked(`the validator gave no usable report, ${e.name}`, !started);
   } finally {
     if (folder) rmSync(folder, { recursive: true, force: true });
   }

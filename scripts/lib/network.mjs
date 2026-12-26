@@ -14,7 +14,8 @@ const byTitle = (a, b) => (a.title < b.title ? -1 : Number(a.title > b.title)) |
 export const indexText = (index, limit = HISTORY_BYTES) => {
   const text = (doc) => `${JSON.stringify(doc, null, 2)}\n`;
   if (Buffer.byteLength(text(index)) <= limit) return text(index);
-  const things = index.things.map((t) => ({ ...t, errors: t.errors.length > 0 ? ['left out, see the log'] : [], warnings: [] }));
+  const none = (errors) => (errors.length > 0 ? ['left out, see the log'] : []);
+  const things = index.things.map((t) => ({ ...t, errors: none(t.errors), warnings: [], store_mark: t.store_mark && { ...t.store_mark, errors: none(t.store_mark.errors) } }));
   const smaller = text({ ...index, things });
   if (Buffer.byteLength(smaller) > limit) throw new Error(`index.json is larger than ${limit} bytes, which the next run could not read`);
   return smaller;
@@ -30,7 +31,8 @@ export const buildIndex = (results, spec, now, history) => ({
   things: results.map((result) => {
     const { name, id, url } = result;
     let { known, errors, warnings, ...state } = carry(result, history, now);
-    let { facts } = result;
+    // The facts of a good Collection are not shown while its store keeps the Thing marked, like those of any failing one.
+    let facts = state.status === 'valid' ? result.facts : undefined;
     try {
       if (known) facts = checkedFacts(known, spec);
     } catch {
@@ -39,6 +41,7 @@ export const buildIndex = (results, spec, now, history) => ({
       if (state.status === 'valid') [state.status, state.last_checked, errors, warnings] = ['unread', null, [], []];
     }
     const lines = (texts) => texts.slice(0, 5).map((e) => short(e, 300));
+    if (state.store_mark) state.store_mark = { ...state.store_mark, errors: lines(state.store_mark.errors) };
     const none = { title: null, mobility: null, bbox: null, grid_code: null, temporal: null, updated: null };
     return { id: id ?? null, entry: `things/${name}`, collection: url ?? null, status: state.status, errors: lines(errors), warnings: lines(warnings), ...state, ...none, ...facts };
   }),
@@ -94,6 +97,7 @@ Each child of catalog.json is one Thing, a sensor device fixed in one place or m
 ## Layout
 
 - \`catalog.json\` links the Things by absolute URL, those that pass and those that failed for less than ${GRACE_DAYS} days.
+  Time that ends with a run that had no time to check the Thing does not count.
 - In \`index.json\`, \`stale\` is true for a failing Thing that is still linked. Its title and place are the last known ones.
 - \`index.json\` lists all registered Things. \`status\` is \`valid\`, \`invalid\` or \`unreachable\`, or
   \`unread\` for a Thing that the registry had no time to read yet.
@@ -146,7 +150,7 @@ export const renderPage = (index, { form }) => {
 ${index.things.map(row).join('\n')}
 </tbody>
 </table></div>
-<p>A Thing that fails its check stays in the Catalog for ${GRACE_DAYS} days.</p>
+<p>A Thing that fails its check stays in the Catalog for ${GRACE_DAYS} days. Time that ends with a run that had no time to check it does not count.</p>
 <p>Last run ${escapeHtml(index.generated.slice(0, 16).replace('T', ' '))} UTC.</p>
 </body>
 </html>
