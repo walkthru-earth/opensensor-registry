@@ -72,6 +72,9 @@ Rules that hold in every repo.
 - Text from a store or an entry is hostile. Print it with `say` and put it in HTML
   with `escapeHtml`. A value of a Collection reaches the output only through `factsOf`,
   since its owner can change it at any time and no schema is a limit on size.
+- Text can run in any direction. On a page put text from a store in `<bdi>`, and ids, cells
+  and dates in `<bdi dir="ltr">`. Name no left or right side in a style, use the logical
+  properties such as `margin-inline-start`. Tests check it.
 - One Thing must never stop or hold up the build. What fails on a document marks that
   Thing. A check that computes on a document belongs in `document.mjs`, which runs in a
   thread with a time limit, after the limit on the number of values.

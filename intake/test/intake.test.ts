@@ -140,6 +140,16 @@ test('the page takes its look from its own host, and its policy lets it', () => 
   assert.doesNotMatch(css, /@import|https?:|\/\//);
 });
 
+test('ids, addresses and receipts run left to right in the form, and notes follow their own text', () => {
+  const page = read('../public/index.html');
+  const tag = (id: string) => new RegExp(`<[a-z]+ id="${id}"[^>]*>`).exec(page)![0];
+  for (const id of ['thing', 'collection', 'contact', 'own-thing', 'own-receipt', 'receipt']) assert.match(tag(id), / dir="ltr"/, id);
+  assert.match(tag('notes'), / dir="auto"/);
+  const codes = page.match(/<code[^>]*>/g)!;
+  assert.ok(codes.length > 0);
+  for (const code of codes) assert.equal(code, '<code dir="ltr">');
+});
+
 test('the Worker keeps no log', () => {
   assert.match(read('../wrangler.toml'), /^\[observability\]\nenabled = false$/m);
   assert.doesNotMatch(read('../wrangler.toml'), /enabled = true|logpush|tail_consumers/);
