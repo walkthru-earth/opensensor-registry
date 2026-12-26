@@ -43,7 +43,8 @@ This list is not complete. The
 release names every direct dependency, among them Svelte, Lexical, Leaflet, Immutable,
 marked and yaml.
 
-The font in `brand/` is a copy too, and `brand/SHA256SUMS` has its SHA-256.
+The font in `brand/` is a copy too, and `brand/SHA256SUMS` has its SHA-256. The same file is
+in `intake/public/brand/`, with its licence.
 
 | Files | Project | Source | License |
 | --- | --- | --- | --- |

@@ -1,25 +1,44 @@
-:root { color-scheme: light dark; --line: #767676; --soft: #f1f4f5; --bad: #a4161a; --main: #0b5563; }
-@media (prefers-color-scheme: dark) { :root { --line: #8d979b; --soft: #1f2a2e; --bad: #ff9b9b; --main: #8fd3e0; } }
+/* The look of the network page, docs/brand.md. Ink text on the light colors, and on dark Main lines on Night. */
+@font-face { font-family: Quicksand; src: url(brand/quicksand.woff2) format("woff2"); font-weight: 500 700; font-display: swap; }
+:root { color-scheme: light dark; --main: #9adde7; --ink: #102f48; --bad: #e79add; --ground: #fff; --text: #102f48; --card: #f4faff; --line: #69ccdb; --link: #102f48; }
+@media (prefers-color-scheme: dark) {
+  :root { --ground: #121212; --text: #f4faff; --card: #121212; --line: #9adde7; --link: #9adde7; }
+  .maker img { filter: invert(1); }
+}
 * { box-sizing: border-box; }
-body { margin: 0; font: 1rem/1.5 system-ui, sans-serif; }
-main { max-width: 38rem; margin: 0 auto; padding: 1.5rem 1rem 4rem; }
-h1 { font-size: 1.6rem; line-height: 1.2; }
-h2 { font-size: 1.1rem; margin: 1.5rem 0 0.25rem; }
-label { display: block; margin-top: 1.25rem; font-weight: 600; }
-input, textarea { width: 100%; padding: 0.6rem; font: inherit; border: 1px solid var(--line); border-radius: 0.3rem; }
-button { min-height: 2.75rem; padding: 0.5rem 1rem; font: inherit; font-weight: 600; border: 1px solid var(--line); border-radius: 0.3rem; cursor: pointer; }
-a { color: var(--main); }
-:focus-visible { outline: 3px solid var(--main); outline-offset: 2px; }
-output, code { font-family: ui-monospace, monospace; overflow-wrap: anywhere; }
-[aria-invalid="true"] { border: 2px solid var(--bad); }
-.hint, .error { margin: 0.25rem 0 0; font-size: 0.9rem; }
-.error { color: var(--bad); }
+body { font: 500 1rem/1.6 Quicksand, system-ui, sans-serif; max-width: 40rem; margin: 0 auto; padding: 1.5rem 1rem 2rem; background: var(--ground); color: var(--text); overflow-wrap: break-word; }
+header { display: flex; align-items: center; gap: 0.75rem; font-size: 1.125rem; font-weight: 700; line-height: 1.2; }
+header img { flex: none; }
+h1 { font-size: clamp(2rem, 6vw, 3rem); font-weight: 700; line-height: 1.1; margin: 2rem 0 1rem; }
+h2 { font-size: 1.25rem; font-weight: 700; line-height: 1.2; margin: 2rem 0 0.5rem; }
+label { display: block; margin: 1.25rem 0 0.25rem; font-weight: 700; }
+input, textarea { width: 100%; padding: 0.625rem; font: inherit; color: var(--text); background: var(--ground); border: 1px solid var(--link); border-radius: 1rem; }
+textarea { display: block; resize: vertical; }
+button { min-height: 2.75rem; padding: 0.5rem 1.25rem; font: inherit; font-weight: 600; color: var(--link); background: transparent; border: 2px solid var(--link); border-radius: 99rem; cursor: pointer; }
+button:hover { text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 0.2em; }
+button:disabled { cursor: default; text-decoration: none; }
+#register button[type="submit"] { min-width: 10rem; background: var(--main); color: var(--ink); font-weight: 700; }
+a { color: var(--link); text-decoration-color: var(--line); text-decoration-thickness: 2px; text-underline-offset: 0.2em; }
+a:hover { text-decoration-thickness: 3px; }
+:focus-visible { outline: 3px solid var(--link); outline-offset: 2px; }
+output, code { font-family: ui-monospace, monospace; font-size: 0.9375em; overflow-wrap: anywhere; }
+[aria-invalid="true"] { box-shadow: 0 0 0 3px var(--bad); }
+[aria-invalid="true"]:focus-visible { outline-offset: 4px; }
+.hint, .error { margin: 0.375rem 0 0; font-size: 0.9375rem; line-height: 1.5; }
+.error { padding: 0.375rem 1rem; background: var(--bad); color: var(--ink); font-weight: 700; border-radius: 1rem; }
 .error:empty { display: none; }
-.note { padding: 0.75rem 1rem; background: var(--soft); border-radius: 0.3rem; margin-top: 1.25rem; }
-.note h2 { margin-top: 0; }
-.check { display: flex; gap: 0.6rem; align-items: flex-start; }
-.check input { width: 1.25rem; height: 1.25rem; margin: 0.15rem 0 0; flex: none; }
+.note, #manage, #message:not(:empty) { padding: 1rem; background: var(--card); border: 1px solid var(--line); border-radius: 1rem; }
+.note { margin: 1.5rem 0 0; }
+.note h2, #manage h2 { margin-top: 0; }
+.note > :last-child, #manage > :last-child { margin-bottom: 0; }
+.check { display: flex; gap: 0.75rem; align-items: flex-start; }
+.check input { width: 1.5rem; height: 1.5rem; margin: 0; flex: none; border-radius: 0.25rem; accent-color: var(--link); }
 .check label { margin: 0; }
-#manage { margin-top: 3rem; border-top: 1px solid var(--line); }
-#message { font-weight: 600; }
+#challenge { margin: 1.5rem 0; }
+#manage { margin-top: 2.5rem; }
+#manage button { margin: 0 0.25rem 0.5rem 0; }
+#message { font-weight: 700; scroll-margin: 1rem; }
+footer { margin-top: 2.5rem; }
+.maker { display: inline-flex; align-items: center; gap: 0.3rem; margin-left: 0.3rem; color: #000; font-weight: 700; vertical-align: middle; }
+@media (prefers-color-scheme: dark) { .maker { color: #fff; } }
 [hidden] { display: none; }

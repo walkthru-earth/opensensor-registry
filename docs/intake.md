@@ -480,7 +480,8 @@ after "Set up the repository" in the README.
   the text of the page read by someone who knows the privacy law that applies.
 - [ ] 8. `npx wrangler secret put TURNSTILE_SECRET` and paste the secret key. It goes in no
   file. If the Worker does not exist yet, the command offers to make it.
-- [ ] 9. `npm run deploy`. It stops while a placeholder is left. Commit the changed files.
+- [ ] 9. `npm run deploy`. It stops while a placeholder is left or a file of the
+  look is not the one in `brand/`, see [brand.md](brand.md). Commit the changed files.
 
 - [ ] 10. **The rate limit must work before the form goes live.** It is the binding `LIMITER` in
   `wrangler.toml`, 20 requests in 10 seconds for each client on every path that starts with
