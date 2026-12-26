@@ -208,8 +208,8 @@ The font licences.
   Apache 2.0, because that is what Google, who makes the symbols, states in the
   README of its repository.
 
-The name, logo and colors of the form are ours. Its font Quicksand is the work of others
-under the [SIL Open Font License 1.1](../brand/quicksand.LICENSE.txt). They are in
+The name, logo and colors of the form are ours. Its fonts [Quicksand](../brand/quicksand.LICENSE.txt)
+and [Cairo](../brand/cairo.LICENSE.txt) are the work of others under the SIL Open Font License 1.1. They are in
 `config.yml`, `index.html` and the folder `brand/`, see [brand.md](brand.md). An update of
 the CMS does not replace them, but look at the sign in page and the form in light and dark
 mode after it.
@@ -230,6 +230,11 @@ each language, in `label_localized` and `hint_localized`. The CMS has no such op
 hint of the slug and the messages of the patterns, so these hold both languages, English
 first. The name and the description of the collection are in English only. The CMS shows the
 description on one line and cuts the rest.
+
+Arabic letters are drawn in Cairo and all others in Quicksand. The CMS takes one font name, so
+`admin/index.html` gives both files the name Quicksand, Cairo first and with the range of
+[brand.md](brand.md). The browser loads Cairo only when a page shows an Arabic letter. In
+English that is the slug hint and the messages that hold both languages.
 
 To add a language, run this from the repository root with the name of its file in the package.
 Then add the labels and hints of the fields to `config.yml` and run the headless check below with it. `locales.js`

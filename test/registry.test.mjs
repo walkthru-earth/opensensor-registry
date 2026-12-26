@@ -1228,6 +1228,26 @@ test('the logo, icons and font are on the site and come from it', { skip: !exist
     [['src'], ['colors', 'fonts', 'border_radius'], ['accent', 'neutral'], ['body']]);
 });
 
+test('the form draws Arabic letters in Cairo and all others in Quicksand', { skip: !existsSync(join(ROOT, 'admin')) }, () => {
+  const read = (path) => readFileSync(join(ROOT, 'admin', path), 'utf8');
+  const faces = [...read('index.html').matchAll(/@font-face \{([^}]*)\}/g)].map(([, text]) => Object.fromEntries(
+    [...text.replace(/\/\*[^]*?\*\//g, '').matchAll(/([a-z-]+):([^;]*);/g)].map(([, name, value]) => [name, value.trim()])));
+  // Of two faces with one name and the same weights the browser asks the last one first.
+  assert.deepEqual(faces.map((face) => /brand\/(\w+)\.woff2/.exec(face.src)[1]), ['cairo', 'quicksand']);
+  const [cairo, quicksand] = faces;
+  const { body } = YAML.parse(read('config.yml')).theme.fonts;
+  assert.deepEqual(faces.map((face) => face['font-family']), [body, body]);
+  assert.equal(cairo['font-weight'], quicksand['font-weight']);
+  assert.equal(quicksand['unicode-range'], undefined);
+  const range = cairo['unicode-range'].split(',').map((part) => /^U\+([0-9A-F]+)(?:-([0-9A-F]+))?$/.exec(part.trim()))
+    .map(([, from, to = from]) => [parseInt(from, 16), parseInt(to, 16)]);
+  const inRange = (letter) => range.some(([from, to]) => letter.codePointAt(0) >= from && letter.codePointAt(0) <= to);
+  const arabic = new Set((read('config.yml') + read('locales/ar.json')).match(/\p{Script_Extensions=Arabic}/gu));
+  assert.ok(arabic.size > 30);
+  assert.deepEqual([...arabic].filter((letter) => !inRange(letter)), []);
+  assert.deepEqual([...'azAZ09.,-/@'].filter(inRange), []);
+});
+
 test('the form and the schema have the same patterns', { skip: !existsSync(join(ROOT, 'admin')) }, () => {
   const { fields } = YAML.parse(readFileSync(join(ROOT, 'admin/config.yml'), 'utf8')).collections[0];
   const { properties } = JSON.parse(readFileSync(join(ROOT, 'schema/entry.schema.json'), 'utf8'));
