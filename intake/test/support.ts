@@ -28,10 +28,13 @@ export const setup = () => {
       return { results };
     },
   });
+  // The keys the Worker asked the rate limit about, and the answer it gets.
+  const limit = { keys: [] as string[], success: true };
   const env: Env = {
+    LIMITER: { limit: async ({ key }) => { limit.keys.push(key); return { success: limit.success }; } },
     DB: { prepare: (sql) => statement(sql) }, TURNSTILE_SECRET: SECRET, HOSTNAME: HOST, REPOSITORY_ID: '42', WORKFLOW_REF: REF, ENVIRONMENT: 'intake', READ_ENVIRONMENT: 'intake-read',
   };
-  return { db, env, asked, hook, count: () => (db.prepare('SELECT COUNT(*) AS n FROM registration').get() as any).n };
+  return { db, env, asked, hook, limit, count: () => (db.prepare('SELECT COUNT(*) AS n FROM registration').get() as any).n };
 };
 
 const algorithm = { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256', modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]) };

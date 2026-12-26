@@ -100,7 +100,8 @@ test('the page runs no script of its own in the HTML and allows no host but Turn
 
 test('a deploy stops while a placeholder is left', () => {
   const { status, stderr } = spawnSync(process.execPath, [fileURLToPath(new URL('../ready.mjs', import.meta.url))], { encoding: 'utf8' });
-  const left = /\[\[|replace-me/.test(read('../public/index.html') + read('../wrangler.toml'));
+  // A table of TOML starts with [[ too, so only the capital letters of a placeholder count.
+  const left = /\[\[[A-Z ]+\]\]|replace-me/.test(read('../public/index.html') + read('../wrangler.toml'));
   assert.equal(status, left ? 1 : 0);
   if (left) assert.match(stderr, /still has/);
 });
@@ -625,4 +626,29 @@ test('no secret, token, receipt or email reaches a response, the job or a log, a
   assert.deepEqual(statuses, [202, 409, 400, 403, 503, 503, 401, 200, 503, 404, 200, 202]);
   for (const canary of [SECRET, TOKEN, EMAIL, RECEIPT]) assert.ok(!seen.join('\n').includes(canary), `${canary} leaked`);
   assert.equal(seen.filter((s) => s.includes('intake failed')).length, 3);
+});
+
+test('too many requests from one address stop before Turnstile and the database', async () => {
+  const { env, asked, limit } = setup();
+  const { calls, fetcher } = net();
+  limit.success = false;
+  for (const request of [post(good), own('GET', RECEIPT), own('DELETE', RECEIPT)]) {
+    request.headers.set('cf-connecting-ip', '192.0.2.7');
+    assert.deepEqual(await send(env, request, fetcher), [429, { error: 'slow' }]);
+  }
+  assert.deepEqual(limit.keys, ['192.0.2.7', '192.0.2.7', '192.0.2.7']);
+  assert.deepEqual([asked, calls], [[], []]);
+});
+
+test('the rate limit leaves out the daily job', async () => {
+  const { env, limit } = setup();
+  limit.success = false;
+  assert.equal((await send(env, job(await sign(NOW))))[0], 200);
+  assert.deepEqual(limit.keys, []);
+});
+
+test('without the rate limit the form does not run', async () => {
+  const { env, asked } = setup();
+  assert.equal((await send({ ...env, LIMITER: undefined } as any, post(good)))[0], 503);
+  assert.deepEqual(asked, []);
 });

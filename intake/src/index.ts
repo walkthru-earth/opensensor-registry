@@ -6,7 +6,7 @@
 //   GET    /v1/job?after=<thing>      the next rows, never with a contact
 //   POST   /v1/job                    { thing, version, state, pull, listed_pull, listed_collection, silent, invalid_day }, what became of one row
 // It never fetches the submitted URL, holds no GitHub credential and logs only fixed words.
-// The order in each route is shape and size, then the proof of a person or of the job, then the database.
+// The order in each route is the rate limit, shape and size, then the proof of a person or of the job, then the database.
 import { check, COLLECTION, CONSENT, LIMITS, RECEIPT, UUID } from './check.ts';
 import { MAX_WAITING, WITH_CONTACT } from './config.ts';
 import { isDailyJob, type Keys } from './oidc.ts';
@@ -14,6 +14,7 @@ import { isDailyJob, type Keys } from './oidc.ts';
 type Statement = { bind(...values: unknown[]): Statement; run(): Promise<{ meta: { changes: number } }>; all(): Promise<{ results: unknown[] }> };
 export type Env = {
   DB: { prepare(sql: string): Statement };
+  LIMITER: { limit(options: { key: string }): Promise<{ success: boolean }> };
   TURNSTILE_SECRET: string; HOSTNAME: string; REPOSITORY_ID: string; WORKFLOW_REF: string; ENVIRONMENT: string; READ_ENVIRONMENT: string;
 };
 type Row = { receipt: string; state: string; pull: number | null; invalid_day: number };
@@ -160,6 +161,10 @@ export const handle = async (request: Request, env: Env, fetcher: typeof fetch =
   const { pathname } = new URL(request.url);
   const thing = /^\/v1\/registrations\/([^/]+)$/.exec(pathname)?.[1]?.toLowerCase();
   try {
+    // Not for /v1/job, since the daily job sends many reports in a row. Cloudflare sets the address, a client cannot. Without
+    // the binding this throws and the answer is 503, so the form never runs without a limit.
+    if (pathname.startsWith('/v1/registrations')
+      && !(await env.LIMITER.limit({ key: request.headers.get('cf-connecting-ip') ?? 'none' })).success) return reply(429, { error: 'slow' });
     if (pathname === '/v1/registrations' && request.method === 'POST') return await register(request, env, fetcher, now);
     if (thing && UUID.test(thing) && ['GET', 'DELETE'].includes(request.method)) return await own(request, env, thing, now);
     if (pathname !== '/v1/job' || !['GET', 'POST'].includes(request.method)) return reply(404, { error: 'not found' });

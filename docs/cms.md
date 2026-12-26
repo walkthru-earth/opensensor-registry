@@ -9,9 +9,9 @@ It works on the repository `walkthru-earth/opensensor-registry`, branch `main`.
 Facts below were checked on
 2026-12-25. Numbers like [3] point to the list under Sources.
 
-Sign in needs the owner setup below. Until it is done, `base_url` in
-`admin/config.yml` is `https://replace-me.invalid` and the network page does not link
-here.
+Sign in needs the owner setup below. The Worker is deployed and `base_url` in
+`admin/config.yml` points to it. It signs nobody in until the OAuth app and its two
+secrets exist, and until `FORM_SIGN_IN` is `true` the network page does not link here.
 
 ## Add a Thing (for contributors)
 

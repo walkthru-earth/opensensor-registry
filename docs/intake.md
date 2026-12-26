@@ -437,7 +437,7 @@ This is a description of what is built, not legal advice.
 | --- | --- |
 | Cloudflare is gone or the Worker is down | The form stops and the job `intake-read` fails. The page, the check and all listed Things go on. Delete `INTAKE_URL` to turn the jobs off. The contacts are only in your last backup, which `sqlite3` can read |
 | Someone sends a Thing of another person | A maintainer must look at the host before each merge, see [CONTRIBUTING.md](../CONTRIBUTING.md#for-reviewers-look-at-the-host). A maintainer may delete the row, and the owner then registers |
-| Many requests | Shape and size are checked first, and Turnstile before the database. The number of waiting rows has a limit. The rate limit of step 10 below must be on |
+| Many requests | The rate limit of step 10 below comes first, then shape and size, and Turnstile before the database. The number of waiting rows has a limit |
 | Someone asks if a Thing was sent | Each answer about it needs a passed Turnstile check or the receipt, and no answer has a contact |
 | A link has a `receipt_hash` | The page must tell the person to close it when they did not come from their app. The receipt gives the state and the removal and never the contact |
 | The repository is renamed | The Worker refuses the job. Change `WORKFLOW_REF` in `wrangler.toml` and the policy of the App |
@@ -455,10 +455,10 @@ after "Set up the repository" in the README.
 - [ ] 3. `npx wrangler d1 execute opensensor-intake --remote --file schema.sql`. It does not change a
   table that exists. One made from an older `schema.sql` must be deleted and made again, and that
   deletes all registrations.
-- [ ] 4. Choose the host name. It must be in a zone you have at Cloudflare, since a rate limit
-  rule works on a zone and not on `workers.dev` [11]. Put it in `HOSTNAME`, without `https://`.
-  In `wrangler.toml` set `workers_dev = false`, so that no second address goes around the
-  rule, and add this line below it [12].
+- [ ] 4. Choose the host name and put it in `HOSTNAME`, without `https://`. We use the
+  `workers.dev` address of the Worker, so no zone at Cloudflare is needed. For a host name of
+  your own the zone must be at Cloudflare. Then set `workers_dev = false`, so that the form has
+  one address, and add this line below it [12].
 
   ```toml
   routes = [{ pattern = "<host name>", custom_domain = true }]
@@ -473,20 +473,14 @@ after "Set up the repository" in the README.
   file. If the Worker does not exist yet, the command offers to make it.
 - [ ] 9. `npm run deploy`. It stops while a placeholder is left. Commit the changed files.
 
-- [ ] 10. **The rate limit is required before the form goes live.** In the dashboard open the zone,
-  **Security**, and make a rate limiting rule. The free plan has one rule for each zone. It can
-  look at the path, counts by IP address, and has a period and a block of 10 seconds [11]. Use
-  these values.
-
-  | Field | Value |
-  | --- | --- |
-  | When the path | starts with `/v1/registrations` |
-  | Requests | 20 in 10 seconds, for each IP address |
-  | Action | Block, for 10 seconds |
-
-  The path leaves out `/v1/job`, since the daily job sends many reports in a row. If the one
-  rule of the zone is in use, choose another zone. Then send more than 20 requests with a
-  wrong receipt and see that the answer becomes `429`.
+- [ ] 10. **The rate limit must work before the form goes live.** It is the binding `LIMITER` in
+  `wrangler.toml`, 20 requests in 10 seconds for each IP address on every path that starts with
+  `/v1/registrations` [11]. It leaves out `/v1/job`, since the daily job sends many reports in
+  a row. Cloudflare counts in each of its locations on its own and calls the limit approximate.
+  On 2026-12-26 a burst of 80 requests passed whole. With 10 clients sending without a pause the
+  first `429` came after 3.4 seconds, and after that about 6 of 10 requests were refused. So it
+  slows a flood and is no exact count. What protects the data is Turnstile and the receipt. To
+  test it, send requests with a wrong receipt for about 20 seconds and look for `429`.
 
 **GitHub App.**
 
@@ -540,5 +534,5 @@ While `INTAKE_URL` is empty the jobs are skipped and nothing else changes.
 8. https://www.cloudflare.com/privacypolicy/
 9. https://developers.cloudflare.com/workers/observability/logs/workers-logs/
 10. https://www.cloudflare.com/turnstile-privacy-policy/
-11. https://developers.cloudflare.com/waf/rate-limiting-rules/#availability
+11. https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/
 12. https://developers.cloudflare.com/workers/configuration/routing/custom-domains/
