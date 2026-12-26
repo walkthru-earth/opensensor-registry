@@ -55,15 +55,26 @@ changed documents go into `artifacts/store-catalog/`, or the folder after `--out
 ## Turn the daily store step on
 
 `.github/workflows/daily.yml` runs once a day at 02:41 UTC, and once when a change
-in `things/` is merged. It leaves the store
-alone until these steps are done once, and the rest runs without them. No key is
-stored.
+in `things/` is merged. GitHub can delay or drop a
+scheduled run [4]. The workflow leaves the store alone until these steps are done once, and
+the rest runs without them. No key is stored.
 
 1. At source.coop create a service account for this job alone, with **Read and
    write** on the product. Under **Signs in with** add a GitHub workflow for this
    repository and allow runs from the **Environment** `catalog` [3]. For a
    repository created after July 2026 the name carries numeric IDs, as in
    `owner@123/repo@456`. The dialog offers that form for a public repository [3].
+
+   The source.coop CLI (0.4.1) can do the same in place of the dialog. Run
+   `source-coop auth login` first. `--github` takes the value of the field
+   `sub_claim_prefix` without the leading `repo:`. It comes from
+   `gh api repos/<owner>/<repo>/actions/oidc/customization/sub`.
+
+   ```sh
+   source-coop service-account create <account>--<name> --name <name> \
+     --github "<owner>@<id>/<repo>@<id>" --environment catalog \
+     --access <account>/<product>=write
+   ```
 2. Check that only the branch `main` may use the environment `catalog`, see
    [the setup of the repository](../README.md#set-up-the-repository-once).
 3. Set two repository variables.
@@ -81,6 +92,10 @@ Two jobs do the work, so that no document of a Thing is read where the sign in i
 - `store` installs nothing. `scripts/store-upload.mjs` takes only names a catalog host may
   write, compares the size and SHA-256 of each file with the plan, and then writes with
   the AWS CLI of the runner. A file that changed after the plan is not overwritten.
+
+The build checks the store before the job `store` writes, and boards keep uploading.
+So the warning `OST-LNK-002` normally names the File Items that arrived since the last
+write, about a day of them.
 
 - To see a plan first, run the script on a computer. **Run workflow** on the
   Actions page does the whole daily job at once.
@@ -101,8 +116,17 @@ Tested on 2026-12-25 from a computer.
   had nothing to do. After one more File Item it replaced 2 documents, and the same plan a
   second time was refused by its ETags.
 
-**Not tested.** The workflow has never run on GitHub. No sign in to source.coop and
-no write to a real store was made.
+Tested on 2026-12-26 on GitHub.
+
+- The first scheduled run of the daily workflow started at 09:04 UTC, more than six hours
+  after its 02:41 UTC slot, and was green.
+- In one run [5] the jobs `build`, `deploy` and `store` were green. The job `store` signed
+  in to source.coop through GitHub OIDC with the environment `catalog` and no stored key,
+  and uploaded 5 files to the real store.
+- After that run the December Catalogs of the two Things linked 332 and 333 File Items.
+  Before it they linked 36 and 37.
+
+**Not tested.** A store with many months.
 
 ## Sources
 
@@ -112,3 +136,4 @@ no write to a real store was made.
    `019d3fab`
 3. <https://docs.source.coop/automated-access#github-actions>
 4. <https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule>
+5. <https://github.com/walkthru-earth/opensensor-registry/actions/runs/51957825678>
