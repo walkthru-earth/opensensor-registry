@@ -70,17 +70,17 @@ collections:
       - name: collection
         label: Collection URL
         label_localized:
-          ar: رابط ملف collection.json
+          ar: عنوان ملف collection.json
         widget: string
         type: url
         maxlength: 1000
         hint: The https:// address of your collection.json.
         hint_localized:
-          ar: اكتب رابط ملف collection.json بتاع الجهاز. لازم يبدأ بـ https.
+          ar: اكتب عنوان ملف collection.json بتاع الجهاز. لازم يبدأ بـ https.
         # Same rule as schema/entry.schema.json. Change both together.
         pattern:
           - '^https://[A-Za-z0-9.-]+(:[0-9]+)?/([^\s?#@\\<>"]+/)?collection\.json$'
-          - 'Use an https:// address that ends in /collection.json, with no ? # or @ in it. اكتب رابط https آخره collection.json ومن غير ? أو # أو @ فيه.'
+          - 'Use an https:// address that ends in /collection.json, with no ? # or @ in it. اكتب عنوان https آخره collection.json ومن غير ? أو # أو @ فيه.'
       - name: contact
         label: Public contact (GitHub username or email)
         label_localized:
@@ -96,7 +96,8 @@ collections:
           ar: >-
             دي بتظهر للكل في المستودع وفي سجل git بتاعه. لو داخل بحساب GitHub، اكتب
             اسم المستخدم بتاعك من غير @ قبله، لأن فحص الـ pull request بيقارنه بصاحب
-            الطلب. لو كتبت إيميل، المشرف بس هو اللي يقدر يعدل التسجيل أو يشيله بعد كده.
+            الطلب. لو كتبت إيميل، مسؤولين السجل بس هما اللي يقدروا يعدلوا التسجيل أو
+            يشيلوه بعد كده.
         # Emoji suggestions would be loaded from another host.
         use_emoji_autocomplete: false
         # Same rule as schema/entry.schema.json. Change both together.
