@@ -4,9 +4,9 @@ import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 
-// These three are ours, and a hash beside them proves nothing, since one pull request could change both. What protects
+// These four are ours, and a hash beside them proves nothing, since one pull request could change both. What protects
 // them, and the sign in address in config.yml, is CODEOWNERS and the check that refuses paths outside things/.
-const OWN = new Set(['SHA256SUMS', 'config.yml', 'index.html']);
+const OWN = new Set(['SHA256SUMS', 'config.yml', 'index.html', 'locales.js']);
 
 export const adminErrors = (folder) => copyErrors(folder, 'admin', OWN);
 export const brandErrors = (folder) => copyErrors(folder, 'brand', new Set(['SHA256SUMS']));

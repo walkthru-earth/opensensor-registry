@@ -13,6 +13,9 @@ Sign in needs the owner setup below. That is the Worker that `base_url` in
 `admin/config.yml` names, the OAuth app and its two secrets in the Worker. The network page links
 here only when `FORM_SIGN_IN` is `true`. Set it after the test by hand.
 
+The page follows the language of the browser. It is in English, and in Arabic from right to
+left for a browser set to Arabic, see [Languages](#languages).
+
 ## Add a Thing (for contributors)
 
 You need your `collection.json` on a public `https://` address. This page also
@@ -167,8 +170,9 @@ test sign in under GitHub Settings, Applications.
 | --- | --- | --- |
 | `sveltia-cms.js` | Sveltia CMS 5.22.0, with four font addresses changed | MIT, `sveltia-cms.LICENSE.txt` |
 | `chunks/` | Parts the CMS loads when needed, unchanged | Same package |
+| `locales/` | Translations of the CMS, unchanged. Only Arabic now | Same package |
 | `fonts/` | Source Sans 3, Noto Mono, Material Symbols Outlined, Latin only | SIL OFL 1.1, and Apache 2.0 for Material Symbols, one file beside each |
-| `SHA256SUMS` | SHA-256 of every file here except `index.html`, `config.yml` and itself | |
+| `SHA256SUMS` | SHA-256 of every file here except `index.html`, `config.yml`, `locales.js` and itself | |
 
 - Package `https://registry.npmjs.org/@sveltia/cms/-/cms-5.22.0.tgz`
   SHA-256 `e0938b284c4940ecbbed0de2628c8b24de606f6e50bf86e4e30375a17cc5cc03`
@@ -212,6 +216,41 @@ mode after it.
 
 To check the copy, run `shasum -a 256 -c SHA256SUMS` inside `admin/`.
 
+### Languages
+
+The CMS has US English inside and takes every other language from
+`https://unpkg.com/@sveltia/cms@5.22.0/locales/<name>.json`. It has no setting for that
+address [8], and our policy blocks the host. `admin/locales.js` is our own small script. It
+runs before the CMS and sends exactly those addresses of this version to `admin/locales/`.
+Every other request passes unchanged. The CMS sets `lang` and `dir` of the page itself.
+
+The buttons and messages of the CMS are formal Arabic, as its authors wrote them. Our own
+texts in `config.yml` are Egyptian Arabic. The labels and hints of the fields have a text for
+each language, in `label_localized` and `hint_localized`. The CMS has no such option for the
+hint of the slug and the messages of the patterns, so these hold both languages, English
+first. The name and the description of the collection are in English only. The CMS shows the
+description on one line and cuts the rest.
+
+To add a language, run this from the repository root with the name of its file in the package.
+Then add the labels and hints of the fields to `config.yml` and run the headless check below with it. `locales.js`
+needs no change.
+
+```sh
+V=5.22.0 L=fr bash -euo pipefail <<'LANGUAGE'
+T=$(mktemp -d)
+N=https://registry.npmjs.org/@sveltia/cms
+curl -sSfL -o "$T/cms.tgz" "$N/-/cms-$V.tgz"
+want=$(curl -sSf "$N/$V" | python3 -c 'import json,sys; print(json.load(sys.stdin)["dist"]["integrity"])')
+got=sha512-$(openssl dgst -sha512 -binary "$T/cms.tgz" | openssl base64 -A)
+[ "$want" = "$got" ] || { echo "integrity mismatch"; exit 1; }
+tar -xzf "$T/cms.tgz" -C "$T"
+cp "$T/package/locales/$L.json" admin/locales/
+(cd admin && shasum -a 256 "locales/$L.json" >> SHA256SUMS && LC_ALL=C sort -k2 -o SHA256SUMS SHA256SUMS)
+LANGUAGE
+```
+
+A language with no file here shows the English screen and an error message of the CMS.
+
 ### Update the CMS
 
 Run both blocks from the repository root with `bash`, `curl`, `python3`,
@@ -236,6 +275,7 @@ cp "$T/package/dist/sveltia-cms.js" admin/
 cp "$T/package/LICENSE.txt" admin/sveltia-cms.LICENSE.txt
 cp "$T"/package/dist/chunks/*.js admin/chunks/
 find "$T/package/dist/chunks/assets" -type f ! -name '*.map' -exec cp {} admin/chunks/assets/ \;
+for file in admin/locales/*.json; do cp "$T/package/locales/${file##*/}" "$file"; done
 
 python3 - <<'FONTS'
 import re, urllib.request
@@ -266,7 +306,7 @@ for url in urls:
 open(path, 'w', encoding='utf-8', newline='').write(js)
 FONTS
 
-(cd admin && find . -type f ! -name .DS_Store ! -path ./index.html ! -path ./config.yml ! -path ./SHA256SUMS | sed 's|^\./||' | LC_ALL=C sort | xargs shasum -a 256 > SHA256SUMS)
+(cd admin && find . -type f ! -name .DS_Store ! -path ./index.html ! -path ./config.yml ! -path ./locales.js ! -path ./SHA256SUMS | sed 's|^\./||' | LC_ALL=C sort | xargs shasum -a 256 > SHA256SUMS)
 
 sri=sha384-$(openssl dgst -sha384 -binary admin/sveltia-cms.js | openssl base64 -A)
 V=$V SRI=$sri python3 - <<'PIN'
@@ -274,6 +314,7 @@ import os, re
 for path, pattern, new in [
     ('admin/index.html', r'integrity="[^"]*"', f'integrity="{os.environ["SRI"]}"'),
     ('admin/index.html', r'Sveltia CMS [0-9.]+,', f'Sveltia CMS {os.environ["V"]},'),
+    ('admin/locales.js', r'@sveltia/cms@[0-9.]+/locales', f'@sveltia/cms@{os.environ["V"]}/locales'),
     ('admin/config.yml', r'@sveltia/cms@[0-9.]+/schema', f'@sveltia/cms@{os.environ["V"]}/schema'),
 ]:
     text, count = re.subn(pattern, new, open(path).read())
@@ -286,7 +327,8 @@ UPDATE
 ```
 
 **2. Headless check.** It opens the real page, then the form and the board on a
-throwaway copy with the `test-repo` backend, in English and German.
+throwaway copy with the `test-repo` backend, in English, Arabic and German, at desktop
+width and at 390 px.
 
 ```sh
 bash -euo pipefail <<'CHECK'
@@ -307,8 +349,11 @@ from playwright.sync_api import sync_playwright
 
 with sync_playwright() as p:
     browser = p.chromium.launch(channel='chrome')
-    for locale in ('en-US', 'de-DE'):
-        page = browser.new_page(locale=locale)
+    # German stands for a language with no file in admin/locales/. The word is the In Review of the board.
+    cases = [(locale, word, width) for width in (1280, 390)
+             for locale, word in (('en-US', 'In Review'), ('ar-EG', 'قيد المراجعة'), ('de-DE', 'In Review'))]
+    for locale, word, width in cases:
+        page = browser.new_page(locale=locale, viewport={'width': width, 'height': 900})
         outside, blocked, errors = set(), set(), []
         page.on('request', lambda r: r.url.startswith('http') and '//127.0.0.1:' not in r.url and outside.add(r.url))
         page.on('console', lambda m: m.text.startswith('Connecting to') and blocked.add(m.text.split("'")[1]))
@@ -319,15 +364,17 @@ with sync_playwright() as p:
         page.wait_for_timeout(4000)
 
         page.goto('http://127.0.0.1:8802/admin/')
-        page.get_by_role('button', name='Test Repository').click()
+        page.get_by_role('button').first.click()
         page.wait_for_timeout(1500)
         page.goto('http://127.0.0.1:8802/admin/#/collections/things/new')
-        page.get_by_role('textbox', name='Slug').fill('123e4567-e89b-12d3-a456-426614174000')
+        if width == 1280:  # On a small screen this panel is closed.
+            page.get_by_role('textbox', name='Slug').fill('123e4567-e89b-12d3-a456-426614174000')
         page.wait_for_timeout(1500)
         fonts = page.evaluate("[...document.fonts].filter(f => f.status === 'error').map(f => f.family)")
         page.goto('http://127.0.0.1:8802/admin/#/workflow')
-        page.get_by_text('In Review').first.wait_for()
+        page.get_by_text(word).first.wait_for()
 
+        print(locale, width, 'lang and dir', page.evaluate('[document.documentElement.lang, document.documentElement.dir]'))
         print(locale, 'outside requests', sorted(outside))
         print(locale, 'blocked', sorted(blocked))
         print(locale, 'failed fonts', fonts, 'page errors', errors)
@@ -337,9 +384,9 @@ BROWSER
 CHECK
 ```
 
-Pass means no outside request, no failed font and no page error. The blocked
-list for 5.22.0 is the version check on `unpkg.com`, the German translation on
-`unpkg.com` and, on the real page, `www.githubstatus.com`. A new entry there is
+Pass means no outside request, no failed font, no page error and `rtl` for Arabic only. The
+blocked list for 5.22.0 is the version check on `unpkg.com` and, on the real page,
+`www.githubstatus.com`. German has no file here, so it shows English. A new entry there is
 a new call to judge. The form fields and file format are not checked here, so
 also follow the manual test above after a release.
 
@@ -379,7 +426,7 @@ The CMS tries these, or can, and they stay off.
 | Host | What for | How it is off |
 | --- | --- | --- |
 | `unpkg.com` | Hourly check for a new version | Blocked. No setting found |
-| `unpkg.com` | Translation of the screens for a browser not set to English | Blocked. The page shows English |
+| `unpkg.com` | Translation of the screens for a browser not set to English | `locales.js` asks this site instead, see [Languages](#languages). Blocked too |
 | `unpkg.com` | Emoji suggestions | `use_emoji_autocomplete: false` on the text fields |
 | `unpkg.com` | Extra libraries for maps, PDF, images, code, dates and accents [17] | No field or option here uses them. Blocked |
 | `unpkg.com` | Spare source if a local chunk fails to load [8] | Blocked |
@@ -418,6 +465,8 @@ test compares them.
 | The slug, URL, contact and notes patterns against good and bad samples | As expected |
 | `admin/index.html` on a local server in a headless browser | Sign in screen shows. Every request went to the local server. The only console errors are the blocked calls |
 | Same, with a German browser | English screen, no outside request |
+| Same page and the form on the `test-repo` backend, 2026-12-27, in headless Chrome with an English and an `ar-EG` browser, at 1280 and 390 px | Arabic from right to left for `ar-EG`, with the file of this site. No outside request and no console error beside the blocked calls. Bad values show the messages. At 1280 px an entry saves in both |
+| The Arabic texts of `config.yml` read by a native speaker, and the form in Safari, in Firefox and on a phone | **Not tested** |
 | Form and Editorial Workflow board on a copy with the `test-repo` backend | Entry saves, board loads from the local chunks, no outside request |
 | Form rules, same setup, before the move to a local copy | A bad URL and an email in notes are refused, an upper case UUID is saved lower case |
 | Contact field on the local copy with the `test-repo` backend | `@yharby` is refused, `owner@example.org` is saved |
