@@ -15,6 +15,7 @@ import { buildCatalog, buildIndex, indexText, renderPage } from '../scripts/lib/
 import { ROOT, loadSpec } from '../scripts/lib/spec.mjs';
 import { NOT_READ, POLICY, STORE_LIMITS, checkStore, notChecked, selfTest, summaryOf, verdictOf, writerOf } from '../scripts/lib/store.mjs';
 import { checkOnce, inTurns } from './quick.mjs';
+import { fileOf, monthsBack, writeMonths } from './store-months.mjs';
 import { BASE, webFetcher } from './store-web.mjs';
 
 const spec = await loadSpec();
@@ -85,10 +86,11 @@ const onWeb = (web) => `return real.validate(target, { ...options, limits: { ...
 const EMPTY = 'return { findings: [], counts: { data_files: 1 } };';
 
 test('the table names rules the pinned validator has, and both pins name the same profile', async () => {
-  const { INCOMPLETE, RULES } = await import(join(spec.validator, 'src/core/rules.mjs'));
+  const { INCOMPLETE, PARTIAL, RULES } = await import(join(spec.validator, 'src/core/rules.mjs'));
   for (const rule of Object.keys(POLICY)) assert.ok(RULES.has(rule), rule);
   assert.deepEqual([...INCOMPLETE].sort(), NOT_READ);
   for (const rule of INCOMPLETE) assert.ok(Object.hasOwn(POLICY, rule), `${rule} says that a run is not complete and has no line in POLICY`);
+  for (const rule of PARTIAL) assert.equal(POLICY[rule], 'info', `${rule} says what a check was not asked to read`);
   assert.match(RULES.get('OST-FIL-001').title, /thumbnail/);
   assert.match(RULES.get('OST-LNK-002').title, /not linked by its month Catalog/);
   assert.equal(JSON.parse(readFileSync(join(spec.validator, 'spec.json'), 'utf8')).commit, spec.commit);
@@ -101,7 +103,7 @@ test('the table names rules the pinned validator has, and both pins name the sam
 test('the path of a finding says who writes the document', () => {
   for (const [writer, paths] of Object.entries({
     board: ['collection.json', 'README.md', 'AGENTS.md', `${ITEM}.json`, `${ITEM}.parquet`, 'other.png', `${MONTH}/day=23/catalog.json`],
-    host: ['catalog.json', 'items.parquet', ...guides(YEAR), ...guides(MONTH)], thumbnail: ['thumbnail.png'], store: ['', URL_OF_THING],
+    host: ['catalog.json', 'items.parquet', ...guides(YEAR), ...guides(MONTH)], thumbnail: ['thumbnail.png'], store: ['', URL_OF_THING, 'raw/', `${YEAR}/month=13/`],
   })) for (const path of paths) assert.equal(writerOf(path, './thumbnail.png'), writer, path);
   for (const name of ['a.png', 'map-1_b.v2.jpg', 'a.jpeg', 'a.webp']) assert.equal(writerOf(name, `./${name}`), 'thumbnail', name);
   // The owner writes the href, and it can never free another document. Each one names the very path of the finding.
@@ -280,15 +282,84 @@ test('the default check of a Thing runs the validator in its own process on the 
   assert.match(silent.errors.join(), /^the store could not be read, /);
 });
 
-test('the age of a store does not use up the check, since a long listing is given up', async () => {
-  const root = storeWith(updated);
-  const { asked, report, status, warnings, complete } = await readsOf({ root, listing: 300_000 });
-  assert.equal(asked.filter((path) => path === 'listing').length, STORE_LIMITS.listNames / 1000 + 1);
+// Stores of many months. Each one is made once, and change gets the folder of its Thing.
+const manyMonths = (counts, change = () => {}) => {
+  const root = folder();
+  const at = join(root, `thing=${THING}`);
+  writeMonths(at, join(spec.validator, 'test/fixtures/store', `thing=${THING}`), spec, counts);
+  change(at);
+  return root;
+};
+const AGE = monthsBack(36).map(([name]) => name);
+const YEARS_3 = [10, 10, 10, ...Array(33).fill(1)];
+const damage = (path) => (at) => edit(join(at, `${path}.json`), (d) => { d.assets.data['table:row_count'] += 1; });
+const inMonths = (asked) => new Set(asked.map((path) => /year=\d{4}\/month=\d{2}/.exec(path)?.[0]).filter(Boolean));
+
+test('a store of 36 months is checked in full and costs no more than one of 4 months', async () => {
+  const [old, young] = [manyMonths(YEARS_3), manyMonths(YEARS_3.slice(0, 4))];
+  for (const listing of [true, false]) {
+    const [long, short] = [await readsOf({ root: old, listing }), await readsOf({ root: young, listing })];
+    for (const { status, errors, warnings, complete, settled, report } of [long, short]) {
+      assert.deepEqual([status, errors, warnings, complete, settled, report.counts.data_files], ['valid', [], [], true, true, 24]);
+      assert.ok(report.partial);
+    }
+    assert.equal(long.asked.length, short.asked.length);
+    assert.ok(long.asked.length < 80, `${long.asked.length}`);
+    assert.deepEqual([...inMonths(long.asked)].sort(), AGE.slice(0, 3).sort());
+  }
+});
+
+test('a very long listing of an old month costs nothing, and one of the newest month is given up', async () => {
+  const listings = (asked) => asked.filter((path) => path === 'listing').length;
+  const old = await readsOf({ root: manyMonths(YEARS_3), more: { folder: `${AGE[20]}/day=01`, count: 300_000 } });
+  // The Thing, its newest year and three months.
+  assert.deepEqual([listings(old.asked), old.status, old.warnings, old.complete, old.settled], [5, 'valid', [], true, true]);
+  const web = { root: storeWith(updated), more: { folder: `${MONTH}/day=01`, count: 300_000 } };
+  const { asked, report, status, warnings, complete } = await readsOf(web);
+  assert.equal(listings(asked), 2 + STORE_LIMITS.listNames / 1000 + 1);
   assert.deepEqual([status, complete, report.counts.data_files], ['valid', true, 3]);
   assert.ok(ids(warnings).includes('OST-CRL-008'));
   // Without a listing only the Catalogs of the host lead to the files. When they are old, the newest files were not seen.
-  const old = await readsOf({ root: storeWith(), listing: 300_000 });
-  assert.deepEqual([old.status, old.complete, old.warnings[0]], ['valid', false, 'the store was not checked in full']);
+  const behind = await readsOf({ ...web, root: storeWith() });
+  assert.deepEqual([behind.status, behind.complete, behind.warnings[0]], ['valid', false, 'the store was not checked in full']);
+});
+
+test('a broken file in the newest month marks a store of 36 months, and one in an old month does not', async () => {
+  const last = fileOf(AGE[0], 9);
+  for (const listing of [true, false]) {
+    const broken = await readsOf({ root: manyMonths(YEARS_3, damage(last)), listing });
+    assert.deepEqual([broken.status, ids(broken.errors), broken.complete], ['invalid', ['OST-ITM-001', 'OST-ITM-005'], true]);
+    assert.ok(broken.errors[0].includes(`${last}.json`));
+    // Neither a broken file nor a Catalog of the host is looked at there, also one that gives no answer.
+    const web = { root: manyMonths(YEARS_3, damage(fileOf(AGE[20], 0))), listing, busy: { [`${AGE[20]}/catalog.json`]: 503 } };
+    const old = await readsOf(web);
+    assert.deepEqual([old.status, old.errors, old.warnings, old.complete, old.settled], ['valid', [], [], true, true]);
+  }
+});
+
+test('months with few files are filled up from the ones before, and no more than three are read', async () => {
+  const files = async (counts) => (await readsOf({ root: manyMonths(counts) })).report.counts.data_files;
+  assert.deepEqual([await files([1, 1, 30, 30]), await files([1, 1, 1, 30])], [24, 3]);
+});
+
+test('a folder that is no part of the layout never hides that the newest files were read', async () => {
+  const { status, errors, warnings, complete, settled } = await readsOf({ root: storeWith(), more: { folder: 'raw', count: 3000 } });
+  assert.deepEqual([status, errors, ids(warnings), complete, settled], ['valid', [], ['OST-CRL-008'], true, true]);
+});
+
+test('a link of the host to files that their owner deleted does not mark an empty store', async () => {
+  // Some stores answer 403 for a file that is gone, also one that can be listed.
+  const root = storeWith((at) => rmSync(join(at, `${MONTH}/day=23`), { recursive: true }));
+  for (const missing of [404, 403]) {
+    const { status, errors, complete, read, settled } = await readsOf({ root, missing });
+    assert.deepEqual([status, errors, complete, read, settled], ['valid', [], false, false, true], `${missing}`);
+  }
+  // Only a full listing can tell that. Without one the file can be there.
+  const lost = [finding('OST-CRL-009', { path: '' }), finding('OST-CRL-001', { path: `${ITEM}.json` })];
+  const status = (listing) => verdictOf(summaryOf({ findings: lost, counts: { data_files: 0 }, listing }, real.RULES)).status;
+  assert.deepEqual([status(true), status(false)], ['valid', 'unreachable']);
+  // A guide of the board that gives no answer still counts.
+  assert.equal((await readsOf({ root, missing: 403, busy: { 'README.md': 503 } })).status, 'unreachable');
 });
 
 test('a run that a limit cuts short says that the store was not checked and marks nothing', async () => {
@@ -312,8 +383,25 @@ test('one rule about documents of two writers gives two lines, and what a report
   const both = verdict([finding('OST-DOC-001', { path: `${YEAR}/catalog.json` }), finding('OST-DOC-001', { path: `${ITEM}.json` })]);
   assert.deepEqual([both.status, ids(both.errors), ids(both.warnings)], ['invalid', ['OST-DOC-001'], ['OST-DOC-001']]);
   const findings = Array.from({ length: 1000 }, (_, n) => finding('OST-LNK-002', { path: `${n}` }));
-  const { rules: [rule, ...others] } = summaryOf({ findings, findings_left_out: { 'OST-LNK-002': 3321 }, counts: { data_files: 1 } }, real.RULES);
+  const { rules: [rule, ...others] } = summaryOf({ findings, findings_left_out: { 'OST-LNK-002': { board: 3321 } }, counts: { data_files: 1 } }, real.RULES);
   assert.deepEqual([rule.count, rule.path, others], [4321, '0', []]);
+  // Each kind counts for its own writer. A finding with no document has the kind board there.
+  const kinds = { 'OST-DOC-001': { host: 5, board: 7 }, 'OST-CRL-001': { board: 9 } };
+  const { rules } = summaryOf({ findings: [finding('OST-DOC-001', { path: `${ITEM}.json` }), finding('OST-DOC-001', { path: `${YEAR}/catalog.json` }), finding('OST-CRL-001', { path: '' })],
+    findings_left_out: kinds, counts: { data_files: 1 } }, real.RULES);
+  assert.deepEqual(rules.map((r) => [r.writer, r.count]), [['board', 8], ['host', 6], ['store', 10]]);
+});
+
+test('the pinned validator counts what it leaves out in the form that is read here', async () => {
+  const root = storeWith((at) => edit(join(at, MONTH, 'catalog.json'), (d) => {
+    for (let n = 0; n < 1100; n += 1) {
+      const [dd, hh, mm] = [1 + Math.floor(n / 96), Math.floor((n % 96) / 4), (n % 4) * 15].map((part) => String(part).padStart(2, '0'));
+      d.links.push({ rel: 'item', href: `./day=${dd}/data_${hh}${mm}.json`, type: 'application/geo+json' });
+    }
+  }));
+  const { report, status, warnings } = await readsOf({ root });
+  assert.deepEqual([report.findings_left_out, status], [{ 'OST-LNK-001': { board: 100 } }, 'valid']);
+  assert.match(warnings.find((line) => line.startsWith('OST-LNK-001')), /, 1100 found,/);
 });
 
 test('a store is complete when its newest files were found and read', () => {
@@ -321,6 +409,7 @@ test('a store is complete when its newest files were found and read', () => {
   assert.deepEqual(['2026-12-25T00:00:00Z', '2026-12-23T23:59:59Z', 'x', undefined].map(behind), [true, false, false, false]);
   for (const rule of NOT_READ) assert.equal(verdict([finding(rule)]).complete, false, rule);
   assert.equal(verdict([]).complete, true);
+  for (const rule of ['OST-CRL-003', 'OST-CRL-012']) assert.equal(verdict([finding(rule, { severity: 'info', path: '' })]).complete, true, rule);
   assert.equal(verdict([], { data_files: 0 }).complete, false);
   assert.equal(verdict([finding('OST-CRL-001', { path: 'thumbnail.png' })]).complete, true);
   // A Catalog the host has not written says nothing about the files, and how far the others are behind counts above.
@@ -749,6 +838,9 @@ test('a Collection that is gone when the check reads it keeps the mark', async (
   await run(1, await checked({ root: storeWith(both(updated, wrongRows)) }));
   const lost = await checkStore(URL_OF_THING, { ...spec, validator: standIn(gone) });
   assert.deepEqual([lost.status, ids(lost.warnings).includes('OST-LNK-001'), lost.settled], ['valid', true, false], lost.warnings.join());
+  // Gone only when it is read again after the listing.
+  const later = await checkStore(URL_OF_THING, { ...spec, validator: standIn(gone.replace('> 1', '> 2')) });
+  assert.deepEqual([later.status, ids(later.warnings).includes('OST-CRL-001'), later.settled], ['valid', true, false], later.warnings.join());
   assert.equal((await run(2, lost)).status, 'invalid');
   assert.equal((await run(3, await checked({ root }))).status, 'valid');
 });
@@ -764,6 +856,30 @@ test('each reason for a check that is not complete keeps a mark or does not', ()
   assert.equal(settled('OST-LNK-001', 'collection.json'), false);
   // Only the Collection of the Thing, not every path that ends like it.
   assert.equal(settled('OST-LNK-001', `${MONTH}/day=23/collection.json`), true);
+});
+
+test('a check that read no data file and left older ones out keeps the mark, and one that read some does not', async () => {
+  const settled = (rule, data_files, path = '') => summaryOf({ findings: [finding(rule, { path })], counts: { data_files } }, real.RULES).settled;
+  for (const rule of ['OST-CRL-003', 'OST-CRL-008', 'OST-CRL-012']) assert.deepEqual([settled(rule, 0), settled(rule, 1)], [false, true], rule);
+  // A folder that is no part of the layout is no sign of older files.
+  assert.equal(settled('OST-CRL-008', 0, 'raw/'), true);
+
+  // The files of the newest three months are gone, and only their Catalogs are left. The broken one can be in an older month.
+  const emptied = (at) => { for (const month of AGE.slice(0, 3)) rmSync(join(at, `${month}/day=20`), { recursive: true }); };
+  const counts = [2, 2, 2, 2, 2];
+  for (const listing of [true, false]) {
+    const { run } = series();
+    await run(0, await checked({ root: manyMonths(counts), listing }));
+    assert.equal((await run(1, await checked({ root: manyMonths(counts, damage(fileOf(AGE[0], 1))), listing }))).status, 'invalid');
+    const nothing = await checked({ root: manyMonths(counts, emptied), listing });
+    assert.deepEqual([nothing.status, nothing.complete, nothing.read, nothing.settled], ['valid', false, false, false], nothing.warnings.join());
+    assert.deepEqual([(await run(2, nothing)).status, (await run(3, await checked({ root: manyMonths(counts), listing }))).status], ['invalid', 'valid']);
+  }
+});
+
+test('a marked store of 36 months loses its mark in the first check after it is mended', async () => {
+  const [good, broken] = [manyMonths(YEARS_3), manyMonths(YEARS_3, damage(fileOf(AGE[0], 9)))];
+  for (const listing of [true, false]) await mended({ root: good, listing }, { root: broken, listing }, 'invalid', `${listing}`);
 });
 
 test('a new invalid takes the place of unreachable', async () => {

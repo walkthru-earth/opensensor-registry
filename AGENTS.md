@@ -135,9 +135,6 @@ both use it.
 
 Not built, on purpose.
 
-- The check of a store starts from its newest months. opensensor-validator has `maxMonths`
-  for that, so move its pin in `spec.json` and set it in `STORE_LIMITS`, see
-  [issue 7 of walkthru-earth/opensensor-validator](https://github.com/walkthru-earth/opensensor-validator/issues/7).
 - Group the children in sub Catalogs at 20 Things or more, as PORTO-CORE-078 of the
   Portolan specification asks. A moving Thing has no cell and no Collection names a
   country, so the grouping needs a decision first.
