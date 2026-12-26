@@ -309,6 +309,7 @@ publishes to GitHub Pages. It runs once a day at 02:41 UTC, and once when a chan
 | `index.html` | A page that lists them |
 | `README.md`, `AGENTS.md` | The two guides the Portolan profile asks for beside a Catalog |
 | `admin/` | A copy of the form |
+| `brand/`, `favicon.ico` | The logo, icons and font of the page and the form, [docs/brand.md](docs/brand.md) |
 
 `index.json` has `generated`, `spec_commit`, `history` and `things`. Each Thing has
 these fields. The last two rows are `null` for a Thing that is neither valid nor

@@ -1,5 +1,5 @@
 # yaml-language-server: $schema=https://unpkg.com/@sveltia/cms@5.22.0/schema/sveltia-cms.json
-# OpenSensor registry, the Sveltia CMS form. See docs/cms.md before changing it.
+# OpenSensor.Space registry, the Sveltia CMS form. See docs/cms.md before changing it.
 
 backend:
   name: github
@@ -12,6 +12,20 @@ backend:
   auth_methods: [oauth]
   # Placeholder for the URL of the sign in Worker. See the owner setup in docs/cms.md.
   base_url: https://replace-me.invalid
+
+# The look, docs/brand.md. The files are in brand/ and index.html loads the font.
+app_title: OpenSensor.Space registry
+logo:
+  src: /brand/logo.png
+theme:
+  colors:
+    accent: '#9ADDE7'
+    # The CMS makes its grays from this. With Ink here, small gray text in light mode is below 4.5 to 1,
+    # and with this one it is above it in both modes.
+    neutral: '#73737F'
+  fonts:
+    body: Quicksand
+  border_radius: 16
 
 publish_mode: editorial_workflow
 

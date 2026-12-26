@@ -42,3 +42,9 @@ This list is not complete. The
 [package.json](https://github.com/sveltia/sveltia-cms/blob/v5.22.0/package.json) of that
 release names every direct dependency, among them Svelte, Lexical, Leaflet, Immutable,
 marked and yaml.
+
+The font in `brand/` is a copy too, and `brand/SHA256SUMS` has its SHA-256.
+
+| Files | Project | Source | License |
+| --- | --- | --- | --- |
+| `brand/quicksand.woff2` | Quicksand, Copyright 2019 The Quicksand Project Authors, with Reserved Font Name "Quicksand", Fontsource 6.0.0, Latin | <https://cdn.jsdelivr.net/fontsource/fonts/quicksand:vf@6.0.0/latin-wght-normal.woff2> | [OFL-1.1](brand/quicksand.LICENSE.txt) |
