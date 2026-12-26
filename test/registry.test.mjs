@@ -604,6 +604,7 @@ const runOf = async (ids, now, last, options) => {
   return { text, index: JSON.parse(text), children: childrenOf(JSON.parse(text)) };
 };
 const noTime = { ...fast({}), budgetMs: 0 };
+const DAY = 86_400_000;
 
 test('with more Things than the time is enough for, the others keep their status and stay linked, and the next run starts with them', { timeout: 60_000 }, async () => {
   const ids = thingIds(12);
@@ -660,13 +661,23 @@ test('a Thing that is not read on 31 runs in a row stays in the Catalog, valid o
     assert.deepEqual(last.index.things, then, `run ${n}`);
     assert.deepEqual(last.children.toSorted(), [urlOf(FIXED), urlOf(MOVING)]);
   }
-  // A run that reads it and gets no answer takes it out, since its first failure is more than 30 days ago.
-  last = await runOf([FIXED, MOVING], day(41), last.text, fast({ [urlOf(FIXED)]: example(FIXED) }));
-  assert.deepEqual(last.children, [urlOf(FIXED)]);
-  assert.deepEqual([last.index.things[1].stale, last.index.things[1].unreachable_since, last.index.things[1].last_checked], [false, day(1), day(41)]);
+  // The 39 days without a read do not count when it fails again. 29 more days with a read do.
+  const read = fast({ [urlOf(FIXED)]: example(FIXED) });
+  const out = 41 + GRACE_DAYS - 1;
+  for (let n = 41; n <= out; n += 1) {
+    last = await runOf([FIXED, MOVING], day(n), last.text, read);
+    const [, thing] = last.index.things;
+    assert.deepEqual([thing.stale, thing.unreachable_since, thing.unread_ms, thing.last_checked], [n < out, day(1), 39 * DAY, day(n)], `day ${n}`);
+    assert.equal(last.children.length, n < out ? 2 : 1);
+  }
   // Out of the Catalog it stays out, and a run without time does not bring it back.
-  last = await runOf([FIXED, MOVING], day(42), last.text, noTime);
+  last = await runOf([FIXED, MOVING], day(out + 1), last.text, noTime);
   assert.deepEqual(last.children, [urlOf(FIXED)]);
+  // A good read ends the count, and the next failure starts at zero.
+  last = await runOf([MOVING], day(out + 2), last.text, fast({ [urlOf(MOVING)]: example(MOVING) }));
+  assert.deepEqual([last.index.things[0].status, last.index.things[0].unread_ms], ['valid', 0]);
+  last = await runOf([MOVING], day(out + 3), last.text, fast({}));
+  assert.deepEqual([last.index.things[0].unreachable_since, last.index.things[0].unread_ms, last.children.length], [day(out + 3), 0, 1]);
 });
 
 test('a store that gives no answer in its own time is unreachable, and one that our time cut off is not read', async () => {
@@ -685,6 +696,8 @@ test('a store that gives no answer in its own time is unreachable, and one that 
       assert.deepEqual([status, errors.length], ['unread', 1]);
       assert.match(errors[0], /not read, the time for this run was used up/);
     }
+    // All tries ended by themselves, with less time left than one read may take.
+    assert.equal((await one({ fetcher: busy, budgetMs: 10_000 })).status, 'unreachable');
     // An answer that breaks a rule needs no more time.
     assert.equal((await one({ fetcher: async () => new Response('x'), budgetMs: 100 })).status, 'invalid');
   } finally {
@@ -694,11 +707,95 @@ test('a store that gives no answer in its own time is unreachable, and one that 
 
 test('a store that gives no answer leaves the Catalog after 30 days, also when some runs had no time for it', async () => {
   let last = await runOf([FIXED], day(0), undefined, fast({ [urlOf(FIXED)]: example(FIXED) }));
-  for (let n = 1; n <= GRACE_DAYS + 1; n += 1) {
+  // One day in three has no time, so by day 46 there were 15 of them and 30 others since day 1.
+  for (let n = 1; n <= 46; n += 1) {
     last = await runOf([FIXED], day(n), last.text, n % 3 === 0 ? noTime : fast({}));
     assert.deepEqual([last.index.things[0].status, last.index.things[0].unreachable_since], ['unreachable', day(1)]);
-    assert.equal(last.children.length, n > GRACE_DAYS ? 0 : 1, `day ${n}`);
+    assert.equal(last.children.length, n >= 46 ? 0 : 1, `day ${n}`);
   }
+});
+
+test('the time without a read counts as time and not as runs, and a wrong value in the last index gives no more days', async () => {
+  const good = await runOf([FIXED], day(0), undefined, fast({ [urlOf(FIXED)]: example(FIXED) }));
+  // Four runs on one day, two of them without time. From the read at 6 hours to the unread run at 18 hours are 12 hours.
+  let last = await runOf([FIXED], day(1), good.text, fast({}));
+  for (const [at, options] of [[1.25, fast({})], [1.5, noTime], [1.75, noTime], [2, fast({})]]) last = await runOf([FIXED], day(at), last.text, options);
+  assert.deepEqual([last.index.things[0].unread_ms, last.index.things[0].unreachable_since], [DAY / 2, day(1)]);
+  // The other kind of failure does not start the count again.
+  last = await runOf([FIXED], day(3), last.text, fast({ [urlOf(FIXED)]: 'null' }));
+  assert.deepEqual([last.index.things[0].status, last.index.things[0].unread_ms, last.index.things[0].unreachable_since], ['invalid', DAY / 2, day(1)]);
+
+  // First failure on day 1, last read on day 35, so at most 34 days can have had no read.
+  const old = { ...good.index.things[0], status: 'unreachable', unreachable_since: day(1), last_checked: day(35) };
+  const next = async (unread, generated = day(35), options = fast({}), change = {}) => (await runOf([FIXED], day(36), JSON.stringify({ generated, things: [{ ...old, unread_ms: unread, ...change }] }), options)).index.things[0];
+  for (const most of [10 * DAY, 34 * DAY]) assert.deepEqual([(await next(most)).stale, (await next(most)).unread_ms], [true, most]);
+  for (const wrong of [34 * DAY + 1, 1e300, -1, -40 * DAY, 10.5, `${10 * DAY}`, [10 * DAY], {}, true, null, undefined]) {
+    for (const options of [fast({}), noTime]) {
+      const thing = await next(wrong, day(35), options);
+      assert.deepEqual([thing.stale, thing.unread_ms], [false, 0], JSON.stringify(wrong));
+    }
+  }
+  // The date of the last index is as hostile. One that is not after the last read and not in the future adds nothing.
+  for (const generated of [day(99), day(2), 'soon', 7, null, undefined, '2026-02-30T00:00:00Z']) assert.equal((await next(0, generated)).unread_ms, 0, `${generated}`);
+  assert.equal((await next(0, day(35.5))).unread_ms, DAY / 2);
+  // A first failure after the last read cannot take time from before it.
+  assert.equal((await next(0, day(35.5), fast({}), { unreachable_since: day(35.25) })).unread_ms, DAY / 4);
+});
+
+test('a failure at an old address says nothing about the new one, which gets its own 30 days', async () => {
+  const [a, b] = [entryOf(FIXED), entryOf(FIXED)];
+  b.entry = { ...b.entry, collection: `https://other.example/thing=${FIXED}/collection.json` };
+  const bad = { [a.entry.collection]: 'null', [b.entry.collection]: 'null' };
+  const good = { [a.entry.collection]: example(FIXED), [b.entry.collection]: example(FIXED) };
+  for (const gap of [false, true]) {
+    let text;
+    const run = async (n, entry, pages) => {
+      const history = await loadHistory(SITE, fast(text === undefined ? {} : { [`${SITE}/index.json`]: text }));
+      const results = await checkThings([entry], spec, { lastRead: (e) => lastRead(e, history, day(n)), ...(pages ? fast(pages) : noTime) });
+      text = indexText(buildIndex(results, spec, day(n), history));
+      const { things: [thing] } = JSON.parse(text);
+      return { thing, linked: childrenOf(JSON.parse(text)).length };
+    };
+    await run(0, a, good);
+    await run(1, a, bad);
+    await run(20, a, bad);
+    if (gap) assert.deepEqual((({ thing: t }) => [t.status, t.invalid_since, t.unread_ms])(await run(50, b)), ['unread', null, 0]);
+    for (const n of [51, 52]) {
+      const { thing } = await run(n, b, bad);
+      assert.deepEqual([thing.status, thing.invalid_since, thing.unreachable_since, thing.unread_ms], ['invalid', day(51), null, 0]);
+    }
+    // Once it was good at the new address it is linked there, and a new failure leaves it 30 days.
+    assert.equal((await run(53, b, good)).linked, 1);
+    for (const n of [54, 54 + GRACE_DAYS - 1]) assert.equal((await run(n, b, bad)).linked, 1, `day ${n}`);
+    assert.equal((await run(54 + GRACE_DAYS, b, bad)).linked, 0);
+  }
+});
+
+test('a day that is not in the calendar is no date, and an offset or a long fraction is', () => {
+  const checked = (last) => {
+    const old = { id: FIXED, collection: urlOf(FIXED), status: 'valid', last_checked: last };
+    return carry({ id: FIXED, url: urlOf(FIXED), status: 'unread' }, { things: new Map([[FIXED, old]]) }, '2028-12-31T00:00:00.000Z').last_checked;
+  };
+  for (const wrong of ['2026-02-30T00:00:00Z', '2026-02-29T00:00:00Z', '2026-04-31T12:00:00Z', '2026-02-30T00:00:00+02:00', '2026-13-01T00:00:00Z', '2026-01-32T00:00:00Z', '2026-00-10T00:00:00Z', '2026-01-00T00:00:00Z']) assert.equal(checked(wrong), null, wrong);
+  assert.equal(checked('2026-02-28T00:00:00Z'), '2026-02-28T00:00:00.000Z');
+  assert.equal(checked('2028-02-29T00:00:00Z'), '2028-02-29T00:00:00.000Z');
+  // With the offset it is another day in UTC.
+  assert.equal(checked('2026-03-01T01:00:00+02:00'), '2026-02-28T23:00:00.000Z');
+  assert.equal(checked('2026-01-31T23:00:00-02:00'), '2026-02-01T01:00:00.000Z');
+  assert.equal(checked(`2026-02-28T00:00:00.${'1'.repeat(40)}Z`), '2026-02-28T00:00:00.111Z');
+});
+
+test('two builds on one day read the Things in another order', async () => {
+  const ids = thingIds(20);
+  const things = folder(Object.fromEntries(ids.map((id) => [`${id}.yaml`, yamlOf(id)])));
+  const orderAt = async (now) => {
+    const asked = [];
+    await build({ things, out: join(scratch, 'ties'), admin: join(scratch, 'none'), now, options: { ...fast({}), tries: 1, fetcher: async (url) => { asked.push(url); return new Response('', { status: 404 }); } } });
+    return asked;
+  };
+  const [one, two] = [await orderAt('2026-01-01T02:41:00.000Z'), await orderAt('2026-01-01T02:41:00.001Z')];
+  assert.deepEqual(one.toSorted(), two.toSorted());
+  assert.notDeepEqual(one, two);
 });
 
 test('a new Thing that was not read is in the index as unread, not in the Catalog, and first in the next run', async () => {
@@ -707,7 +804,7 @@ test('a new Thing that was not read is in the index as unread, not in the Catalo
   assert.deepEqual(late.children, [urlOf(FIXED)]);
   const none = { title: null, mobility: null, bbox: null, grid_code: null, temporal: null, updated: null };
   assert.deepEqual(late.index.things[1], { id: MOVING, entry: `things/${MOVING}.yaml`, collection: urlOf(MOVING), status: 'unread', errors: [], warnings: [],
-    last_checked: null, invalid_since: null, unreachable_since: null, store_checked: null, stale: false, ...none });
+    last_checked: null, invalid_since: null, unreachable_since: null, store_checked: null, unread_ms: 0, stale: false, ...none });
   assert.match(renderPage(late.index, {}), /<td class="unread">unread<\/td>/);
   // A second run without time changes nothing, and it is still first.
   const again = await runOf([FIXED, MOVING], day(2), late.text, noTime);
@@ -740,8 +837,9 @@ test('the Thing that was read longest ago is read first, and the text of the run
 test('a last index with other values cannot give a status, a date or an old address to a Thing that was not read', async () => {
   const { index } = await runOf([FIXED], day(0), undefined, fast({ [urlOf(FIXED)]: example(FIXED) }));
   const next = (change) => runOf([FIXED], day(5), JSON.stringify({ things: [{ ...index.things[0], ...change }] }), noTime);
-  const kept = await next({});
-  assert.deepEqual([kept.index.things[0], kept.children.length], [index.things[0], 1]);
+  const warnings = ['the store was not checked in full'];
+  const kept = await next({ warnings });
+  assert.deepEqual([kept.index.things[0], kept.children.length], [{ ...index.things[0], warnings }, 1]);
   const failing = { status: 'invalid', invalid_since: day(0), last_checked: day(1) };
   assert.deepEqual([(await next(failing)).index.things[0].stale, (await next({ ...failing, stale: 'x' })).index.things[0].stale], [true, true]);
   for (const change of [

@@ -126,7 +126,8 @@ const readThing = async ({ name, id, entry, errors }, spec, options) => {
 };
 
 // Reads and checks one entry. The status is valid, invalid, unreachable, or unread when the time of the run ended first,
-// which is no fault of the Thing. The Collection and its facts are given only when valid. It never throws, since the owner of one store must not be able to stop the build of the network.
+// which is no fault of the Thing. The Collection and its facts are given only when valid. It never
+// throws, since the owner of one store must not be able to stop the build of the network.
 export const checkThing = async (entry, spec, options) => {
   let result;
   try {

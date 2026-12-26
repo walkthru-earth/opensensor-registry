@@ -110,10 +110,11 @@ That limit is ours, so it never marks a Thing.
 
 - A Thing whose Collection the build did not read in time keeps its status, its facts and its
   dates from the last `index.json`, and it stays linked when it was linked. `last_checked`
-  keeps the older date, and the log says that the Thing was not read. A run that does not read
-  a Thing never starts its 30 days and never takes it out of the Catalog.
+  keeps the older date, and the log says that the Thing was not read. Such a run does not start
+  its 30 days, and the time does not count to them.
 - A Thing with no usable earlier entry for its address has nothing to keep. It is `unread`, and
-  it is not linked until a run reads it.
+  it is not linked until a run reads it. So a linked Thing leaves the Catalog when its address
+  changed, or the last `index.json` could not be read, and that run does not read it.
 - The time counts as ours when it ends before the store had all of its 3 tries. A store that
   had them and gave no good answer is `unreachable`.
 - Each run starts with the Things that were read longest ago, and those never read come first.
@@ -229,7 +230,8 @@ stale.
 | Field | Meaning |
 | --- | --- |
 | `id`, `entry`, `collection` | The UUID, the file here and the address of the Collection |
-| `invalid_since`, `unreachable_since` | When it first failed that way. Both are kept until it is valid again |
+| `invalid_since`, `unreachable_since` | When it first failed that way. Both are kept until it is valid again or its address changes |
+| `unread_ms` | How much of the time since the first failure does not count to the 30 days, in milliseconds, since the runs had no time to read the Thing. It is added at the next read that fails, and is 0 while the Thing does not fail |
 | `stale` | `true` when it fails and is still linked with its last known data |
 | `status` | `valid`, `invalid` when a rule is broken, `unreachable` when the store gave no good answer, `unread` when no run had the time to read it and no usable earlier result is known, which is no fault of the Thing |
 | `errors` | What is wrong, at most 5 lines. `npm run validate` shows more |
@@ -241,8 +243,7 @@ stale.
 
 A Thing that stops passing stays in `catalog.json` for 30 days, counted from its
 first failed run. For that time it is `stale`, with its last known title and place.
-Only a run that reads the Thing takes it out. That run counts all days since the first
-failure, also those on which no run had time for it.
+Time in which the runs did not read the Thing does not count, and `unread_ms` holds it.
 Then it leaves `catalog.json` until it passes again, and stays in `index.json` with
 its errors. This holds for `invalid` and `unreachable` alike. An owner gets time to
 fix a small mistake, and a Collection that stays wrong does not mislead readers for
