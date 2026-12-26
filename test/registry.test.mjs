@@ -1,7 +1,7 @@
 // Runs offline after `npm run setup`. The good Collections are the examples of the pinned stac-opensensor commit, and
 // each broken case changes one thing in a copy of one of them.
 import assert from 'node:assert/strict';
-import childProcess, { spawnSync } from 'node:child_process';
+import childProcess, { execFile, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
@@ -24,6 +24,7 @@ import { buildCatalog, buildIndex, indexText, renderPage } from '../scripts/lib/
 import { ROOT, loadSpec } from '../scripts/lib/spec.mjs';
 import { escapeHtml, printable } from '../scripts/lib/text.mjs';
 import { HOST_FILE, upload } from '../scripts/store-upload.mjs';
+import { checkOnce, inTurns } from './quick.mjs';
 
 const FIXED = '3f2b9c1e-6a7d-4e58-9b1c-2d4f6a8e0c13';
 const MOVING = '7c1e4b9a-3d52-4f86-a0b7-e9d2c5f81a46';
@@ -33,6 +34,11 @@ const urlOf = (id) => `https://store.example/net/thing=${id}/collection.json`;
 const yamlOf = (id) => `collection: ${urlOf(id)}\ncontact: octocat\n`;
 
 const PRIVATE = `collection: ${urlOf(FIXED)}\ncontact_private: true\n`;
+
+// spawnSync that lets other processes run at the same time.
+const node = (args, env = process.env) => new Promise((done) => {
+  execFile(process.execPath, args, { encoding: 'utf8', env }, (error, stdout, stderr) => done({ status: error ? error.code : 0, stdout, stderr }));
+});
 
 const scratch = mkdtempSync(join(tmpdir(), 'registry-test-'));
 after(() => rmSync(scratch, { recursive: true, force: true }));
@@ -54,7 +60,7 @@ const serve = (pages) => async (url) => {
 // The check of the store reads the network in a process of its own, so a stand in takes its place too.
 // The tests of that check are in store.test.mjs.
 const goodStore = async () => ({ status: 'valid', errors: [], warnings: [], complete: true });
-const fast = (pages, extra = {}) => ({ fetcher: serve(pages), waitMs: 0, store: goodStore, ...extra });
+const fast = (pages, extra = {}) => ({ fetcher: serve(pages), waitMs: 0, store: goodStore, checkCollection: checkOnce, ...extra });
 const check = (id, body) => checkThing({ name: `${id}.yaml`, id, errors: [], ...parseEntry(yamlOf(id)) }, spec, fast({ [urlOf(id)]: body }));
 const changed = (id, change) => {
   const doc = JSON.parse(example(id));
@@ -413,12 +419,12 @@ test('one hostile Collection does not stop the build of the others', async () =>
     changed(FIXED, (d) => { d.links = { length: 1 }; }),
     'null', '7', '[]', '"x"',
   ];
-  for (const body of bodies) {
-    const { things: [bad, good] } = await build({ things, out: join(scratch, 'hostile'), admin: join(scratch, 'none'), now: day(0),
+  await inTurns([...bodies.entries()], async ([n, body]) => {
+    const { things: [bad, good] } = await build({ things, out: join(scratch, `hostile-${n}`), admin: join(scratch, 'none'), now: day(0),
       options: fast({ [urlOf(FIXED)]: body, [urlOf(MOVING)]: example(MOVING) }) });
     assert.deepEqual([bad.status, good.status], ['invalid', 'valid'], body.slice(0, 80));
     assert.ok(bad.errors.length > 0);
-  }
+  });
 });
 
 test('a throw while one Thing is read marks only that Thing', async () => {
@@ -1119,56 +1125,66 @@ test('text from outside cannot be a log command or HTML', () => {
   assert.equal(escapeHtml('<a href="\'&">'), '&lt;a href=&quot;&#39;&amp;&quot;&gt;');
 });
 
-test('the validate command fails a pull request with a bad entry, and passes one with no entry change', () => {
+test('the validate command fails a pull request with a bad entry, and passes one with no entry change', async () => {
   const tree = (files) => {
     const at = folder();
     mkdirSync(join(at, 'things'));
     for (const [name, text] of Object.entries(files)) writeFileSync(join(at, 'things', name), text);
     return at;
   };
-  const run = (base, head, event = eventOf('octocat', 'NONE'), env = {}, paths = ['things/x']) => spawnSync(process.execPath, [join(ROOT, 'scripts/validate.mjs'), '--base', base, '--head', head, '--event', event, '--paths', join(folder({ paths: paths.map((path) => `${path}\0`).join('') }), 'paths')], { encoding: 'utf8', env: { ...process.env, INTAKE_BOT_LOGIN: '', ...env } });
+  const run = (base, head, event = eventOf('octocat', 'NONE'), env = {}, paths = ['things/x']) => node([join(ROOT, 'scripts/validate.mjs'), '--base', base, '--head', head, '--event', event, '--paths', join(folder({ paths: paths.map((path) => `${path}\0`).join('') }), 'paths')], { ...process.env, INTAKE_BOT_LOGIN: '', ...env });
   const base = tree({ [`${FIXED}.yaml`]: yamlOf(FIXED) });
-  const same = run(base, tree({ [`${FIXED}.yaml`]: yamlOf(FIXED) }));
+  const hiddenBase = tree({ [`${FIXED}.yaml`]: PRIVATE });
+  const intake = eventOf('intake[bot]', 'NONE', { type: 'Bot' });
+  const wide = [base, tree({ [`${FIXED}.yaml`]: yamlOf(FIXED) })];
+  const env = { INTAKE_BOT_LOGIN: 'intake[bot]' };
+  const other = PRIVATE.replace(FIXED, MOVING);
+  // No run changes a file, so they go side by side.
+  const [same, bad, gone, stolen, member, taken, named, unnamed, outside, boss, swap, more, maintained, person, shared, blind] = await inTurns([
+    [base, tree({ [`${FIXED}.yaml`]: yamlOf(FIXED) })],
+    [base, tree({ [`${FIXED}.yaml`]: yamlOf(FIXED), '$(touch x)\n::error::.yaml': 'x' })],
+    [base, tree({})],
+    [base, tree({}), eventOf('mallory', 'CONTRIBUTOR')],
+    [base, tree({}), eventOf('mallory', 'MEMBER')],
+    [base, tree({ [`${FIXED}.yaml`]: yamlOf(FIXED).replace('octocat', 'mallory') }), eventOf('mallory', 'NONE')],
+    [hiddenBase, tree({}), intake, env],
+    [hiddenBase, tree({}), intake],
+    [...wide, undefined, {}, ['things/x', 'admin/config.yml', '\n::error::x']],
+    [...wide, eventOf('boss', 'MEMBER'), {}, ['admin/config.yml']],
+    [hiddenBase, tree({ [`${MOVING}.yaml`]: other }), intake, env],
+    [hiddenBase, tree({ [`${FIXED}.yaml`]: PRIVATE, [`${MOVING}.yaml`]: other }), intake, env],
+    [hiddenBase, tree({ [`${MOVING}.yaml`]: other }), eventOf('boss', 'MEMBER')],
+    // The rule is for the bot only. A person may swap two entries of their own.
+    [base, tree({ [`${MOVING}.yaml`]: yamlOf(FIXED).replace(FIXED, MOVING) })],
+    [...wide, undefined, { INTAKE_BOT_LOGIN: 'github-actions[bot]' }],
+  ], (args) => run(...args)).then(async (runs) => [...runs,
+    // Without the list of paths the check would pass what it did not look at.
+    await node([join(ROOT, 'scripts/validate.mjs'), '--base', base, '--head', base, '--event', eventOf('octocat', 'NONE')])]);
   assert.equal(same.status, 0, same.stderr);
   assert.match(same.stdout, /0 entries checked/);
-  const bad = run(base, tree({ [`${FIXED}.yaml`]: yamlOf(FIXED), '$(touch x)\n::error::.yaml': 'x' }));
   assert.equal(bad.status, 1, bad.stderr);
   assert.match(bad.stdout, /1 entries checked, 0 removed, 1 failed/);
   assert.doesNotMatch(bad.stdout, /^\s*::/m);
-  const gone = run(base, tree({}));
   assert.equal(gone.status, 0, gone.stderr);
   assert.match(gone.stdout, /^removed /m);
-  const stolen = run(base, tree({}), eventOf('mallory', 'CONTRIBUTOR'));
   assert.equal(stolen.status, 1);
   assert.match(stolen.stdout, /only its contact or a maintainer/);
-  assert.equal(run(base, tree({}), eventOf('mallory', 'MEMBER')).status, 0);
-  const taken = run(base, tree({ [`${FIXED}.yaml`]: yamlOf(FIXED).replace('octocat', 'mallory') }), eventOf('mallory', 'NONE'));
+  assert.equal(member.status, 0);
   assert.equal(taken.status, 1);
   assert.match(taken.stdout, /the author is mallory/);
-  const hiddenBase = tree({ [`${FIXED}.yaml`]: PRIVATE });
-  const intake = eventOf('intake[bot]', 'NONE', { type: 'Bot' });
-  assert.equal(run(hiddenBase, tree({}), intake, { INTAKE_BOT_LOGIN: 'intake[bot]' }).status, 0);
-  assert.equal(run(hiddenBase, tree({}), intake).status, 1);
-  const wide = [base, tree({ [`${FIXED}.yaml`]: yamlOf(FIXED) })];
-  const outside = run(...wide, undefined, {}, ['things/x', 'admin/config.yml', '\n::error::x']);
+  assert.equal(named.status, 0);
+  assert.equal(unnamed.status, 1);
   assert.equal(outside.status, 1);
   assert.match(outside.stdout, /refused admin\/config\.yml is outside things\/[^]* 2 failed/);
   assert.doesNotMatch(outside.stdout, /^\s*::/m);
-  assert.equal(run(...wide, eventOf('boss', 'MEMBER'), {}, ['admin/config.yml']).status, 0);
-  const env = { INTAKE_BOT_LOGIN: 'intake[bot]' };
-  const other = PRIVATE.replace(FIXED, MOVING);
-  const swap = run(hiddenBase, tree({ [`${MOVING}.yaml`]: other }), intake, env);
+  assert.equal(boss.status, 0);
   assert.equal(swap.status, 1);
   assert.match(swap.stdout, /refused the intake cannot remove and add entries in one pull request/);
-  assert.doesNotMatch(run(hiddenBase, tree({ [`${FIXED}.yaml`]: PRIVATE, [`${MOVING}.yaml`]: other }), intake, env).stdout, /remove and add/);
-  assert.doesNotMatch(run(hiddenBase, tree({ [`${MOVING}.yaml`]: other }), eventOf('boss', 'MEMBER')).stdout, /remove and add/);
-  // The rule is for the bot only. A person may swap two entries of their own.
-  assert.doesNotMatch(run(base, tree({ [`${MOVING}.yaml`]: yamlOf(FIXED).replace(FIXED, MOVING) })).stdout, /remove and add/);
-  const shared = run(...wide, undefined, { INTAKE_BOT_LOGIN: 'github-actions[bot]' });
+  assert.doesNotMatch(more.stdout, /remove and add/);
+  assert.doesNotMatch(maintained.stdout, /remove and add/);
+  assert.doesNotMatch(person.stdout, /remove and add/);
   assert.equal(shared.status, 2);
   assert.match(shared.stderr, /github-actions\[bot\] is refused/);
-  // Without the list of paths the check would pass what it did not look at.
-  const blind = spawnSync(process.execPath, [join(ROOT, 'scripts/validate.mjs'), '--base', base, '--head', base, '--event', eventOf('octocat', 'NONE')], { encoding: 'utf8' });
   assert.equal(blind.status, 2);
 });
 

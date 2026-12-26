@@ -89,6 +89,13 @@ const checkDocument = async (id, url, doc, spec, ms) => {
   }
 };
 
+// All that is computed from one Collection. It reads no network and no store, so one document gives one answer unless a
+// limit of CHECK_LIMITS stops it.
+export const checkCollection = async (id, url, doc, spec, limits) => {
+  const { errors, late, ...rest } = await checkDocument(id, url, doc, spec, limits.ms);
+  return { ...rest, errors: late ? errors : [...errors, ...await stacErrors(doc, spec, limits.stacMs)] };
+};
+
 // A fault of the check itself is ours and never marks the Thing.
 const storeOf = async (store, url, spec, options, collection) => {
   try {
@@ -112,9 +119,10 @@ const readThing = async ({ name, id, entry, errors }, spec, options) => {
   const limits = { ...CHECK_LIMITS, ...options?.checkLimits };
   const wrong = shapeError(collection) ?? sizeError(collection, limits);
   if (wrong) return { ...result, errors: [wrong] };
-  const { errors: found, late, facts, factsError, notes } = await checkDocument(id, entry.collection, collection, spec, limits.ms);
+  // Only code that calls checkThing can give another check. The tests give one that runs checkCollection once for each
+  // document. Neither an entry, a document nor the environment reaches it.
+  const { errors: found, facts, factsError, notes } = await (options?.checkCollection ?? checkCollection)(id, entry.collection, collection, spec, limits);
   result.errors.push(...found);
-  if (!late) result.errors.push(...await stacErrors(collection, spec, limits.stacMs));
   if (result.errors.length === 0 && factsError) result.errors.push(factsError);
   if (result.errors.length > 0) return result;
   // The deeper check of the store, its File Items and Parquet files. The pull request check and the daily build use it.

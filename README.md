@@ -152,7 +152,7 @@ plain file name that ends in `.png`, `.jpg`, `.jpeg` or `.webp`, in lower case.
 | Rule | Reason | Effect here |
 | --- | --- | --- |
 | `OST-FIL-001` | No thumbnail in the store. The host draws it, and it is optional | A warning |
-| `OST-LNK-001` | A Catalog links a document that is gone or not written yet. The stale document is the one of the host | A warning |
+| `OST-LNK-001` | A Catalog links a document that is gone or not written yet, and the stale document is the one of the host. Or `collection.json` was gone when the check read it | A warning |
 | `OST-LNK-002` | A month Catalog does not link a File Item yet. The host writes it | A warning |
 | `OST-LNK-004` | The root Catalog does not link the Thing. The host writes it | A warning |
 | `OST-CRL-001` | A read failed, such as by an HTTP 403, 429 or 500 | `unreachable` for a document of the board when no File Item was read with its Parquet file, otherwise a warning |
@@ -211,6 +211,8 @@ A check that did not end does not clear a mark either.
   is another question than `store_checked`, which also needs the newest data files.
 - The mark `unreachable` of a store says only that its data could not be read. So it also ends
   when a check reads a File Item with its Parquet file.
+- A mark can also end on a day when the listing or a Catalog could not be read. The next check
+  that finds the fault sets it again with a new date.
 - A Collection that fails in between, or a run with no time for the Thing, does not take the mark
   away. A changed address does, and so does a last `index.json` that could not be read.
 - A mark from the Collection alone ends with a good read of the Collection, also when the store
@@ -223,7 +225,8 @@ A check that did not end does not clear a mark either.
 | `OST-CRL-002`, a crash or no time | Yes, the check did not run to its end |
 | `OST-CRL-009`, no data file | No, there is nothing wrong to see |
 | `OST-CRL-010`, a gap in the validator | Yes, since what the board wrote was not checked in full. Not on a document of the host |
-| `OST-LNK-001`, a Catalog links a File Item that is gone | No, the stale document is the one of the host |
+| `OST-LNK-001` on `collection.json`, it was gone when the check read it | Yes, what it says was not checked |
+| `OST-LNK-001` on any other document, a Catalog links what is gone | No, the stale document is the one of the host |
 | `OST-LNK-005`, the Catalogs are behind | No, the host is late |
 
 The 30 days and the order follow the same line.
