@@ -139,7 +139,7 @@ Not built, on purpose.
   Portolan specification asks. A moving Thing has no cell and no Collection names a
   country, so the grouping needs a decision first.
 - Remove `tools/upload_catalog.*` from opensensor-space-firmware and move its test here,
-  after the daily workflow has written to the real store once.
+  now that the daily workflow has written to the real store, tested on 2026-12-26.
 - An issue that mentions the contact after some failed days. It needs `issues: write`.
 - A proof file beside `collection.json` that names the GitHub user.
 - A versioned schema for `index.json`, and an index as Parquet.
