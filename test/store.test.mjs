@@ -14,6 +14,7 @@ import { checkQueue } from '../scripts/lib/intake-check.mjs';
 import { buildCatalog, buildIndex, indexText, renderPage } from '../scripts/lib/network.mjs';
 import { ROOT, loadSpec } from '../scripts/lib/spec.mjs';
 import { NOT_READ, POLICY, STORE_LIMITS, checkStore, notChecked, selfTest, summaryOf, verdictOf, writerOf } from '../scripts/lib/store.mjs';
+import { checkOnce, inTurns } from './quick.mjs';
 import { BASE, webFetcher } from './store-web.mjs';
 
 const spec = await loadSpec();
@@ -521,7 +522,7 @@ const series = () => {
   world.run = async (n, more, at = entry) => {
     const history = await loadHistory(SITE, { waitMs: 0, fetcher: async () => (world.last ? new Response(world.last) : new Response('', { status: 404 })) });
     const web = webFetcher({ root, busy: more.busy });
-    const [result] = await checkThings([at], spec, { waitMs: 0, store: async () => more, ...(more === NO_TIME ? NO_TIME : {}),
+    const [result] = await checkThings([at], spec, { waitMs: 0, checkCollection: checkOnce, store: async () => more, ...(more === NO_TIME ? NO_TIME : {}),
       fetcher: (url, ...rest) => web(url.replace('https://moved.example.org/', BASE), ...rest) });
     const index = buildIndex([result], spec, day(n), history);
     world.last = indexText(index);
@@ -671,7 +672,13 @@ test('a last index with a wrong mark or a wrong wait gives neither', async () =>
 });
 
 // The next tests run the pinned validator in the process of checkStore, and carry its verdicts from day to day.
-const checked = (web) => checkStore(URL_OF_THING, { ...spec, validator: standIn(onWeb(web)) }, { thumbnail: './thumbnail.png' });
+// One check for each store and web. No test changes a store after its first check, and one store gives one verdict.
+const verdicts = new Map();
+const checked = async (web) => {
+  const key = JSON.stringify(web);
+  if (!verdicts.has(key)) verdicts.set(key, checkStore(URL_OF_THING, { ...spec, validator: standIn(onWeb(web)) }, { thumbnail: './thumbnail.png' }));
+  return structuredClone(await verdicts.get(key));
+};
 // The board always links the year of its Collection, so that link stays.
 const noData = (at) => rmSync(join(at, YEAR), { recursive: true });
 const wrongRows = (at) => edit(join(at, `${ITEM}.json`), (d) => { d.assets.data['table:row_count'] += 1; });
@@ -688,31 +695,35 @@ const mended = async (good, broken, status, what) => {
 
 test('a Thing with no data file yet loses its mark when its guides are good again', async () => {
   // In the second kind the board linked its year, and the host wrote no Catalog yet.
+  const cases = [];
   for (const [kind, change] of [['no data', noData], ['nothing of the host', without(...guides(MONTH), ...guides(YEAR))]]) {
     const root = storeWith(change);
     const gone = storeWith(both(change, without('README.md')));
     for (const web of [{ listing: true }, { listing: false, missing: 404 }, { listing: false, missing: 403 }]) {
       const what = `${kind} ${JSON.stringify(web)}`;
-      await mended({ root, ...web }, { root, ...web, busy: { '*': 503 } }, 'unreachable', what);
+      cases.push([{ root, ...web }, { root, ...web, busy: { '*': 503 } }, 'unreachable', what]);
       // With a listing the second kind has data files that can be read, so one failed read is a warning there.
-      if (kind === 'no data' || !web.listing) await mended({ root, ...web }, { root, ...web, busy: { 'README.md': 503 } }, 'unreachable', what);
-      await mended({ root, ...web }, { root: gone, ...web }, web.missing === 403 ? 'unreachable' : 'invalid', what);
+      if (kind === 'no data' || !web.listing) cases.push([{ root, ...web }, { root, ...web, busy: { 'README.md': 503 } }, 'unreachable', what]);
+      cases.push([{ root, ...web }, { root: gone, ...web }, web.missing === 403 ? 'unreachable' : 'invalid', what]);
     }
   }
+  await inTurns(cases, (one) => mended(...one));
 });
 
 test('a document of the host that is missing or cannot be read does not keep the mark of a mended Thing', async () => {
+  const cases = [];
   for (const names of [[`${MONTH}/README.md`, `${MONTH}/AGENTS.md`], [`${YEAR}/README.md`], [...guides(YEAR), ...guides(MONTH), 'thumbnail.png']]) {
     const change = both(without(...names), updated);
     for (const web of [{ listing: true, missing: 403 }, { listing: true }, { listing: false, missing: 403 }, { listing: false }]) {
       // Without a listing and without a Catalog no check finds the broken File Item.
       if (!web.listing && names.length > 2) continue;
-      await mended({ root: storeWith(change), ...web }, { root: storeWith(both(change, wrongRows)), ...web }, 'invalid', `${names[0]} ${JSON.stringify(web)}`);
+      cases.push([{ root: storeWith(change), ...web }, { root: storeWith(both(change, wrongRows)), ...web }, 'invalid', `${names[0]} ${JSON.stringify(web)}`]);
     }
   }
   // A host that is days behind, and an Item that the owner took away while the host still links it.
-  await mended({ root: storeWith(), listing: false }, { root: storeWith(wrongRows), listing: false }, 'invalid', 'behind');
-  await mended({ root: storeWith(both(updated, without(`${ITEM}.json`, `${ITEM}.parquet`))), listing: false }, { root: storeWith(both(updated, wrongRows)), listing: false }, 'invalid', 'taken away');
+  cases.push([{ root: storeWith(), listing: false }, { root: storeWith(wrongRows), listing: false }, 'invalid', 'behind']);
+  cases.push([{ root: storeWith(both(updated, without(`${ITEM}.json`, `${ITEM}.parquet`))), listing: false }, { root: storeWith(both(updated, wrongRows)), listing: false }, 'invalid', 'taken away']);
+  await inTurns(cases, (one) => mended(...one));
 });
 
 test('what the board wrote and the check did not read keeps the mark', async () => {
@@ -726,6 +737,22 @@ test('what the board wrote and the check did not read keeps the mark', async () 
   assert.equal((await run(5, await checked(good))).status, 'valid');
 });
 
+test('a Collection that is gone when the check reads it keeps the mark', async () => {
+  const root = storeWith(updated);
+  // The first read finds the Collection, and each later one gets a 404.
+  const gone = `let reads = 0;
+    const web = webFetcher({ root: ${JSON.stringify(root)} });
+    const fetcher = (url, more) => (url.endsWith('/collection.json') && ++reads > 1 ? Promise.resolve(new Response('', { status: 404 })) : web(url, more));
+    return real.validate(target, { ...options, limits: { ...options.limits, waitMs: 1 }, fetcher });`;
+  const { run } = series();
+  await run(0, await checked({ root }));
+  await run(1, await checked({ root: storeWith(both(updated, wrongRows)) }));
+  const lost = await checkStore(URL_OF_THING, { ...spec, validator: standIn(gone) });
+  assert.deepEqual([lost.status, ids(lost.warnings).includes('OST-LNK-001'), lost.settled], ['valid', true, false], lost.warnings.join());
+  assert.equal((await run(2, lost)).status, 'invalid');
+  assert.equal((await run(3, await checked({ root }))).status, 'valid');
+});
+
 test('each reason for a check that is not complete keeps a mark or does not', () => {
   const settled = (rule, path) => summaryOf({ findings: [finding(rule, { path })], counts: { data_files: 1 } }, real.RULES, './thumbnail.png').settled;
   const [guide, file, host, picture, store] = ['README.md', `${ITEM}.parquet`, `${MONTH}/catalog.json`, 'thumbnail.png', ''];
@@ -734,6 +761,7 @@ test('each reason for a check that is not complete keeps a mark or does not', ()
     'OST-CRL-001': [guide, file], 'OST-CRL-002': all, 'OST-CRL-008': [guide, file], 'OST-CRL-009': [], 'OST-CRL-010': [guide, file, store], 'OST-CRL-011': [guide, file],
     'OST-LNK-001': [], 'OST-LNK-005': [],
   })) assert.deepEqual(all.filter((path) => !settled(rule, path)), keeps, rule);
+  assert.equal(settled('OST-LNK-001', 'collection.json'), false);
 });
 
 test('a new invalid takes the place of unreachable', async () => {
@@ -795,6 +823,9 @@ test('a check is missed only when the run had no time for it or could not start 
   const silent = (code) => code.replace('[{', '[{ rule: "OST-CRL-001", severity: "error", path: "README.md", message: "" }, {');
   assert.deepEqual(await missed(silent(waits), close()), ['valid', true]);
   assert.deepEqual(await missed(silent(stopped), {}), ['unreachable', false]);
+  // A broken document that was found by then stays broken.
+  const found = waits.replace('[{', '[{ rule: "OST-ITM-001", severity: "error", path: "collection.json", message: "" }, {');
+  assert.deepEqual(await missed(found, close()), ['invalid', false]);
   // The same for the first document.
   const first = 'throw new EntryError("no answer");';
   assert.deepEqual(await missed(`await new Promise((done) => { setTimeout(done, options.limits.totalMs); }); ${first}`, close()), ['valid', true]);
