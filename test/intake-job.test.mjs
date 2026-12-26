@@ -1305,6 +1305,33 @@ test('new values sent before an old pull request is merged are not lost in silen
   }
 });
 
+// A limit that docs/intake.md names. The job cannot tell this from notes that a maintainer changed before the merge.
+test('other notes sent while a pull request opens whose answer is lost leave a merged row listed, and its owner can remove it', async (t) => {
+  const lose = { answer: () => { throw new Error('the answer is lost'); }, 'second read': (w) => { w.rowsFail = true; } };
+  for (const [name, lost] of Object.entries(lose)) {
+    const w = world(t);
+    w.good(FIXED);
+    await w.register(FIXED, { notes: 'old' });
+    w.during = async () => {
+      assert.equal(await w.register(FIXED, { notes: 'new' }), 202);
+      // As in the real order, the job read the rows, the owner sent the Thing and then the pull request was made.
+      w.github.pulls[0].created_at = new Date(Date.now() + 1000).toISOString();
+      lost(w);
+    };
+    assert.equal(await w.run(), 1, name);
+    w.during = undefined;
+    w.rowsFail = false;
+    w.github.merge(1);
+    w.later(DAY);
+    assert.equal(await w.run(), 0, name);
+    const main = () => readSimpleEntry(w.github.branches.get('main').get(fileOf(FIXED)));
+    assert.deepEqual([w.state(FIXED), main().notes], ['listed', 'old'], name);
+    await w.own('DELETE', FIXED);
+    await w.run();
+    assert.equal(removals(w).length, 1, name);
+  }
+});
+
 test('an open pull request with older values is closed at once, also while the store is silent', async (t) => {
   const w = world(t);
   w.good(FIXED);

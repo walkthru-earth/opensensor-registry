@@ -13,14 +13,20 @@ export const inTurns = async (items, work, size = 4) => {
 };
 
 // Many tests read the same good Collection on many days. Its checks compute the same each time and start a thread and a
-// process, so this runs the real ones once for each document. An answer with an error is not kept, since a limit of time
-// can cause one.
+// process, so this runs the real ones once for each document. An answer with an error and a check that threw are not kept,
+// since a limit of time or a passing fault can cause one.
 const known = new WeakMap();
 export const checkOnce = async (id, url, doc, spec, limits) => {
   if (!known.has(spec)) known.set(spec, new Map());
   const [answers, key] = [known.get(spec), JSON.stringify([id, url, limits, doc])];
   if (!answers.has(key)) answers.set(key, checkCollection(id, url, doc, spec, limits));
-  const answer = await answers.get(key);
+  let answer;
+  try {
+    answer = await answers.get(key);
+  } catch (e) {
+    answers.delete(key);
+    throw e;
+  }
   if (answer.errors.length > 0 || answer.factsError) answers.delete(key);
   return structuredClone(answer);
 };

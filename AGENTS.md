@@ -74,6 +74,8 @@ Rules that hold in every repo.
 - One Thing must never stop or hold up the build. What fails on a document marks that
   Thing. A check that computes on a document belongs in `document.mjs`, which runs in a
   thread with a time limit, after the limit on the number of values.
+- A check that makes a buffer from a document needs a bound of its own, since the memory
+  limit of the thread for `document.mjs` does not count buffers.
 - A job that can sign in to the store, to Pages, to the intake Worker or as the App
   installs no package and reads no document of a Thing. `build` and `intake-check` do
   that and hand files over. Tests check it. What they hand over counts as hostile.
@@ -133,7 +135,8 @@ both use it.
 
 Not built, on purpose.
 
-- The check of a store starts from its newest month once the validator can, see
+- The check of a store starts from its newest months. opensensor-validator has `maxMonths`
+  for that, so move its pin in `spec.json` and set it in `STORE_LIMITS`, see
   [issue 7 of walkthru-earth/opensensor-validator](https://github.com/walkthru-earth/opensensor-validator/issues/7).
 - Group the children in sub Catalogs at 20 Things or more, as PORTO-CORE-078 of the
   Portolan specification asks. A moving Thing has no cell and no Collection names a
