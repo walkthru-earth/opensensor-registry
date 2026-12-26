@@ -98,8 +98,8 @@ A pull request is checked only for the entries it changes.
 8. The author may make the change, as above. A pull request that changes a file outside
    `things/` fails unless its author is a maintainer.
 9. Its store follows the profile, see [below](#the-check-of-the-store). This runs only when
-   steps 2 to 7 pass. It reads the newest 24 data files only, and a redirect to another
-   host is refused there.
+   steps 2 to 7 pass. It reads the newest 24 data files of the newest three months only, and
+   a redirect to another host is refused there.
 
 When the address is not in the store the Collection names, the check prints a note
 and a reviewer looks at it. It can be a custom domain or a copy.
@@ -133,8 +133,9 @@ result does not change until the pin does.
 
 Step 9 runs [opensensor-validator](https://github.com/walkthru-earth/opensensor-validator)
 at the commit in [spec.json](spec.json), with the packages of its own lock file. It reads
-the Catalogs and guides of the Thing, a listing when the store gives one, and its newest 24
-data files, each with its File Item and Parquet footer. Its
+the newest three months of the Thing. In these it reads up to 24 of the newest data files, each
+with its File Item and Parquet footer, the Catalogs with their guides, and a listing when the
+store gives one. Nothing older is read or reported. Its
 [RULES.md](https://github.com/walkthru-earth/opensensor-validator/blob/main/RULES.md)
 explains each rule id.
 
@@ -145,8 +146,9 @@ guides and for `items.parquet`, which the catalog host writes later, for the thu
 and for a listing. A month Catalog that links a File Item which is gone is a warning too,
 since the stale document is the one of the host. Lost data keeps its own rules. A File Item
 without its Parquet file is `OST-PAR-001`, and with a listing a Parquet file that lost its
-File Item is `OST-PAR-002`. Without a listing, a newest File Item that is gone means that the
-store was not checked in full. The thumbnail counts as one only when its `href` is `./` and a
+File Item is `OST-PAR-002`. When the store answers 403 for that File Item, it is a failed read,
+`OST-CRL-001`. Without a listing, a newest File Item that is gone means that the store was not
+checked in full. The thumbnail counts as one only when its `href` is `./` and a
 plain file name that ends in `.png`, `.jpg`, `.jpeg` or `.webp`, in lower case.
 
 | Rule | Reason | Effect here |
@@ -156,11 +158,13 @@ plain file name that ends in `.png`, `.jpg`, `.jpeg` or `.webp`, in lower case.
 | `OST-LNK-002` | A month Catalog does not link a File Item yet. The host writes it | A warning |
 | `OST-LNK-004` | The root Catalog does not link the Thing. The host writes it | A warning |
 | `OST-CRL-001` | A read failed, such as by an HTTP 403, 429 or 500 | `unreachable` for a document of the board when no File Item was read with its Parquet file, otherwise a warning |
-| `OST-CRL-002` | A limit of ours stopped the check. A good store that grows can meet it | A warning |
+| `OST-CRL-002` | A limit of ours stopped the check. A good store that answers slowly can meet it | A warning |
+| `OST-CRL-003` | Older files were left out, since the check asks for the newest 24 | Not shown |
 | `OST-CRL-008` | Something is beyond a limit of the validator, which says nothing bad about it | A warning |
 | `OST-CRL-009` | No data file was found. The Thing can be new | A warning |
 | `OST-CRL-010` | A gap in the validator, not a fault of the store | A warning |
 | `OST-CRL-011` | A symbolic link or a special file, only in a local folder | A warning |
+| `OST-CRL-012` | Older months were left out, since the check asks for the newest three, or a year Catalog links a name that is no month | Not shown |
 | `OST-PQT-015` | A file names another board template than the Collection, which is right after an update | Not shown |
 | Any other with severity error | The board wrote it wrongly | `invalid`, and a warning when it is not about a document of the board |
 | Any other with severity warning | | A warning |
@@ -172,21 +176,37 @@ file. When one was, the store counts as not checked in full and the Thing is not
 some stores answer 403 for a file that its owner deleted. The table in
 `scripts/lib/store.mjs` sets this.
 
-- One Thing costs about 60 requests and 0.5 MB, measured on two Things with 24 files each
-  in one month. Each file costs two requests and each further month three.
+- One Thing usually costs 60 to 75 requests, however old it is. Each of the 24 files costs two,
+  and each of the three months about four. A listing costs one more for each further 1,000 names
+  of a month, up to 20 for one month. Links to files that are gone cost up to about 40 more, and
+  each read that has to be tried again costs one. The limit is the 60 seconds.
+  This was measured with 24 files in each month and an answer after 0.45 seconds, from a stand
+  in for the network.
+
+  | Months in the store | Requests with a listing | Time | Requests without one | Time |
+  | --- | --- | --- | --- | --- |
+  | 1 | 62 | 12 s | 60 | 11 s |
+  | 12 | 70 | 15 s | 66 | 14 s |
+  | 36 | 70 | 16 s | 66 | 14 s |
+
+- Three months are enough for the newest 24 files. A Thing that writes a file every 15 minutes
+  has them in 6 hours, so in at most two months. The third is for a month with only a few files.
+  A Thing that has fewer than 24 files in its newest three months is checked with those. A month
+  counts when it has a file or a Catalog, so one whose files were deleted still counts while its
+  Catalog is there.
 - The daily check reads the newest files only. It covers about 6 hours of a Thing that
   writes a file every 15 minutes, and an older file is not checked again.
-- A listing of more than 20,000 names is given up. The year and month Catalogs then lead to
-  the newest files they link. When those Catalogs are more than two days behind the
+- A listing of more than 20,000 names in one month is given up. The year and month Catalogs then
+  lead to the newest files they link. When those Catalogs are more than two days behind the
   Collection, the store counts as not checked in full.
-- The cost grows with the number of months, since the validator reads the Catalog and the two
-  guides of every month before any data file. About 12 months can use up the 60 seconds, with
-  0.45 seconds for one read. After that the store counts as not checked, until the validator
-  can start from the newest month.
 - A store without a listing is only as fresh as the `updated` that its owner writes.
 - On a store without a listing that answers 403 for a missing file, a Thing counts as
   `unreachable` when every one of the newest linked data files that the check reads was
   deleted, until newer files are linked or the dead links are dropped from the month Catalogs.
+- On a store with a listing that answers 403 for a missing file, a dead link in a month Catalog
+  looks like a File Item that could not be read. It keeps a mark until the host drops the link.
+  When no File Item was read together with its Parquet file, it can also make the Thing
+  `unreachable`. When the listing shows no data file at all, such a link counts for nothing.
 - A check during an upload can mark a Thing for one day, which never removes it from the
   Catalog, since that takes 30 days.
 - The check runs in a process of its own. It starts no read after 60 seconds or 64 MiB, and
@@ -207,12 +227,14 @@ A check that did not end does not clear a mark either.
 - `store_mark` in `index.json` holds the mark that a check of the store set. The Thing keeps its
   status, its errors and its dates until a check runs to its end, reads all that it asks for of
   what the board wrote, and finds it good. `warnings` say what the last run did.
-- What the host writes never keeps a mark, and neither does a Thing that has no data file. This
+- What the host writes never keeps a mark, and neither does a Thing that has no data file. The
+  one case where a Catalog that could not be read does is in the table below. This
   is another question than `store_checked`, which also needs the newest data files.
 - The mark `unreachable` of a store says only that its data could not be read. So it also ends
   when a check reads a File Item with its Parquet file.
-- A mark can also end on a day when the listing or a Catalog could not be read. The next check
-  that finds the fault sets it again with a new date.
+- On a store without a listing a mark can also end on a day when a year or month Catalog could
+  not be read, since nothing else leads to the newest files. The same holds on a day when a listing
+  fails. The next check that finds the fault sets the mark again with a new date.
 - A Collection that fails in between, or a run with no time for the Thing, does not take the mark
   away. A changed address does, and so does a last `index.json` that could not be read.
 - A mark from the Collection alone ends with a good read of the Collection, also when the store
@@ -223,7 +245,10 @@ A check that did not end does not clear a mark either.
 | `OST-CRL-001`, `OST-CRL-008` or `OST-CRL-011` on a document of the board | Yes, it was not read, or not in full |
 | The same on a document of the host, the thumbnail or a listing | No, the board did not write it |
 | `OST-CRL-002`, a crash or no time | Yes, the check did not run to its end |
-| `OST-CRL-009`, no data file | No, there is nothing wrong to see |
+| `OST-CRL-008` on a folder that is no part of the layout, or on too many names or years | No, none of the newest files is there. The next but one line comes first |
+| `OST-CRL-003` or `OST-CRL-012`, older files or months were left out | No, the check was not asked to read them |
+| No data file was found, older files or months were left out, and there is no full listing and a Catalog or the listing could not be read | Yes, the check saw no data and there is more |
+| `OST-CRL-009`, no data file in any other case | No, there is nothing wrong to see. That holds also when only Catalogs still name the newest months |
 | `OST-CRL-010`, a gap in the validator | Yes, since what the board wrote was not checked in full. Not on a document of the host |
 | `OST-LNK-001` on `collection.json`, it was gone when the check read it | Yes, what it says was not checked |
 | `OST-LNK-001` on any other document, a Catalog links what is gone | No, the stale document is the one of the host |
@@ -241,8 +266,8 @@ The 30 days and the order follow the same line.
   likely ours. Then the time of these checks does not count. With one store nobody can tell.
 - The self test shows that the validator starts and works on a local folder. It does not show
   that reads over the network work.
-- A marked Thing whose store takes longer than the 60 seconds keeps its mark also when it was
-  mended, until the validator needs less time for it.
+- A marked Thing whose store is so slow that the newest three months take longer than the 60
+  seconds keeps its mark also when it was mended. The age of a store is no reason for that.
 
 In a pull request and in the intake.
 
@@ -289,7 +314,7 @@ stale.
 | `errors` | What is wrong, at most 5 lines. `npm run validate` shows more |
 | `last_checked` | When the Thing was last read. Equal to `generated` when this run read it. An older date means that this run had no time for it, and all fields of the Thing are from that date. `null` while it is `unread` |
 | `warnings` | What the check of the store found that does not mark the Thing, at most 5 lines |
-| `store_checked` | When the newest files of the store were last all found and read, whatever was wrong with them, or `null`. A new address starts again |
+| `store_checked` | When the newest files of the store, at most 24 of its newest three months, were last all found and read, whatever was wrong with them, or `null`. A new address starts again |
 | `store_mark` | The `status` and `errors` that a check of the store set, until a later check clears them, or `null` |
 | `store_waiting_since` | Since when the store waits for its check, when the last read of the Thing left no time for it. Otherwise `null` |
 | `title`, `mobility`, `bbox`, `temporal`, `updated` | As in the Collection, with the title cut at 200 characters. `temporal` is start and end, and the end is `null` while it runs |
