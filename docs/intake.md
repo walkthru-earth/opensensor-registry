@@ -402,9 +402,8 @@ Take the form offline as well, so that nobody sends a new one.
 
 This is a description of what is built, not legal advice.
 
-- The **publisher** decides about the data. Its name and the removal address are marked
-  placeholders in the form, `[[DATA CONTROLLER NAME]]` and `[[REMOVAL ADDRESS]]`, until the
-  owner gives them.
+- The **publisher** decides about the data. It is Walkthru.Earth, and the removal address is
+  `hi@walkthru.earth`. The form names both.
 - **Cloudflare is the processor.** It hosts the Worker and the database and handles the
   contact for the publisher [8]. Only the registry maintainers, and Cloudflare that stores it
   for us, can read the contact. The form says the same, and a test compares both. Of the
@@ -468,7 +467,7 @@ after "Set up the repository" in the README.
   `REPOSITORY_ID`.
 - [ ] 6. In the dashboard make a **Turnstile** widget, mode **Managed**, with that host name
   and no other. Put the site key in `public/index.html`. The site key is public.
-- [ ] 7. Fill in the data controller and the removal address in `public/index.html`. Have
+- [ ] 7. Check that mail to the removal address in `public/index.html` reaches you. Have
   the text of the page read by someone who knows the privacy law that applies.
 - [ ] 8. `npx wrangler secret put TURNSTILE_SECRET` and paste the secret key. It goes in no
   file. If the Worker does not exist yet, the command offers to make it.
