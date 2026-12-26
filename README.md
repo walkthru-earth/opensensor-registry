@@ -209,10 +209,6 @@ A check that did not end does not clear a mark either.
   what the board wrote, and finds it good. `warnings` say what the last run did.
 - What the host writes never keeps a mark, and neither does a Thing that has no data file. This
   is another question than `store_checked`, which also needs the newest data files.
-- One case is special. When the mark is about data files, the store has no listing, and a year or
-  month Catalog is gone or cannot be read, then nobody can look for the data files. The mark
-  stays until a data file is read or the Catalogs show that there is none. `files` in
-  `store_mark` says that a mark is about data files.
 - The mark `unreachable` of a store says only that its data could not be read. So it also ends
   when a check reads a File Item with its Parquet file.
 - A Collection that fails in between, or a run with no time for the Thing, does not take the mark
@@ -291,7 +287,7 @@ stale.
 | `last_checked` | When the Thing was last read. Equal to `generated` when this run read it. An older date means that this run had no time for it, and all fields of the Thing are from that date. `null` while it is `unread` |
 | `warnings` | What the check of the store found that does not mark the Thing, at most 5 lines |
 | `store_checked` | When the newest files of the store were last all found and read, whatever was wrong with them, or `null`. A new address starts again |
-| `store_mark` | The `status` and `errors` that a check of the store set, until a later check clears them, and `files`, which is `true` when they are about data files. Otherwise `null` |
+| `store_mark` | The `status` and `errors` that a check of the store set, until a later check clears them, or `null` |
 | `store_waiting_since` | Since when the store waits for its check, when the last read of the Thing left no time for it. Otherwise `null` |
 | `title`, `mobility`, `bbox`, `temporal`, `updated` | As in the Collection, with the title cut at 200 characters. `temporal` is start and end, and the end is `null` while it runs |
 | `grid_code` | `H3-` and the cell of a fixed Thing. The Collection does not name the cell, so it comes from the bbox, and only when the bbox is exactly that of one cell. Otherwise `null` |

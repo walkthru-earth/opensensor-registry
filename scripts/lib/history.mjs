@@ -92,21 +92,20 @@ const textsOf = (texts) => (Array.isArray(texts) ? texts : []).slice(0, 5).filte
 // The mark that a check of the store set, or null. It is apart from status and errors, since a Collection that fails in
 // between replaces those. A mark without its date, or on a valid Thing, is not one of this build.
 const markOf = (old, now) => {
-  const { status, errors, files } = old?.store_mark ?? {};
+  const { status, errors } = old?.store_mark ?? {};
   if (!['invalid', 'unreachable'].includes(status) || old.status === 'valid' || !pastTime(old[`${status}_since`], now)) return null;
-  return { status, errors: textsOf(errors), files: files !== false };
+  return { status, errors: textsOf(errors) };
 };
 
-// The mark after this run. A check that ran to its end and read all it asked for of what the board wrote clears it. When
-// the mark is about data files, it must also have been able to look for them. The mark unreachable says only that no data
-// could be read, so it ends too when a File Item was read with its Parquet file. It never takes the place of invalid,
-// which would then end too early.
+// The mark after this run. A check that ran to its end and read all it asked for of what the board wrote clears it.
+// What the host wrote and a Thing with no data keep no mark. The mark unreachable says only that no data could be read, so
+// it ends too when a File Item was read with its Parquet file. It never takes the place of invalid, which would then end
+// too early.
 const nextMark = (mark, { status, errors = [], store }) => {
   if (!store) return mark;
   if (status === 'unreachable' && mark?.status === 'invalid') return mark;
-  if (status !== 'valid') return { status, errors, files: store.files === true || (mark?.files === true && !store.sought) };
-  const good = store.settled && (store.sought || !mark?.files);
-  return good || (store.read && mark?.status === 'unreachable') ? null : mark;
+  if (status !== 'valid') return { status, errors };
+  return store.settled || (store.read && mark?.status === 'unreachable') ? null : mark;
 };
 
 // What the new index says about a Thing, apart from its facts. known has the last known facts when they are to be shown,

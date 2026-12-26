@@ -78,11 +78,6 @@ const keepsMark = ({ rule, path }, thumbnail) => {
   const writer = writerOf(path, thumbnail);
   return rule === 'OST-CRL-010' ? ['board', 'store'].includes(writer) : writer === 'board' && ['OST-CRL-001', 'OST-CRL-008', 'OST-CRL-011'].includes(rule);
 };
-// A mark about data files ends only when the check could look for them. Without a listing the Catalogs of the host are the
-// only way to them, so one that is gone or unread leaves it open whether there are any. A pair that was read settles it.
-const isAboutFiles = ({ rule, path }) => path.includes('/day=') || (path === 'collection.json' && rule.startsWith('OST-COL-'));
-const NO_WAY = ['OST-CRL-001', 'OST-CRL-008', 'OST-CRL-010', 'OST-DOC-001', 'OST-LNK-001'];
-const isLostCatalog = ({ rule, path }) => NO_WAY.includes(rule) && writerOf(path) === 'host' && path.endsWith('/catalog.json');
 
 // How many File Items were read together with their Parquet file. The report counts the Parquet files that were read, so
 // those with no File Item that was read are taken off.
@@ -103,17 +98,13 @@ export const summaryOf = ({ findings, findings_left_out: more = {}, counts, list
     const writer = writerOf(path, thumbnail);
     const key = `${rule} ${writer}`;
     const known = rules.get(key);
-    const files = isAboutFiles({ rule, path });
-    if (known) {
-      known.count += 1;
-      known.files ||= files;
-    } else rules.set(key, { rule, writer, severity, title: RULES.get(rule)?.title, count: 1, path, message, files });
+    if (known) known.count += 1;
+    else rules.set(key, { rule, writer, severity, title: RULES.get(rule)?.title, count: 1, path, message });
   }
   for (const [rule, count] of Object.entries(more)) [...rules.values()].find((r) => r.rule === rule).count += count;
-  const pairs = pairsOf(findings, counts);
   return {
-    rules: [...rules.values()], pairs, complete: counts.data_files > 0 && !findings.some((f) => missed(f, { thumbnail, listing })),
-    settled: !findings.some((f) => keepsMark(f, thumbnail)), sought: listing === true || pairs > 0 || !findings.some(isLostCatalog),
+    rules: [...rules.values()], pairs: pairsOf(findings, counts), complete: counts.data_files > 0 && !findings.some((f) => missed(f, { thumbnail, listing })),
+    settled: !findings.some((f) => keepsMark(f, thumbnail)),
   };
 };
 
@@ -128,11 +119,9 @@ const levelOf = ({ rule, severity, writer }, pairs) => {
 // Thing, see carry in history.mjs.
 //   read      a File Item was read together with its Parquet file
 //   settled   the check ran to its end and read all that it asked for of what the board wrote
-//   sought    it could look for data files
-//   files     what marks the Thing is about data files
 //   missed    the run had no time for the check, or could not start it
 //   reported  the validator gave a report
-export const verdictOf = ({ rules, pairs, complete, settled, sought }) => {
+export const verdictOf = ({ rules, pairs, complete, settled }) => {
   if (typeof complete !== 'boolean') throw new Error('the report does not say whether it is complete');
   const levels = rules.map((r) => ({ ...r, level: levelOf(r, pairs) }));
   const lines = (level) => levels.filter((f) => f.level === level)
@@ -143,15 +132,14 @@ export const verdictOf = ({ rules, pairs, complete, settled, sought }) => {
     errors: [...broken, ...unread].slice(0, MAX_LINES),
     // First, so that a cut never takes it away.
     warnings: [...(complete ? [] : ['the store was not checked in full']), ...lines('warning')].slice(0, MAX_LINES),
-    complete, read: pairs > 0, settled: settled === true, sought: sought === true, missed: false, reported: true,
-    files: levels.some((f) => f.files && ['error', 'unreachable'].includes(f.level)),
+    complete, read: pairs > 0, settled: settled === true, missed: false, reported: true,
   };
 };
 
 // The check gave no result. It never marks a Thing, and it never clears a mark, see carry in history.mjs. missed says
 // that the run had no time for the check or could not start it. No document can cause that, since checkStore bounds what
 // the process gets. A check that started and then failed or ran out of the time for one Thing is not missed.
-const NOTHING = { complete: false, read: false, settled: false, sought: false, files: false, missed: false, reported: false };
+const NOTHING = { complete: false, read: false, settled: false, missed: false, reported: false };
 export const notChecked = (why, missed = false) => ({
   ...NOTHING, status: 'valid', errors: [], warnings: [`the store was not checked, ${why}`.slice(0, MAX_TEXT)], missed,
 });
@@ -181,12 +169,15 @@ export const checkStore = async (target, spec, { deadline = Infinity, limits = {
     if (error) return notChecked(`the validator stopped with ${error.code ?? error.signal}`, !started || (cut && error.killed === true));
     const { report, unread, thrown } = JSON.parse(stdout);
     if (thrown !== undefined) return notChecked(`the validator failed, ${thrown}`);
+    // Whether the end of the run stopped it. Any other limit comes sooner.
+    const late = cut && Date.now() - start >= totalMs;
+    if (unread !== undefined && late) return notChecked('the time for this run was used up', true);
     if (unread !== undefined) return { ...NOTHING, status: 'unreachable', errors: [`the store could not be read, ${unread}`.slice(0, MAX_TEXT)], warnings: [], reported: true };
     const verdict = verdictOf(report);
-    // The end of the run stopped it, and no other limit, which comes sooner. What it could not read by then says nothing.
-    const stopped = cut && Date.now() - start >= totalMs && report.rules.some(({ rule }) => rule === 'OST-CRL-002');
+    // What it could not read by the end of the run says nothing.
+    const stopped = late && report.rules.some(({ rule }) => rule === 'OST-CRL-002');
     if (!stopped || verdict.status === 'invalid') return verdict;
-    return { ...verdict, status: 'valid', errors: [], warnings: [...verdict.warnings, ...verdict.errors].slice(0, MAX_LINES), files: false, missed: true };
+    return { ...verdict, status: 'valid', errors: [], warnings: [...verdict.warnings, ...verdict.errors].slice(0, MAX_LINES), missed: true };
   } catch (e) {
     return notChecked(`the validator gave no usable report, ${e.name}`, !started);
   } finally {

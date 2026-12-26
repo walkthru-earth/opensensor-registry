@@ -505,9 +505,9 @@ test('both commands show the warnings of a store as plain text, and the build sa
 const SITE = 'https://net.example.org';
 const DAY = 86_400_000;
 const day = (n) => new Date(Date.UTC(2026, 0, 1) + n * DAY).toISOString();
-const GOOD = { status: 'valid', errors: [], warnings: [], complete: true, read: true, settled: true, sought: true, files: false, missed: false, reported: true };
-const BROKEN = { ...GOOD, status: 'invalid', errors: ['OST-ITM-001 broken'], files: true };
-const SILENT = { ...GOOD, status: 'unreachable', errors: ['OST-CRL-001 no answer'], complete: false, read: false, settled: false, files: true };
+const GOOD = { status: 'valid', errors: [], warnings: [], complete: true, read: true, settled: true, missed: false, reported: true };
+const BROKEN = { ...GOOD, status: 'invalid', errors: ['OST-ITM-001 broken'] };
+const SILENT = { ...GOOD, status: 'unreachable', errors: ['OST-CRL-001 no answer'], complete: false, read: false, settled: false };
 // One data file was not read.
 const PART = { ...GOOD, warnings: ['the store was not checked in full'], complete: false, settled: false };
 const LIMIT = notChecked('the validator stopped with SIGKILL');
@@ -572,7 +572,7 @@ test('the mark of a store outlives a Collection that gives no answer and a run w
     await run(0, GOOD);
     await run(1, BROKEN);
     const silent = await run(2, NO_ANSWER);
-    assert.deepEqual([silent.status, silent.invalid_since, silent.unreachable_since, silent.store_mark], ['unreachable', day(1), day(2), { status: 'invalid', errors: BROKEN.errors, files: true }]);
+    assert.deepEqual([silent.status, silent.invalid_since, silent.unreachable_since, silent.store_mark], ['unreachable', day(1), day(2), { status: 'invalid', errors: BROKEN.errors }]);
     assert.deepEqual((await run(3, NO_TIME)).store_mark, silent.store_mark);
     const thing = await run(4, more);
     assert.deepEqual([...markIn(thing), thing.linked], ['invalid', BROKEN.errors, day(1), day(2), true]);
@@ -647,7 +647,7 @@ test('a Thing whose store check was missed goes first in the next run', async ()
 
 test('a last index with a wrong mark or a wrong wait gives neither', async () => {
   const base = { id: THING, collection: URL_OF_THING, status: 'invalid', last_checked: day(2), invalid_since: day(1), title: 'T', mobility: 'moving', bbox: [1, 2, 3, 4], grid_code: null, temporal: [null, null], updated: null };
-  const good = { status: 'invalid', errors: ['x'], files: true };
+  const good = { status: 'invalid', errors: ['x'] };
   const next = async (change, more = LIMIT) => {
     const world = series();
     world.last = JSON.stringify({ generated: day(2), things: [{ ...base, store_mark: good, ...change }] });
@@ -659,7 +659,7 @@ test('a last index with a wrong mark or a wrong wait gives neither', async () =>
     { store_mark: { status: '__proto__', errors: ['x'] } }, { store_mark: { ...good, status: 'unreachable' } }, { invalid_since: null }, { invalid_since: day(9) }, { status: 'valid' },
   ]) assert.deepEqual([(await next(change)).status, (await next(change)).store_mark], ['valid', null], JSON.stringify(change));
   const long = await next({ store_mark: { status: 'invalid', errors: [7, null, ...Array(50).fill('e'.repeat(100_000))], more: 'x' } });
-  assert.deepEqual([Object.keys(long.store_mark), long.store_mark.errors.map((e) => e.length), long.errors.length], [['status', 'errors', 'files'], [300, 300, 300], 3]);
+  assert.deepEqual([Object.keys(long.store_mark), long.store_mark.errors.map((e) => e.length), long.errors.length], [['status', 'errors'], [300, 300, 300], 3]);
   for (const wrong of [day(9), 7, 'soon', null, '2026-02-30T00:00:00Z', [day(1)]]) {
     assert.equal((await next({ store_waiting_since: wrong }, MISSED)).store_waiting_since, day(2), `${wrong}`);
     assert.equal((await next({ store_waiting_since: wrong }, NO_TIME)).store_waiting_since, null, `${wrong}`);
@@ -672,10 +672,8 @@ test('a last index with a wrong mark or a wrong wait gives neither', async () =>
 
 // The next tests run the pinned validator in the process of checkStore, and carry its verdicts from day to day.
 const checked = (web) => checkStore(URL_OF_THING, { ...spec, validator: standIn(onWeb(web)) }, { thumbnail: './thumbnail.png' });
-const noData = (at) => {
-  rmSync(join(at, YEAR), { recursive: true });
-  edit(join(at, 'collection.json'), (d) => { d.links = d.links.filter((l) => l.rel !== 'child'); });
-};
+// The board always links the year of its Collection, so that link stays.
+const noData = (at) => rmSync(join(at, YEAR), { recursive: true });
 const wrongRows = (at) => edit(join(at, `${ITEM}.json`), (d) => { d.assets.data['table:row_count'] += 1; });
 const both = (...changes) => (at) => { for (const change of changes) change(at); };
 // Good on day 0, marked on day 1, and mended on day 2.
@@ -722,14 +720,10 @@ test('what the board wrote and the check did not read keeps the mark', async () 
   const good = { root: storeWith(updated), listing: false };
   await run(0, await checked(good));
   await run(1, await checked({ ...good, root: storeWith(both(updated, wrongRows)) }));
-  // A guide of the board, a data file, and the only way to the data files of a store without a listing.
-  for (const [n, path] of [[2, 'AGENTS.md'], [3, `${ITEM}.parquet`], [4, `${MONTH}/catalog.json`]]) {
+  for (const [n, path] of [[2, 'AGENTS.md'], [3, `${ITEM}.parquet`], [4, `${ITEM}.json`]]) {
     assert.equal((await run(n, await checked({ ...good, busy: { [path]: 503 } }))).status, 'invalid', path);
   }
   assert.equal((await run(5, await checked(good))).status, 'valid');
-  // A mark about a guide says nothing about data files, so it does not wait for them.
-  assert.equal((await run(6, await checked({ ...good, root: storeWith(both(updated, without('README.md'))) }))).store_mark.files, false);
-  assert.equal((await run(7, await checked({ ...good, busy: { [`${MONTH}/catalog.json`]: 503 } }))).status, 'valid');
 });
 
 test('each reason for a check that is not complete keeps a mark or does not', () => {
@@ -742,19 +736,14 @@ test('each reason for a check that is not complete keeps a mark or does not', ()
   })) assert.deepEqual(all.filter((path) => !settled(rule, path)), keeps, rule);
 });
 
-test('a new invalid takes the place of unreachable, and a mark about data files stays one', async () => {
+test('a new invalid takes the place of unreachable', async () => {
   const { run } = series();
   await run(0, GOOD);
-  await run(1, { ...SILENT, files: false });
-  const thing = await run(2, { ...BROKEN, files: false });
-  assert.deepEqual([thing.store_mark, ...markIn(thing)], [{ status: 'invalid', errors: BROKEN.errors, files: false }, 'invalid', BROKEN.errors, day(2), day(1)]);
+  await run(1, SILENT);
+  const thing = await run(2, BROKEN);
+  assert.deepEqual([thing.store_mark, ...markIn(thing)], [{ status: 'invalid', errors: BROKEN.errors }, 'invalid', BROKEN.errors, day(2), day(1)]);
+  // A File Item that was read ends unreachable, and it does not end invalid.
   assert.equal((await run(3, { ...PART, read: true })).status, 'invalid');
-  // The next check finds a wrong guide and could not look for data files. So nobody knows that those are mended.
-  assert.equal((await run(4, BROKEN)).store_mark.files, true);
-  assert.equal((await run(5, { ...BROKEN, files: false, sought: false })).store_mark.files, true);
-  assert.equal((await run(6, { ...GOOD, sought: false })).status, 'invalid');
-  assert.equal((await run(7, { ...BROKEN, files: false })).store_mark.files, false);
-  assert.equal((await run(8, { ...GOOD, sought: false })).status, 'valid');
 });
 
 test('the input of the process is bounded, whatever name a Collection gives its picture', { timeout: 60_000 }, async (t) => {
@@ -776,7 +765,7 @@ test('the input of the process is bounded, whatever name a Collection gives its 
 
 test('when no store gets a report from the validator, the time of that run does not count', () => {
   const other = '6875c9dc-b5ba-4461-9154-ea2770be9879';
-  const old = (id) => [id, { id, collection: URL_OF_THING, status: 'invalid', last_checked: day(1), invalid_since: day(1), title: 'T', store_mark: { status: 'invalid', errors: ['x'], files: true } }];
+  const old = (id) => [id, { id, collection: URL_OF_THING, status: 'invalid', last_checked: day(1), invalid_since: day(1), title: 'T', store_mark: { status: 'invalid', errors: ['x'] } }];
   const history = { status: 'loaded', message: null, generated: day(1), things: new Map([old(THING), old(other)]) };
   const next = (...stores) => buildIndex(stores.map((store, n) => ({ name: 'x', id: [THING, other][n], url: URL_OF_THING, status: store.status, errors: [], warnings: [], store })), spec, day(11), history)
     .things.map((thing) => thing.unread_ms / DAY);
@@ -804,6 +793,10 @@ test('a check is missed only when the run had no time for it or could not start 
   const silent = (code) => code.replace('[{', '[{ rule: "OST-CRL-001", severity: "error", path: "README.md", message: "" }, {');
   assert.deepEqual(await missed(silent(waits), close()), ['valid', true]);
   assert.deepEqual(await missed(silent(stopped), {}), ['unreachable', false]);
+  // The same for the first document.
+  const first = 'throw new EntryError("no answer");';
+  assert.deepEqual(await missed(`await new Promise((done) => { setTimeout(done, options.limits.totalMs); }); ${first}`, close()), ['valid', true]);
+  assert.deepEqual(await missed(first, soon()), ['unreachable', false]);
   assert.deepEqual(await missed(stopped, {}), ['valid', false]);
   const hang = `const end = Date.now() + 8000; while (Date.now() < end); ${EMPTY}`;
   assert.deepEqual(await missed(hang, { deadline: Date.now() + 500, limits: { graceMs: 500 } }), ['valid', true]);
