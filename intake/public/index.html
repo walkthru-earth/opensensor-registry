@@ -23,30 +23,30 @@
   <p class="note" id="bad-link" hidden>The app sent a receipt code that we cannot use. You can go on, but keep the receipt below yourself.</p>
 
   <label for="thing">Thing id</label>
-  <input id="thing" name="thing" required maxlength="36" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="thing-hint thing-error">
-  <p class="hint" id="thing-hint">The <code>id</code> in your collection.json, like 123e4567-e89b-12d3-a456-426614174000. It is public.</p>
+  <input id="thing" dir="ltr" name="thing" required maxlength="36" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="thing-hint thing-error">
+  <p class="hint" id="thing-hint">The <code dir="ltr">id</code> in your collection.json, like 123e4567-e89b-12d3-a456-426614174000. It is public.</p>
   <p class="error" id="thing-error"></p>
 
   <label for="collection">Collection address</label>
-  <input id="collection" name="collection" type="url" required maxlength="1000" autocomplete="off" aria-describedby="collection-hint collection-error">
-  <p class="hint" id="collection-hint">The https address of your collection.json. It ends in <code>/thing=&lt;Thing id&gt;/collection.json</code> and has no ? # or @. It is public.</p>
+  <input id="collection" dir="ltr" name="collection" type="url" required maxlength="1000" autocomplete="off" aria-describedby="collection-hint collection-error">
+  <p class="hint" id="collection-hint">The https address of your collection.json. It ends in <code dir="ltr">/thing=&lt;Thing id&gt;/collection.json</code> and has no ? # or @. It is public.</p>
   <p class="error" id="collection-error"></p>
   <p><a id="look" target="_blank" rel="noopener noreferrer" hidden>Look at this address in a new tab</a></p>
 
   <label for="contact">Your email address</label>
-  <input id="contact" name="contact" type="email" required maxlength="254" autocomplete="email" aria-describedby="contact-hint contact-error">
+  <input id="contact" dir="ltr" name="contact" type="email" required maxlength="254" autocomplete="email" aria-describedby="contact-hint contact-error">
   <p class="hint" id="contact-hint">It is private. It is not shown on GitHub or on the network page.</p>
   <p class="error" id="contact-error"></p>
 
   <label for="notes">Notes for the reviewers, if you like</label>
-  <textarea id="notes" name="notes" rows="2" maxlength="280" aria-describedby="notes-hint notes-error"></textarea>
+  <textarea id="notes" dir="auto" name="notes" rows="2" maxlength="280" aria-describedby="notes-hint notes-error"></textarea>
   <p class="hint" id="notes-hint">One short line. It is public, so write no name, email or street address.</p>
   <p class="error" id="notes-error"></p>
 
   <section class="note" id="own-copy" aria-labelledby="receipt-title">
     <h2 id="receipt-title">Your receipt</h2>
     <p>Copy it now and keep it. With it you can see the state of your registration and ask for removal. We cannot send it again.</p>
-    <p><output id="receipt"></output></p>
+    <p><output id="receipt" dir="ltr"></output></p>
     <p><button type="button" id="copy">Copy the receipt</button></p>
   </section>
 
@@ -74,9 +74,9 @@
   <h2>State and removal</h2>
   <p>For a Thing that you registered with this form.</p>
   <label for="own-thing">Thing id</label>
-  <input id="own-thing" required maxlength="36" autocomplete="off" autocapitalize="none" spellcheck="false">
+  <input id="own-thing" dir="ltr" required maxlength="36" autocomplete="off" autocapitalize="none" spellcheck="false">
   <label for="own-receipt">Receipt</label>
-  <input id="own-receipt" required maxlength="47" autocomplete="off" autocapitalize="none" spellcheck="false">
+  <input id="own-receipt" dir="ltr" required maxlength="47" autocomplete="off" autocapitalize="none" spellcheck="false">
   <p><button type="submit">Show the state</button> <button type="button" id="remove">Remove it</button></p>
 </form>
 </main>

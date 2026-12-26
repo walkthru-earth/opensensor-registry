@@ -9,17 +9,25 @@ export const short = (text, length = TITLE_LENGTH) => {
   return characters.length > length ? `${characters.slice(0, length - 1).join('')}…` : characters.join('');
 };
 
+// A title may be in any language and direction. The bidi embeddings, overrides and isolates go, since they reach past the
+// end of the title. Marks and joiners such as LRM, RLM, ALM, ZWJ and ZWNJ stay, real text and emoji need them.
+const oneLine = (text) => text.replace(/[\u202a-\u202e\u2066-\u2069]/g, '').replace(/[\p{Cc}\p{Zl}\p{Zp}]+/gu, ' ');
+// Whether a reader can see any of it. A title of spaces, marks and joiners only is empty.
+const isSeen = (text) => /[^\s\p{Default_Ignorable_Code_Point}]/u.test(text);
+
 const need = (good, what) => { if (!good) throw new Error(`${what} cannot be used`); };
 const isObject = (value) => typeof value === 'object' && value !== null;
 
-export const checkedFacts = ({ title, mobility, bbox, grid_code: cell, temporal, updated }, { canonical }) => {
+// The last known facts of an earlier index.json come through here too, so the same rules hold for them.
+export const checkedFacts = ({ title: given, mobility, bbox, grid_code: cell, temporal, updated }, { canonical }) => {
   const time = (value, what) => {
     if (value === null || value === undefined) return null;
     need(typeof value === 'string' && value.length <= 40 && /^[0-9]{4}-[0-9]{2}-[0-9]{2}T/.test(value) && !Number.isNaN(Date.parse(value)), what);
     // The profile allows an offset, and the spec's own compare needs UTC.
     return Number.isNaN(canonical.microsOf(value)) ? new Date(value).toISOString() : value;
   };
-  need(typeof title === 'string' && title.trim() !== '', 'title');
+  const title = typeof given === 'string' ? oneLine(given) : '';
+  need(isSeen(title), 'title');
   need(MOBILITY.includes(mobility), 'opensensor:mobility');
   need(Array.isArray(bbox) && [4, 6].includes(bbox.length) && bbox.every(Number.isFinite), 'extent.spatial.bbox');
   const half = bbox.length / 2;

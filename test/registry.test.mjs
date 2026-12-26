@@ -342,13 +342,13 @@ test('hostile text cannot leave its place on the page', () => {
     grid_code: null, temporal: ['2026-01-01T00:00:00Z', null], updated: '2026-01-01T00:00:00Z', stale: false, errors: [], ...change });
   const page = (change) => renderPage({ generated: day(0), things: [thing(change)] }, { form: true });
   const tags = (html) => html.match(/<[a-z!/][^>]*>/gi).map((t) => t.replace(/href="[^"]*"/, 'href')).join('');
-  const plain = tags(page({}));
-  assert.doesNotMatch(plain, /<script|style=| on[a-z]+=/i);
+  assert.doesNotMatch(tags(page({})), /<script|style=| on[a-z]+=/i);
+  for (const key of ['title', 'mobility', 'grid_code', 'status', 'updated']) {
+    // A value that is not known has a bdi of its own, so harmless text is what to compare with.
+    const plain = tags(page({ [key]: 'x' })).replace(/class="[^"]*"/g, '');
+    for (const text of HOSTILE) assert.equal(tags(page({ [key]: text })).replace(/class="[^"]*"/g, ''), plain, `${key} ${text}`);
+  }
   for (const text of HOSTILE) {
-    for (const key of ['title', 'mobility', 'grid_code', 'status', 'updated']) {
-      const html = page({ [key]: text });
-      assert.equal(tags(html).replace(/class="[^"]*"/g, ''), plain.replace(/class="[^"]*"/g, ''), `${key} ${text}`);
-    }
     // An address that is not https is shown as text.
     assert.doesNotMatch(page({ collection: text }), /<td><a /);
   }
@@ -356,6 +356,75 @@ test('hostile text cannot leave its place on the page', () => {
   assert.doesNotMatch(page({ collection: 'http://a.example/collection.json' }), /<td><a /);
   // What the page does not show stays off it.
   assert.doesNotMatch(page({ notes: 'NOTES-TEXT', contact: 'me@example.org', errors: ['ERROR-TEXT'] }), /NOTES-TEXT|example\.org|ERROR-TEXT/);
+});
+
+// Embeddings, overrides and isolates, which reach past the end of a text.
+const BIDI = /[\u202a-\u202e\u2066-\u2069]/;
+const TITLES = [
+  ['Roof \u202eevil\u202c \u2067north\u2069', 'Roof evil north'],
+  ['\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069x', 'x'],
+  ['one\r\ntwo\u2028three\u2029four\tfive\u0085six\u0000seven', 'one two three four five six seven'],
+  // Arabic with tashkeel, Arabic with Latin, Persian with ZWNJ, an emoji with ZWJ, and the marks LRM, RLM and ALM.
+  ...['حَسَّاسُ الهَواءِ', 'محطة OpenSensor رقم 3 (Cairo)', 'خانه\u200cها', 'Family \u{1f468}\u200d\u{1f469}\u200d\u{1f467} roof', 'a\u200eb\u200fc\u061cd'].map((title) => [title, title]),
+];
+
+test('a title keeps the text of any direction and loses what changes the direction around it', () => {
+  const titleOf = (title) => factsOf(JSON.parse(changed(FIXED, (d) => { d.title = title; })), spec).title;
+  for (const [given, shown] of TITLES) assert.equal(titleOf(given), shown);
+  // The title is made clean before it is cut, so what is removed takes no place in it.
+  assert.equal(titleOf(`${'\u202e'.repeat(300)}${'x'.repeat(200)}`), 'x'.repeat(200));
+  // Nothing to see is no title.
+  for (const title of ['\u202e\u2069', ' \u202e\n\u2028', '\u200d\u200f', '\u061c \u200c']) assert.throws(() => titleOf(title), /title cannot be used/, JSON.stringify(title));
+});
+
+test('no file of the site has an override of a title, also not one of an earlier index', async () => {
+  const ids = TITLES.map((_, n) => `00000000-0000-4000-8000-00000000000${n}`);
+  const things = folder(Object.fromEntries(ids.map((id) => [`${id}.yaml`, yamlOf(id)])));
+  const out = join(scratch, 'direction');
+  const files = ['index.json', 'catalog.json', 'README.md', 'index.html'];
+  const old = (n) => ({ id: ids[n], collection: urlOf(ids[n]), title: TITLES[n][0], mobility: 'fixed', bbox: [1, 2, 3, 4], grid_code: null, temporal: [day(0), null], updated: day(0), last_checked: day(0) });
+  // The titles come from an earlier index, once of failing Things and once of valid ones that this run has no time for.
+  for (const [state, extra] of [[{ status: 'unreachable', unreachable_since: day(0) }, {}], [{ status: 'valid' }, { budgetMs: 0 }]]) {
+    const last = JSON.stringify({ generated: day(0), things: ids.map((_, n) => ({ ...old(n), ...state })) });
+    const index = await build({ things, out, admin: join(scratch, 'none'), now: day(1), site: SITE, options: fast({ [`${SITE}/index.json`]: last }, extra) });
+    assert.deepEqual(index.things.map((t) => t.title), TITLES.map(([, shown]) => shown));
+    const [json, catalog, readme, html] = files.map((name) => readFileSync(join(out, name), 'utf8'));
+    for (const text of [json, catalog, readme, html]) assert.doesNotMatch(text, BIDI);
+    assert.deepEqual(JSON.parse(catalog).links.filter((l) => l.rel === 'child').map((l) => l.title).sort(), TITLES.map(([, shown]) => shown).sort());
+    for (const [, shown] of TITLES) {
+      assert.ok(readme.includes(`[${shown}](`), shown);
+      assert.ok(html.includes(`"><bdi>${shown}</bdi></a></td>`), shown);
+    }
+  }
+  // One with nothing left is not linked.
+  const last = JSON.stringify({ generated: day(0), things: [{ ...old(0), title: '\u202e', status: 'unreachable', unreachable_since: day(0) }] });
+  const { things: [thing] } = await build({ things, out, admin: join(scratch, 'none'), now: day(1), site: SITE, options: fast({ [`${SITE}/index.json`]: last }) });
+  assert.deepEqual([thing.title, thing.stale], [null, false]);
+});
+
+test('the page keeps each value apart from the direction of the text around it', () => {
+  const thing = { id: FIXED, entry: `things/${FIXED}.yaml`, collection: urlOf(FIXED), status: 'valid', title: 'T', mobility: 'fixed', grid_code: 'H3-88', temporal: [day(0), null],
+    updated: day(0), last_checked: day(0), stale: false };
+  const cells = (change) => [...renderPage({ generated: day(1), things: [{ ...thing, ...change }] }, {}).matchAll(/<td>(.*)<\/td>/g)].map((m) => m[1]);
+  const [date, time] = ['<bdi dir="ltr">2026-01-01</bdi>', '<bdi dir="ltr">2026-01-01 00:00</bdi>'];
+  assert.deepEqual(cells({}), [`<a href="${urlOf(FIXED)}"><bdi>T</bdi></a>`, `<span class="valid">valid, last read ${date}</span>`, 'fixed', '<bdi dir="ltr">H3-88</bdi>', date, time]);
+  assert.equal(cells({ title: null })[0], `<a href="${urlOf(FIXED)}"><bdi dir="ltr">${FIXED}</bdi></a>`);
+  assert.equal(cells({ title: null, id: null, collection: null })[0], `<bdi dir="ltr">things/${FIXED}.yaml</bdi>`);
+  assert.deepEqual(cells({ status: 'new', mobility: 'flying', last_checked: null }).slice(1, 3), ['<span class="new"><bdi>new</bdi></span>', '<bdi>flying</bdi>']);
+  assert.deepEqual(cells({ mobility: null, grid_code: null, temporal: null, updated: null }).slice(2), ['', '', '', '']);
+  assert.match(renderPage({ generated: day(1), things: [] }, {}), /Last run <bdi dir="ltr">2026-01-02 00:00<\/bdi> UTC/);
+});
+
+test('no style names the left or the right side', () => {
+  const page = /<style>([^]*?)<\/style>/.exec(renderPage({ generated: day(0), things: [] }, {}))[1];
+  for (const css of [page, readFileSync(join(ROOT, 'intake/public/form.css'), 'utf8')]) {
+    assert.doesNotMatch(css.replace(/\/\*[^]*?\*\//g, ''), /\b(left|right)\b/i);
+    // Four values name the right side second and the left side last. Four corners do the same.
+    for (const [rule, values] of css.matchAll(/(?:margin|padding|inset|border-(?:width|style|color|radius)|scroll-(?:margin|padding))\s*:\s*([^;}]*)/g)) {
+      const parts = values.match(/(?:[^\s(]|\([^)]*\))+/g);
+      assert.ok(parts.length < 4, rule);
+    }
+  }
 });
 
 test('the policy of the page allows its one style, no script and no other host', () => {
@@ -664,7 +733,7 @@ test('with more Things than the time is enough for, the others keep their status
       else assert.deepEqual(thing, before, 'all that was said stays, with its date');
     }
     const html = readFileSync(join(out, 'index.html'), 'utf8');
-    assert.equal(html.match(/valid, last read 2026-01-01</g).length, 9);
+    assert.equal(html.match(/valid, last read <bdi dir="ltr">2026-01-01</g).length, 9);
 
     const next = await run(2, 12, 60_000);
     assert.deepEqual(next.asked.slice(9).sort(), read.sort(), 'those read in the last run come last');
