@@ -62,11 +62,12 @@ const ITEM = `${MONTH}/day=23/data_0315`;
 const without = (...names) => (at) => { for (const name of names) rmSync(join(at, name)); };
 const guides = (place) => ['catalog.json', 'README.md', 'AGENTS.md'].map((name) => `${place}/${name}`);
 
-// The validator with a web store in the place of the network. It runs in this process, which is fast.
+// The validator with a web store in the place of the network. It runs in this process, which is fast. web can have now, the
+// time of the run, for files that start after it.
 const readsOf = async (web, limits = {}) => {
   const asked = [];
   const { maxFiles, maxMonths, graceMs, ...given } = STORE_LIMITS;
-  const report = await real.validate(URL_OF_THING, { maxFiles, maxMonths, limits: { ...given, ...limits, waitMs: 1 }, fetcher: webFetcher({ ...web, asked }) });
+  const report = await real.validate(URL_OF_THING, { maxFiles, maxMonths, now: web.now, limits: { ...given, ...limits, waitMs: 1 }, fetcher: webFetcher({ ...web, asked }) });
   return { asked, report, ...verdictOf(summaryOf(report, real.RULES, './thumbnail.png')) };
 };
 const ids = (lines) => lines.map((line) => line.split(' ')[0]).filter((word) => word.startsWith('OST-')).sort();
@@ -82,7 +83,7 @@ const standIn = (code) => {
   cpSync(join(spec.validator, FIXTURE), join(at, FIXTURE), { recursive: true });
   return at;
 };
-const onWeb = (web) => `return real.validate(target, { ...options, limits: { ...options.limits, waitMs: 1 }, fetcher: webFetcher(${JSON.stringify(web)}) });`;
+const onWeb = (web) => `return real.validate(target, { ...options, now: ${JSON.stringify(web.now)}, limits: { ...options.limits, waitMs: 1 }, fetcher: webFetcher(${JSON.stringify(web)}) });`;
 const EMPTY = 'return { findings: [], counts: { items: 1, data_files: 1 } };';
 
 test('the table names rules the pinned validator has, and both pins name the same profile', async () => {
@@ -975,6 +976,48 @@ test('an old mark stays when all names of a store are wrong', async () => {
 test('a marked store of 36 months loses its mark in the first check after it is mended', async () => {
   const [good, broken] = [manyMonths(YEARS_3), manyMonths(YEARS_3, damage(fileOf(AGE[0], 9)))];
   for (const listing of [true, false]) await mended({ root: good, listing }, { root: broken, listing }, 'invalid', `${listing}`);
+});
+
+test('files that start after the check never make a store look checked in full, and alone they keep an old mark', async () => {
+  const counts = [2, 2, 2];
+  for (const listing of [true, false]) {
+    const [good, broken] = [{ root: manyMonths(counts), listing }, { root: manyMonths(counts, damage(fileOf(AGE[2], 1))), listing }];
+    // The time of the run decides which months are after it. Before all of them nothing can be read.
+    const none = await checked({ ...good, now: '2026-09-01T00:00:00Z' });
+    assert.deepEqual([none.status, none.complete, none.read, none.settled, ids(none.warnings).includes('OST-NAM-004')], ['valid', false, false, false, true], none.warnings.join());
+    // Two of three months are after it, and the files of the first are good.
+    const some = await checked({ ...good, now: '2026-10-25T00:00:00Z' });
+    assert.deepEqual([some.status, some.complete, some.read, some.settled, ids(some.warnings).includes('OST-NAM-004')], ['valid', false, true, true, true], some.warnings.join());
+
+    const { run } = series();
+    await run(0, await checked(good));
+    assert.equal((await run(1, await checked(broken))).status, 'invalid');
+    const kept = await run(2, none);
+    assert.deepEqual([kept.status, kept.invalid_since, kept.store_checked], ['invalid', day(1), day(1)], `${listing}`);
+    const ended = await run(3, some);
+    assert.deepEqual([ended.status, ended.store_mark, ended.store_checked], ['valid', null, day(1)], `${listing}`);
+  }
+});
+
+test('a dead link of the host to a Catalog leaves a listed store checked in full, and any other failed read does not', async () => {
+  const linkMonths = (count) => (at) => edit(join(at, YEAR, 'catalog.json'), (d) => {
+    const link = d.links.find((l) => l.rel === 'child');
+    for (let n = 0; n < count; n += 1) d.links.push({ ...link, href: `./month=${13 + n}/catalog.json` });
+  });
+  const linkItem = (at) => edit(join(at, MONTH, 'catalog.json'), (d) => { d.links.push({ ...d.links.find((l) => l.rel === 'item'), href: './day=23/data_0330.json' }); });
+  const read = async (change, web = {}) => {
+    const { report, status, complete, settled } = await readsOf({ root: storeWith(change), missing: 403, ...web });
+    return [report.findings.filter((f) => ['OST-CRL-001', 'OST-CRL-008'].includes(f.rule) && f.path !== 'thumbnail.png').map((f) => `${f.rule} ${f.listed}`).sort(), status, complete, settled];
+  };
+  assert.deepEqual(await read(without(`${MONTH}/catalog.json`)), [['OST-CRL-001 false'], 'valid', true, true]);
+  assert.deepEqual(await read(linkMonths(1)), [['OST-CRL-001 false', 'OST-CRL-008 false'], 'valid', true, true]);
+  // The listing has this Catalog, so the read failed.
+  assert.deepEqual(await read(() => {}, { busy: { [`${MONTH}/catalog.json`]: 503 } }), [['OST-CRL-001 undefined'], 'valid', false, true]);
+  // The File Item can have come after the listing, and then it is the newest one.
+  assert.deepEqual(await read(linkItem), [['OST-CRL-001 false', 'OST-CRL-001 false'], 'valid', false, false]);
+  // More links than the validator looks at. The first of the others is a Catalog, and nobody knows what comes after it.
+  const [found, ...rest] = await read(linkMonths(21));
+  assert.deepEqual([found.filter((f) => f === 'OST-CRL-001 false').length, found.filter((f) => f === 'OST-CRL-008 false').length, ...rest], [20, 21, 'valid', false, true]);
 });
 
 test('a new invalid takes the place of unreachable', async () => {
