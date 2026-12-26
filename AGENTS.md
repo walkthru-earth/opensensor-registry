@@ -114,9 +114,10 @@ Rules that hold in every repo.
 
 ## Where a deeper check goes
 
-`checkThing` in `scripts/lib/collection.mjs` has the one marked place. It calls
-`checkStore` of `scripts/lib/store.mjs`, which runs opensensor-validator on the File Items
-and Parquet files of a store. The pull request check and the daily build both use it.
+`readThing` in `scripts/lib/collection.mjs`, which `checkThing` calls, has the one marked
+place. It calls `checkStore` of `scripts/lib/store.mjs`, which runs opensensor-validator
+on the File Items and Parquet files of a store. The pull request check and the daily build
+both use it.
 
 - A new rule belongs in opensensor-validator. Then move its pin in `spec.json`.
 - `POLICY` in `scripts/lib/store.mjs` is the one table that changes what a rule does to a
@@ -132,8 +133,8 @@ and Parquet files of a store. The pull request check and the daily build both us
 
 Not built, on purpose.
 
-- A check of a store that starts from its newest month. It needs a change in
-  opensensor-validator, which now reads every month first.
+- The check of a store starts from its newest month once the validator can, see
+  [issue 7 of walkthru-earth/opensensor-validator](https://github.com/walkthru-earth/opensensor-validator/issues/7).
 - Group the children in sub Catalogs at 20 Things or more, as PORTO-CORE-078 of the
   Portolan specification asks. A moving Thing has no cell and no Collection names a
   country, so the grouping needs a decision first.

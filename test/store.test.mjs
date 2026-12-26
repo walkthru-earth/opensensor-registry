@@ -236,6 +236,26 @@ test('of 24 files one that cannot be read is a warning, and all of them are not'
   assert.equal(status([...refused(1, 'json'), finding('OST-ITM-005', { path: day(5, 'json') })], 23, 24), 'invalid');
 });
 
+test('a data file that was not read is not counted again for its unread File Item', () => {
+  // The validator counts only the data files it read. So one File Item was read with its data file here, the other one.
+  const path = (end) => `${MONTH}/day=23/data_0000.${end}`;
+  for (const rule of ['OST-CRL-001', 'OST-CRL-008']) {
+    const findings = [finding('OST-CRL-001', { path: path('json') }), finding(rule, { path: path('parquet') })];
+    assert.equal(verdict(findings, { data_files: 1 }).status, 'valid', rule);
+    assert.equal(verdict(findings, { data_files: 0 }).status, 'unreachable', rule);
+  }
+});
+
+test('a data file whose File Item is not JSON or not there is no pair, so a failed read still marks the Thing', () => {
+  // Two data files were read. One has a File Item that is not JSON or not there, the other one a File Item that was not read.
+  const path = (n, end) => `${MONTH}/day=23/data_000${n}.${end}`;
+  for (const [rule, end] of [['OST-DOC-001', 'json'], ['OST-PAR-002', 'parquet']]) {
+    const findings = [finding(rule, { path: path(0, end) }), finding('OST-CRL-001', { path: path(1, 'json') })];
+    const { status, errors } = verdict(findings, { data_files: 2 });
+    assert.deepEqual([status, ids(errors)], ['invalid', ['OST-CRL-001', rule]], rule);
+  }
+});
+
 test('the default check of a Thing runs the validator in its own process on the store of the entry', async () => {
   const check = (change, web = {}) => {
     const root = storeWith(change);
