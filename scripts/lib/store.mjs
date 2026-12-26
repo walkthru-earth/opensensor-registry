@@ -97,7 +97,8 @@ const sawNothing = (findings, counts, listing) => listing !== true && counts.dat
   && findings.some(({ rule, path }) => ['OST-CRL-001', 'OST-CRL-008'].includes(rule) && (path === '' || (HOST.test(path) && path.endsWith('/catalog.json'))));
 
 // How many File Items were read together with their Parquet file. The report does not count these, so there are two ways,
-// and each one can only give too few. The larger one is taken.
+// and the larger one is taken. In a rare race one counts a pair where there is none. That can only miss or end
+// unreachable, never set or end invalid, and the store still counts as not checked in full.
 //   byData    the Parquet files that were read, less those with no File Item that was read. A dead link that was not
 //             looked at with its Parquet file is taken off too, although nothing was counted for it
 //   byItems   the File Items that were read, less those whose Parquet file was not. A Parquet file that has no File Item
