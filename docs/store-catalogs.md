@@ -55,8 +55,8 @@ changed documents go into `artifacts/store-catalog/`, or the folder after `--out
 ## Turn the daily store step on
 
 `.github/workflows/daily.yml` runs once a day at 02:41 UTC, and once when a change
-in `things/` is merged. GitHub can start the schedule
-hours late. The workflow leaves the store alone until these steps are done once, and
+in `things/` is merged. GitHub can delay or drop a
+scheduled run [4]. The workflow leaves the store alone until these steps are done once, and
 the rest runs without them. No key is stored.
 
 1. At source.coop create a service account for this job alone, with **Read and
@@ -65,9 +65,10 @@ the rest runs without them. No key is stored.
    repository created after July 2026 the name carries numeric IDs, as in
    `owner@123/repo@456`. The dialog offers that form for a public repository [3].
 
-   The source.coop CLI (0.4.1) can do the same in place of the dialog. The field
-   `sub_claim_prefix` of `gh api repos/<owner>/<repo>/actions/oidc/customization/sub`
-   gives the numeric IDs.
+   The source.coop CLI (0.4.1) can do the same in place of the dialog. Run
+   `source-coop auth login` first. `--github` takes the value of the field
+   `sub_claim_prefix` without the leading `repo:`. It comes from
+   `gh api repos/<owner>/<repo>/actions/oidc/customization/sub`.
 
    ```sh
    source-coop service-account create <account>--<name> --name <name> \
@@ -92,9 +93,9 @@ Two jobs do the work, so that no document of a Thing is read where the sign in i
   write, compares the size and SHA-256 of each file with the plan, and then writes with
   the AWS CLI of the runner. A file that changed after the plan is not overwritten.
 
-The build checks the store before the job `store` writes and boards keep uploading, so
-the warning `OST-LNK-002` normally stays for the File Items since the last write, about
-a day of them.
+The build checks the store before the job `store` writes, and boards keep uploading.
+So the warning `OST-LNK-002` normally names the File Items that arrived since the last
+write, about a day of them.
 
 - To see a plan first, run the script on a computer. **Run workflow** on the
   Actions page does the whole daily job at once.
