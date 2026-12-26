@@ -26,7 +26,7 @@ export const POLICY = {
   'OST-CRL-009': 'warning', // No data file was found. A new Thing, or no Catalog and no listing yet
   'OST-CRL-010': 'warning', // The validator met a value it does not expect, which is a gap in the validator
   'OST-CRL-011': 'warning', // A symbolic link or a special file, only in a local folder
-  'OST-CRL-012': 'info', // Older months were left out, as maxMonths asks
+  'OST-CRL-012': 'info', // Older months were left out, as maxMonths asks, or a year Catalog links a name that is no month
   'OST-PQT-015': 'info', // A file names another board template than the Collection, which is right after an update
 };
 const SEVERITIES = ['error', 'warning', 'info'];
@@ -88,21 +88,30 @@ const keepsMark = ({ rule, path }, writer) => {
   return rule === 'OST-CRL-010' ? ['board', 'store'].includes(writer) : writer === 'board' && ['OST-CRL-001', 'OST-CRL-008', 'OST-CRL-011'].includes(rule);
 };
 
-// Whether a check read no data file and says that there is more which it did not look at. That is no Thing without data,
-// so it says nothing about the files and keeps a mark too.
+// Whether a check found no data file since a Catalog or the listing that leads to them could not be read, while it says
+// that there is more which it did not look at. That says nothing about the files, so it keeps a mark too. A full listing
+// shows by itself that the months hold no file, and so does a Catalog that was read. Then the host decides nothing.
 const LEFT_OUT = ['OST-CRL-003', 'OST-CRL-012'];
-const sawNothing = (findings, counts) => counts.data_files === 0
-  && findings.some(({ rule, path }) => LEFT_OUT.includes(rule) || (rule === 'OST-CRL-008' && path === ''));
+const sawNothing = (findings, counts, listing) => listing !== true && counts.data_files === 0
+  && findings.some(({ rule, path }) => LEFT_OUT.includes(rule) || (rule === 'OST-CRL-008' && path === ''))
+  && findings.some(({ rule, path }) => ['OST-CRL-001', 'OST-CRL-008'].includes(rule) && (path === '' || (HOST.test(path) && path.endsWith('/catalog.json'))));
 
-// How many File Items were read together with their Parquet file. The report counts the Parquet files that were read, so
-// those with no File Item that was read are taken off.
-const NO_ITEM = { json: ['OST-CRL-001', 'OST-CRL-008', 'OST-DOC-001'], parquet: ['OST-PAR-002', 'OST-PAR-003'] };
-const NO_DATA = ['OST-CRL-001', 'OST-CRL-008'];
+// How many File Items were read together with their Parquet file. The report does not count these, so there are two ways,
+// and each one can only give too few. The larger one is taken.
+//   byData    the Parquet files that were read, less those with no File Item that was read. A dead link that was not
+//             looked at with its Parquet file is taken off too, although nothing was counted for it
+//   byItems   the File Items that were read, less those whose Parquet file was not. A Parquet file that has no File Item
+//             and was not read is taken off too. When the time ends between the two reads no finding says so, so it is
+//             never more than the Parquet files that have a File Item
+const NO_ITEM = ['OST-CRL-001', 'OST-CRL-008', 'OST-DOC-001'];
+const NO_DATA = ['OST-CRL-001', 'OST-CRL-008', 'OST-PQT-001'];
 const pairsOf = (findings, counts) => {
   const stems = (end, rules) => new Set(findings.filter(({ rule, path }) => rules.includes(rule) && path.endsWith(`.${end}`) && writerOf(path) === 'board')
     .map(({ path }) => path.slice(0, -end.length - 1)));
-  const alone = stems('json', NO_ITEM.json).union(stems('parquet', NO_ITEM.parquet)).difference(stems('parquet', NO_DATA));
-  return counts.data_files - alone.size;
+  const [noItem, noData, single] = [stems('json', NO_ITEM), stems('parquet', NO_DATA), stems('parquet', ['OST-PAR-002', 'OST-PAR-003'])];
+  const byData = counts.data_files - noItem.union(single).difference(noData).size;
+  const byItems = counts.items - stems('json', ['OST-PAR-001']).union(noData).difference(noItem).size;
+  return Math.max(byData, Math.min(byItems, counts.data_files - single.size));
 };
 
 // A report of the validator in a few entries, one for each rule and writer, with how often and the first place.
@@ -110,12 +119,13 @@ const pairsOf = (findings, counts) => {
 // Its kind board is also the one of a finding that is about no document, so such a rule can have no entry of the board.
 export const summaryOf = ({ findings, findings_left_out: more = {}, counts, listing }, RULES, thumbnail) => {
   // A full listing with no data file. Then only a Catalog of the host names a File Item, and the validator asks for it.
-  // Some stores answer 403 for one that its owner deleted, which is no failed read of a document of the board.
+  // Some stores answer 403 for one that its owner deleted, which is no failed read of a document of the board. All other
+  // rules stay with the board, such as those on a wrong name or on a File Item that came after the listing.
   const isEmpty = listing === true && findings.some(({ rule }) => rule === 'OST-CRL-009');
-  const writerIn = (path) => (isEmpty && path.includes('/day=') ? 'host' : writerOf(path, thumbnail));
+  const writerIn = ({ rule, path }) => (isEmpty && ['OST-CRL-001', 'OST-CRL-008'].includes(rule) && path.includes('/day=') ? 'host' : writerOf(path, thumbnail));
   const rules = new Map();
   for (const { rule, severity, path, message } of findings) {
-    const writer = writerIn(path);
+    const writer = writerIn({ rule, path });
     const key = `${rule} ${writer}`;
     const known = rules.get(key);
     if (known) known.count += 1;
@@ -126,7 +136,7 @@ export const summaryOf = ({ findings, findings_left_out: more = {}, counts, list
   }
   return {
     rules: [...rules.values()], pairs: pairsOf(findings, counts), complete: counts.data_files > 0 && !findings.some((f) => missed(f, { thumbnail, listing })),
-    settled: !sawNothing(findings, counts) && !findings.some((f) => keepsMark(f, writerIn(f.path))),
+    settled: !sawNothing(findings, counts, listing) && !findings.some((f) => keepsMark(f, writerIn(f))),
   };
 };
 
@@ -141,7 +151,7 @@ const levelOf = ({ rule, severity, writer }, pairs) => {
 // Thing, see carry in history.mjs.
 //   read      a File Item was read together with its Parquet file
 //   settled   the check ran to its end and read all that it asked for of what the board wrote. What it was not asked to
-//             read, such as older months, does not count, unless it found no data file at all
+//             read, such as older months, does not count, see sawNothing
 //   missed    the run had no time for the check, or could not start it
 //   reported  the validator gave a report
 export const verdictOf = ({ rules, pairs, complete, settled }) => {

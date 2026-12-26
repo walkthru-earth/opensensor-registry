@@ -4,6 +4,7 @@
 //   missing   the HTTP status of a missing object, 403 for a store that lets nobody list it
 //   listing   false when nobody may list it
 //   more      { folder, count }, so many names of a folder of the Thing that only the listing has
+//   hidden    the start of paths of the Thing that came after the listing, so it does not have them
 //   delay     how long each answer takes, in ms
 //   asked     a list that gets each path that is read
 import { existsSync, lstatSync, readFileSync, readdirSync } from 'node:fs';
@@ -14,12 +15,12 @@ const PREFIX = 'opensensor-space/dev/';
 export const BASE = `${BUCKET}/${PREFIX}`;
 
 const PAGE = 1000;
-export const webFetcher = ({ root, busy = {}, missing = 404, listing = true, more, delay = 0, asked = [] }) => {
+export const webFetcher = ({ root, busy = {}, missing = 404, listing = true, more, hidden = [], delay = 0, asked = [] }) => {
   // The names of a listing in pieces, so that a very long one is never built in full.
   const namesOf = (prefix) => {
     const thing = prefix.slice(PREFIX.length).split('/')[0];
     const names = readdirSync(join(root, thing), { recursive: true }).filter((name) => lstatSync(join(root, thing, name)).isFile()).map((name) => `${PREFIX}${thing}/${name}`);
-    return { names: names.filter((name) => name.startsWith(prefix)).sort(), extra: more && `${PREFIX}${thing}/${more.folder}/` };
+    return { names: names.filter((name) => name.startsWith(prefix) && !hidden.some((start) => name.startsWith(`${PREFIX}${thing}/${start}`))).sort(), extra: more && `${PREFIX}${thing}/${more.folder}/` };
   };
   const page = (query) => {
     const prefix = query.get('prefix');

@@ -164,7 +164,7 @@ plain file name that ends in `.png`, `.jpg`, `.jpeg` or `.webp`, in lower case.
 | `OST-CRL-009` | No data file was found. The Thing can be new | A warning |
 | `OST-CRL-010` | A gap in the validator, not a fault of the store | A warning |
 | `OST-CRL-011` | A symbolic link or a special file, only in a local folder | A warning |
-| `OST-CRL-012` | Older months were left out, since the check asks for the newest three | Not shown |
+| `OST-CRL-012` | Older months were left out, since the check asks for the newest three, or a year Catalog links a name that is no month | Not shown |
 | `OST-PQT-015` | A file names another board template than the Collection, which is right after an update | Not shown |
 | Any other with severity error | The board wrote it wrongly | `invalid`, and a warning when it is not about a document of the board |
 | Any other with severity warning | | A warning |
@@ -176,9 +176,12 @@ file. When one was, the store counts as not checked in full and the Thing is not
 some stores answer 403 for a file that its owner deleted. The table in
 `scripts/lib/store.mjs` sets this.
 
-- One Thing costs at most about 75 requests, however old it is. Each of the 24 files costs two,
-  and each of the three months about four. This was measured with 24 files in each month and an
-  answer after 0.45 seconds, from a stand in for the network.
+- One Thing usually costs 60 to 75 requests, however old it is. Each of the 24 files costs two,
+  and each of the three months about four. A listing costs one more for each further 1,000 names
+  of a month, up to 20 for one month. Links to files that are gone cost up to about 40 more, and
+  each read that has to be tried again costs one. The limit is the 60 seconds.
+  This was measured with 24 files in each month and an answer after 0.45 seconds, from a stand
+  in for the network.
 
   | Months in the store | Requests with a listing | Time | Requests without one | Time |
   | --- | --- | --- | --- | --- |
@@ -188,7 +191,9 @@ some stores answer 403 for a file that its owner deleted. The table in
 
 - Three months are enough for the newest 24 files. A Thing that writes a file every 15 minutes
   has them in 6 hours, so in at most two months. The third is for a month with only a few files.
-  A Thing that has fewer than 24 files in its newest three months with files is checked with those.
+  A Thing that has fewer than 24 files in its newest three months is checked with those. A month
+  counts when it has a file or a Catalog, so one whose files were deleted still counts while its
+  Catalog is there.
 - The daily check reads the newest files only. It covers about 6 hours of a Thing that
   writes a file every 15 minutes, and an older file is not checked again.
 - A listing of more than 20,000 names in one month is given up. The year and month Catalogs then
@@ -200,8 +205,8 @@ some stores answer 403 for a file that its owner deleted. The table in
   deleted, until newer files are linked or the dead links are dropped from the month Catalogs.
 - On a store with a listing that answers 403 for a missing file, a dead link in a month Catalog
   looks like a File Item that could not be read. It keeps a mark until the host drops the link.
-  When none of the newest files has a File Item, it can also make the Thing `unreachable`. When the
-  listing shows no data file at all, such a link counts for nothing.
+  When no File Item was read together with its Parquet file, it can also make the Thing
+  `unreachable`. When the listing shows no data file at all, such a link counts for nothing.
 - A check during an upload can mark a Thing for one day, which never removes it from the
   Catalog, since that takes 30 days.
 - The check runs in a process of its own. It starts no read after 60 seconds or 64 MiB, and
@@ -222,7 +227,8 @@ A check that did not end does not clear a mark either.
 - `store_mark` in `index.json` holds the mark that a check of the store set. The Thing keeps its
   status, its errors and its dates until a check runs to its end, reads all that it asks for of
   what the board wrote, and finds it good. `warnings` say what the last run did.
-- What the host writes never keeps a mark, and neither does a Thing that has no data file. This
+- What the host writes never keeps a mark, and neither does a Thing that has no data file. The
+  one case where a Catalog that could not be read does is in the table below. This
   is another question than `store_checked`, which also needs the newest data files.
 - The mark `unreachable` of a store says only that its data could not be read. So it also ends
   when a check reads a File Item with its Parquet file.
@@ -239,10 +245,10 @@ A check that did not end does not clear a mark either.
 | `OST-CRL-001`, `OST-CRL-008` or `OST-CRL-011` on a document of the board | Yes, it was not read, or not in full |
 | The same on a document of the host, the thumbnail or a listing | No, the board did not write it |
 | `OST-CRL-002`, a crash or no time | Yes, the check did not run to its end |
-| `OST-CRL-008` on a folder that is no part of the layout, or on too many names or years | No, none of the newest files is there. The line on no data file below comes first |
+| `OST-CRL-008` on a folder that is no part of the layout, or on too many names or years | No, none of the newest files is there. The next but one line comes first |
 | `OST-CRL-003` or `OST-CRL-012`, older files or months were left out | No, the check was not asked to read them |
-| No data file was read, and older files or months were left out | Yes, the check saw no data and there is more |
-| `OST-CRL-009`, no data file, and nothing was left out | No, there is nothing wrong to see |
+| No data file was found, older files or months were left out, and there is no full listing and a Catalog or the listing could not be read | Yes, the check saw no data and there is more |
+| `OST-CRL-009`, no data file in any other case | No, there is nothing wrong to see. That holds also when only Catalogs still name the newest months |
 | `OST-CRL-010`, a gap in the validator | Yes, since what the board wrote was not checked in full. Not on a document of the host |
 | `OST-LNK-001` on `collection.json`, it was gone when the check read it | Yes, what it says was not checked |
 | `OST-LNK-001` on any other document, a Catalog links what is gone | No, the stale document is the one of the host |
