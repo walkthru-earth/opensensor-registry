@@ -11,6 +11,7 @@ CREATE TABLE IF NOT EXISTS registration (
   listed_pull INTEGER,              -- number of the pull request that listed the Thing. Without it nothing is ever removed
   listed_collection TEXT,           -- address that pull request put on main. Only an entry with it is ever removed
   silent INTEGER NOT NULL DEFAULT 0, -- days in a row on which a check ran and the store gave no answer
+  invalid_day INTEGER NOT NULL DEFAULT 0, -- day since 1970 of the first failed check, 0 for none. A good check clears it, a failed one on a later day refuses
   version TEXT NOT NULL,            -- random, new at each change, so the daily job cannot act on an old copy
   created INTEGER NOT NULL,         -- Unix seconds of the first registration with this receipt
   changed INTEGER NOT NULL          -- Unix seconds of the last change, or of the last check of a waiting row

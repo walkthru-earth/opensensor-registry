@@ -9,9 +9,10 @@ const STATES = {
   listed: 'Your Thing is listed. A new one is on the network page after the next daily run.',
   outdated: 'Your Thing is listed, but not with what you sent last. Remove it and send it again if you want to change it.',
   replaced: 'The Thing is listed with an entry that is not the one of this registration, so your receipt cannot remove it. Ask a maintainer at the address above.',
-  refused: 'Not accepted, and your email address is deleted. The collection.json did not pass the check, or your store did not answer on 14 days, or a maintainer said no, or the Thing is already listed. You can correct it and send it again.',
+  refused: 'Not accepted, and your email address is deleted. The collection.json did not pass the check on two days, or your store did not answer on 14 days, or a maintainer said no, or the Thing is already listed. You can correct it and send it again.',
   removing: 'You asked for removal, and your email address is deleted. The daily job ends your registration. If the Thing is listed, a maintainer takes it out first.',
 };
+const SECOND_LOOK = 'Received, but the check of your Thing failed. It is checked again on another day, and refused if it fails again. Until then you can correct the collection.json.';
 const ERRORS = {
   origin: 'This page was opened from a wrong address. Open it again from the registry.',
   challenge: 'The check against robots did not pass. Please try it again.',
@@ -94,7 +95,7 @@ const ask = async (path, options) => {
   try {
     const response = await fetch(path, options);
     const answer = await response.json();
-    if (response.ok) say(STATES[answer.state] ?? 'Done.', answer.pull_url);
+    if (response.ok) say(answer.second_look === true ? SECOND_LOOK : STATES[answer.state] ?? 'Done.', answer.pull_url);
     else say(ERRORS[answer.error] ?? 'It did not work. Please try again later.');
     if (answer.error === 'input') mark(answer.fields ?? []);
   } catch {

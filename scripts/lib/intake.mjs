@@ -14,6 +14,9 @@ export const MAX_PULLS = 5;
 export const SILENT_DAYS = 14;
 // Seconds until a refused row is deleted.
 export const KEEP_REFUSED = 14 * 86_400;
+// The text of an entry that is there and is no file, for example a folder. The reader knows no empty entry either, so the
+// row waits.
+export const NO_FILE = '';
 const dayOf = (seconds) => Math.floor(seconds / 86_400);
 export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const STATES = ['removing', 'review', 'refused', 'listed', 'outdated', 'replaced', 'waiting'];
@@ -34,6 +37,7 @@ export const wrongValue = (row) => {
     listed_pull: isPull(row.listed_pull),
     listed_collection: row.listed_collection === null || isAddress(row.listed_collection),
     silent: Number.isSafeInteger(row.silent) && row.silent >= 0,
+    invalid_day: Number.isSafeInteger(row.invalid_day) && row.invalid_day >= 0,
     created: isTime(row.created),
     changed: isTime(row.changed),
     collection: isAddress(row.collection) && row.collection.endsWith(`/thing=${row.thing}/collection.json`),
@@ -59,8 +63,8 @@ export const readQueue = (rows) => {
 };
 
 // The job of the check reads hostile documents, so its result counts as hostile too. It can only say how the check of
-// one version of a waiting row ended. The rows themselves come from the Worker again. A false word can refuse a good row
-// or open a pull request that the check Entries looks at again, and nothing else.
+// one version of a waiting row ended. The rows themselves come from the Worker again. False words on two days can refuse a
+// good row, and one can open a pull request that the check Entries looks at again, and nothing else.
 export const readResults = (file) => {
   const wrong = () => new Error('the result of the check has a wrong form');
   if (!Array.isArray(file?.results)) throw wrong();
@@ -109,7 +113,7 @@ export const workerClient = ({ url, oidc, fetcher = fetch, waitMs = 35_000 }) =>
         }
       }
     },
-    // more can have listed_pull, listed_collection and silent.
+    // more can have listed_pull, listed_collection, silent and invalid_day. The Worker sets the last two to 0 without it.
     report: async ({ thing, version }, state, pull, more = {}) => (await call('', { thing, version, state, ...(pull ? { pull } : {}), ...more })).applied === true,
   };
 };
@@ -138,7 +142,8 @@ export const githubClient = ({ api, repository, token, fetcher = fetch }) => {
   };
   const file = async (thing, ref) => {
     const found = await call('GET', `contents/${fileOf(thing)}?ref=${encodeURIComponent(ref)}`, undefined, [404]);
-    return found && { sha: found.sha, text: Buffer.from(found.content, 'base64').toString('utf8') };
+    // GitHub answers with a list for a folder, and without content for a link to one.
+    return found && { sha: found.sha, text: typeof found.content === 'string' ? Buffer.from(found.content, 'base64').toString('utf8') : NO_FILE };
   };
   const deleteBranch = (branch) => call('DELETE', `git/refs/heads/${branch}`, undefined, [404, 422]);
   return {
@@ -207,7 +212,7 @@ export const publishQueue = async ({ results, worker, github, here = () => undef
   const onMain = async (thing) => {
     const text = (await github.file(thing, 'main'))?.text;
     const entry = text === undefined ? undefined : readSimpleEntry(text);
-    if (text !== undefined && !entry) say(`the entry of ${thing} on main has a form this job does not read, so its row waits`);
+    if (text !== undefined && !entry) say(`the entry of ${thing} on main ${text === NO_FILE ? 'is a folder or empty. It ' : ''}has a form this job does not read, so its row waits`);
     return { exists: text !== undefined, text, entry };
   };
   const close = async (thing, branch) => {
@@ -360,21 +365,39 @@ export const publishQueue = async ({ results, worker, github, here = () => undef
       // Not checked, or changed since the check. The next run takes it.
       if (!result || result.version !== row.version) return undefined;
       const { status } = result;
+      const today = dayOf(now);
       // Its pull request passed a check before, so a store that is silent today does not hold it back.
       if (status === 'unreachable' && !known) {
         // A second run on the same day does not count, so it cannot refuse the row either.
-        if (row.silent > 0 && dayOf(row.changed) === dayOf(now)) return undefined;
+        if (row.silent > 0 && dayOf(row.changed) === today) return undefined;
         const silent = row.silent + 1;
-        return silent >= SILENT_DAYS ? report(row, 'refused') : report(row, 'waiting', undefined, { silent });
+        return silent >= SILENT_DAYS ? report(row, 'refused') : report(row, 'waiting', undefined, { silent, invalid_day: row.invalid_day });
       }
-      if (status === 'invalid' || (await onMain(row.thing)).exists) {
+      if (status === 'invalid') {
+        // One verdict can be wrong, so only a second one on a later day refuses the row. The row keeps the day of the
+        // first, since changed also moves on a day when the store is silent.
+        const first = row.invalid_day || today;
+        if (first < today) {
+          await closeAdd(row.thing);
+          return report(row, 'refused');
+        }
+        // The report comes first. A closed pull request that is newer than the row means that a maintainer said no.
+        await report(row, 'waiting', undefined, { invalid_day: first });
+        return closeAdd(row.thing);
+      }
+      const main = await onMain(row.thing);
+      if (main.exists && !main.entry) {
+        // The store answered, so what was counted against it goes. Nothing else changes.
+        return !known && (row.silent > 0 || row.invalid_day > 0) ? report(row, 'waiting') : undefined;
+      }
+      if (main.exists) {
         await closeAdd(row.thing);
         return report(row, 'refused');
       }
       let number = known ? pull.number : undefined;
       if (!number) {
         number = await propose({ branch, thing: row.thing, title: `Add Thing ${row.thing}`, body: ADD, text });
-        // No room in this run. The report says that the store answered, so its silent days start again.
+        // No room in this run. The report says that the check passed, so the silent days and the day of a failed check go.
         if (!number) return report(row, 'waiting');
         pulls.set(branch, number);
       }
@@ -402,6 +425,11 @@ export const publishQueue = async ({ results, worker, github, here = () => undef
       } catch (e) {
         failed += 1;
         say(`failed ${row.thing}, ${e.message}`);
+        // The check passed, so the failed one before it does not count any more, also when GitHub gave an error here.
+        const { version, status } = results.get(row.thing) ?? {};
+        if (state === 'waiting' && row.invalid_day > 0 && version === row.version && status === 'valid') {
+          await report(row, 'waiting').catch((again) => say(`failed ${row.thing}, ${again.message}`));
+        }
       }
     }
   }
