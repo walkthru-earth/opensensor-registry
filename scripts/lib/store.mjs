@@ -67,14 +67,16 @@ const missed = ({ rule, path, expected, actual }, { thumbnail, listing }) => {
 // Whether a finding keeps a mark that is already there. A mark ends when a check ran to its end and all that the board
 // wrote and the check asked for was read and is good. So these keep it, and no other rule does.
 //   OST-CRL-002        the check did not run to its end
+//   OST-LNK-001        on collection.json, which was gone when the check read it, so what it says was not checked
 //   OST-CRL-001, 008   a document of the board was not read, or not in full. One of the host, the picture or a listing is
 //                      not from the board
 //   OST-CRL-010        a check of what the board wrote stopped halfway, also one over all files, which has no path
 //   OST-CRL-011        only in a local folder, like 001
-// OST-CRL-009 says that there is no data, OST-LNK-001 that a Catalog of the host links what is gone, and OST-LNK-005 that
-// the host is behind. None of them is about something the board wrote wrongly.
+// OST-CRL-009 says that there is no data, OST-LNK-001 on any other document that a Catalog of the host links what is
+// gone, and OST-LNK-005 that the host is behind. None of them is about something the board wrote wrongly.
 const keepsMark = ({ rule, path }, thumbnail) => {
   if (rule === 'OST-CRL-002') return true;
+  if (rule === 'OST-LNK-001') return path === 'collection.json';
   const writer = writerOf(path, thumbnail);
   return rule === 'OST-CRL-010' ? ['board', 'store'].includes(writer) : writer === 'board' && ['OST-CRL-001', 'OST-CRL-008', 'OST-CRL-011'].includes(rule);
 };
