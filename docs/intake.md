@@ -108,10 +108,12 @@ which the store was silent or the check had no time counts as nothing here. In e
 the field is missing.
 
 A failed check is an answer of the store, so the 14 silent days start again after it. A silent day
-does not clear a failed check. So a row that only fails or is silent still has an end.
+does not clear a failed check, also while a pull request is open. So a row that only fails or is
+silent still has an end.
 
 A pull request that is open while the row waits stays open after the first failed check and is
-closed with the refusal. When a maintainer closes it, the next run makes the row `refused`.
+closed with the refusal. When a maintainer closes it, the next run makes the row `refused`. When the
+owner sends the same values again while the job opens a pull request, it stays open for them.
 
 **The limit of this.** A good check is stored by a report to the Worker, also when GitHub gives
 an error. If the job `intake-publish` does not run or cannot reach the Worker, nothing can be
@@ -221,7 +223,8 @@ that a hostile Collection is never read where something can sign in.
   `scripts/lib/entry-reader.mjs`. That is not a second copy of the entry check. It only reads, and it
   knows one key on each line, with a plain or quoted value and comments. Any other form makes
   the row wait and changes nothing, and the log says so. A folder in the place of the file does
-  the same. To let the row go on, write the entry in the simple form. When the merged pull
+  the same. This is about the entry only. A waiting row still ends when the check of its
+  Collection fails on two days or its store is silent on 14 days. To let the row go on, write the entry in the simple form. When the merged pull
   request itself had the other form, remove the entry by hand.
 - When `intake-check` fails, or its result is missing or broken, new Things wait for the next run.
   Removals go on.
@@ -441,7 +444,9 @@ after "Set up the repository" in the README.
 - [ ] 1. `npm ci --ignore-scripts`, then `npx wrangler login`.
 - [ ] 2. `npx wrangler d1 create opensensor-intake`. Put the id in `database_id` in
   `wrangler.toml`.
-- [ ] 3. `npx wrangler d1 execute opensensor-intake --remote --file schema.sql`.
+- [ ] 3. `npx wrangler d1 execute opensensor-intake --remote --file schema.sql`. It does not change a
+  table that exists. One made from an older `schema.sql` must be deleted and made again, and that
+  deletes all registrations.
 - [ ] 4. Choose the host name. It must be in a zone you have at Cloudflare, since a rate limit
   rule works on a zone and not on `workers.dev` [11]. Put it in `HOSTNAME`, without `https://`.
   In `wrangler.toml` set `workers_dev = false`, so that no second address goes around the

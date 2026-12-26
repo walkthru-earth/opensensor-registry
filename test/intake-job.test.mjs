@@ -1,6 +1,7 @@
 // The intake jobs of daily.yml against the real Worker code, a stand in for the GitHub API and the examples of
 // stac-opensensor. No network.
 import assert from 'node:assert/strict';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { spawnSync } from 'node:child_process';
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -20,6 +21,7 @@ import { KEEP_REFUSED, MAX_PULLS, NO_FILE, SILENT_DAYS, entryText, githubClient,
 import { readSimpleEntry } from '../scripts/lib/entry-reader.mjs';
 import { BUDGET_MS, checkQueue } from '../scripts/lib/intake-check.mjs';
 import { ROOT, loadSpec } from '../scripts/lib/spec.mjs';
+import { inTurns } from './quick.mjs';
 
 const FIXED = '3f2b9c1e-6a7d-4e58-9b1c-2d4f6a8e0c13';
 const REPOSITORY = 'walkthru-earth/opensensor-registry';
@@ -110,13 +112,15 @@ const fakeGitHub = () => {
   return { branches, pulls, calls, fetcher, merge, answer, main: branches.get('main'), open: () => pulls.filter((p) => p.state === 'open') };
 };
 
+// The console is the one thing that worlds share. Cases that run at the same time each have a log of their own here.
+const ownLog = new AsyncLocalStorage();
 // One world with the Worker, GitHub, the token issuer and a store. stores maps a Thing to its document or a Response.
 const world = (t) => {
   const { db, env } = setup();
   const github = fakeGitHub();
   const stores = {};
-  const log = [];
-  for (const name of ['log', 'info', 'warn', 'error']) t.mock.method(console, name, (...a) => { log.push(a.map((x) => (typeof x === 'string' ? x : inspect(x))).join(' ')); });
+  const log = ownLog.getStore() ?? [];
+  for (const name of ['log', 'info', 'warn', 'error']) t.mock.method(console, name, (...a) => { (ownLog.getStore() ?? log).push(a.map((x) => (typeof x === 'string' ? x : inspect(x))).join(' ')); });
   const hosts = new Set();
   const w = { db, env, github, stores, log, hosts, during: undefined };
   const inside = async (url) => Response.json(String(url).includes('siteverify') ? PASS : { keys: [jwk] });
@@ -132,7 +136,7 @@ const world = (t) => {
       assert.equal(init.headers.authorization, `Bearer ${REQUEST_TOKEN}`);
       return Response.json({ value: await sign(Math.floor(Date.now() / 1000), { aud: searchParams.get('audience') }) });
     }
-    if (host === HOST) return init.method === 'POST' && [true, JSON.parse(init.body).state].includes(w.reportsFail) ? new Response('no', { status: 503 }) : handle(new Request(url, init), env, inside);
+    if (host === HOST) return (init.method === 'POST' ? [true, JSON.parse(init.body).state].includes(w.reportsFail) : w.rowsFail) ? new Response('no', { status: 503 }) : handle(new Request(url, init), env, inside);
     const doc = stores[/thing=([0-9a-f-]+)/.exec(url)[1]];
     return doc === undefined ? new Response('no', { status: 503 }) : new Response(typeof doc === 'string' ? doc : JSON.stringify(doc));
   };
@@ -174,7 +178,7 @@ const world = (t) => {
   w.read = () => main(['read', w.queue], { ...variables, GH_TOKEN: undefined }, outside);
   // The job of the check has no variable at all, and may only ask the stores.
   w.check = () => main(['check', w.queue, w.result], {}, { fetcher: async () => assert.fail('the check signs in nowhere'), options: outside.options });
-  w.end = () => main(['publish', w.result], variables, outside);
+  w.end = (more = {}) => main(['publish', w.result], variables, { ...outside, ...more });
   w.run = async () => { w.checkout(); await w.read(); await w.check(); return w.end(); };
   w.age = (thing, seconds) => db.prepare('UPDATE registration SET created = created - ?, changed = changed - ?, sent = sent - ? WHERE thing = ?').run(seconds, seconds, seconds, thing);
   w.state = (thing) => db.prepare('SELECT state FROM registration WHERE thing = ?').get(thing)?.state;
@@ -874,6 +878,102 @@ test('a pull request shows a good check whose reports were all lost', async (t) 
   assert.equal(await dayWith(w, 'invalid'), 'refused');
 });
 
+test('a silent day or one without a result does not clear a failed check while a pull request is open', async (t) => {
+  for (const between of ['unreachable', 'unread']) {
+    for (const [last, wanted, open] of [['invalid', 'refused', 0], ['valid', 'review', 1]]) {
+      const w = world(t);
+      await w.register(FIXED);
+      const mend = losses.report(w);
+      await dayWith(w, 'valid');
+      mend();
+      assert.equal(await dayWith(w, 'invalid'), 'waiting');
+      assert.equal(await dayWith(w, between), 'waiting');
+      assert.deepEqual([failedDay(w), (await w.own('GET', FIXED)).second_look], [today() - 1, true], between);
+      assert.equal(await dayWith(w, last), wanted, `${between} ${last}`);
+      assert.deepEqual([w.github.pulls.length, w.github.open().length], [1, open]);
+    }
+  }
+});
+
+test('a silent day does not hold back an open pull request when no check failed', async (t) => {
+  const w = world(t);
+  await w.register(FIXED);
+  const mend = losses.report(w);
+  await dayWith(w, 'valid');
+  mend();
+  assert.equal(await dayWith(w, 'unreachable'), 'review');
+});
+
+test('a row that is read a second time is checked against its patterns too', async (t) => {
+  const w = world(t);
+  w.good(FIXED);
+  await w.register(FIXED);
+  w.during = () => w.db.exec("UPDATE registration SET notes = 'a@example.org', version = '0123456789abcdef'");
+  assert.equal(await w.run(), 1);
+  assert.ok(w.log.includes(`failed ${FIXED}, the Worker sent a wrong notes`));
+  assert.deepEqual([w.state(FIXED), w.github.open().length], ['waiting', 1]);
+});
+
+test('a store that stays silent after a failed check ends the row and its open pull request', async (t) => {
+  const w = world(t);
+  await w.register(FIXED);
+  const mend = losses.report(w);
+  await dayWith(w, 'valid');
+  mend();
+  await dayWith(w, 'invalid');
+  for (let day = 1; day < SILENT_DAYS; day += 1) assert.equal(await dayWith(w, 'unreachable'), 'waiting');
+  assert.equal(await dayWith(w, 'unreachable'), 'refused');
+  assert.equal(w.github.open().length, 0);
+  assert.equal(await dayWith(w, 'unread'), 'refused', 'and it stays so');
+});
+
+test('a good check on the day of the failed one counts, also when its reports were lost', async (t) => {
+  const w = world(t);
+  await w.register(FIXED);
+  await dayWith(w, 'invalid');
+  w.reportsFail = true;
+  w.later(60);
+  const { version } = w.db.prepare('SELECT version FROM registration').get();
+  writeFileSync(w.result, JSON.stringify({ results: [{ thing: FIXED, version, status: 'valid' }] }));
+  assert.equal(await w.end(), 1);
+  w.reportsFail = false;
+  assert.deepEqual([failedDay(w), w.github.open().length], [today(), 1]);
+  assert.equal(await dayWith(w, 'invalid'), 'waiting');
+  assert.equal(await dayWith(w, 'invalid'), 'refused');
+});
+
+test('a Thing sent again while its pull request opens is not refused by a close of the job', async (t) => {
+  const cases = [
+    // The same values, also with another contact, which is not in the entry.
+    [{}, false, 'review', [1]], [{ contact: 'new@example.org' }, false, 'review', [1]],
+    [{ notes: 'new' }, false, 'waiting', []],
+    // The row cannot be read a second time, so the pull request stays until the next run.
+    [{}, true, 'waiting', [1]], [{ notes: 'new' }, true, 'waiting', [1]],
+  ];
+  for (const [values, rowsFail, state, open] of cases) {
+    const what = inspect([values, rowsFail]);
+    const w = world(t);
+    w.good(FIXED);
+    await w.register(FIXED);
+    w.during = async () => {
+      assert.equal(await w.register(FIXED, values), 202);
+      // As in the real order, the job read the rows, the owner sent the Thing and then the pull request was made.
+      w.github.pulls[0].created_at = new Date(Date.now() + 1000).toISOString();
+      w.rowsFail = rowsFail;
+    };
+    assert.equal(await w.run(), rowsFail ? 1 : 0, what);
+    w.during = undefined;
+    w.rowsFail = false;
+    assert.deepEqual([w.state(FIXED), w.github.open().map((p) => p.number)], [state, open], what);
+    w.later(DAY);
+    await w.run();
+    assert.deepEqual([w.state(FIXED), w.github.open().length], ['review', 1], what);
+    assert.equal(contactOf(w), values.contact ?? EMAIL);
+    const [{ head }] = w.github.open();
+    assert.equal(w.github.branches.get(head.ref).get(fileOf(FIXED)), entryText({ collection: urlOf(FIXED), notes: values.notes }), what);
+  }
+});
+
 test('only a good check clears a failed one when GitHub gives an error', async (t) => {
   // The first question of the run, and the first one about the row.
   for (const failing of ['pulls?state=open', 'pulls?state=all']) {
@@ -920,6 +1020,40 @@ test('a link that points to itself makes only its own row wait', async (t) => {
   symlinkSync(path, path);
   assert.equal(await w.end(), 0);
   assert.deepEqual([w.state(FIXED), w.state(idOf(2))], ['refused', 'review']);
+});
+
+test('another fault of the disk is an error of its row and stops no other', async (t) => {
+  const w = world(t);
+  for (const thing of [FIXED, idOf(2)]) { w.good(thing); await w.register(thing); }
+  w.db.prepare("UPDATE registration SET state = 'refused', contact = NULL WHERE thing = ?").run(FIXED);
+  w.checkout();
+  await w.read();
+  await w.check();
+  // A path that is too long for the disk.
+  assert.equal(await w.end({ things: join(w.folder, 'x'.repeat(5000)) }), 1);
+  assert.ok(w.log.some((line) => line.startsWith(`failed ${FIXED}, ENAMETOOLONG`)));
+  assert.deepEqual([w.state(FIXED), w.state(idOf(2))], ['refused', 'review']);
+});
+
+test('a merged entry that cannot be read does not keep a failed check after a good one', async (t) => {
+  // The entry on main, or only the one of the pull request.
+  for (const where of ['main', 'pull request']) {
+    for (const [word, kept] of [['valid', false], ['unreachable', true]]) {
+      const w = world(t);
+      await w.register(FIXED);
+      const mend = losses.report(w);
+      await dayWith(w, 'valid');
+      mend();
+      await dayWith(w, 'invalid');
+      const added = w.github.branches.get(`intake/add-${FIXED}`);
+      const simple = added.get(fileOf(FIXED));
+      added.set(fileOf(FIXED), 'x: [');
+      w.github.merge(1);
+      if (where === 'pull request') entry(w).set(fileOf(FIXED), simple);
+      assert.equal(await dayWith(w, word), 'waiting');
+      assert.equal(failedDay(w), kept ? today() - 1 : 0, `${where} ${word}`);
+    }
+  }
 });
 
 test('only an answer that names a folder, a link or a submodule counts as no file', async () => {
@@ -1220,20 +1354,19 @@ test('an entry in a form the job does not read leaves its row as it is', async (
     `{collection: "${address}", contact_private: true}`, `collection: >-\n  ${address}\ncontact_private: true\n`, 'x: [', '',
     `collection: &a ${NEW.split('"')[1]}\ncontact_private: true\n`, `${NEW}x: 1\n`,
   ];
-  for (const text of forms) {
-    for (const when of ['waiting', 'review', 'listed', 'outdated', 'replaced', 'removing']) {
-      const w = await listed(t);
-      if (!['waiting', 'review'].includes(when)) await w.run();
-      if (when === 'waiting') w.db.exec("UPDATE registration SET state = 'waiting', pull = NULL");
-      if (['outdated', 'replaced'].includes(when)) w.db.prepare('UPDATE registration SET state = ?').run(when);
-      if (when === 'removing') await w.own('DELETE', FIXED);
-      const before = { ...w.db.prepare('SELECT * FROM registration').get() };
-      entry(w).set(fileOf(FIXED), text);
-      assert.equal(await w.run(), 0);
-      assert.deepEqual([{ ...w.db.prepare('SELECT * FROM registration').get() }, removals(w).length], [before, 0], `${when} ${text}`);
-      assert.ok(w.log.some((line) => line.includes('has a form this job does not read')));
-    }
-  }
+  const cases = forms.flatMap((text) => ['waiting', 'review', 'listed', 'outdated', 'replaced', 'removing'].map((when) => [text, when]));
+  await inTurns(cases, ([text, when]) => ownLog.run([], async () => {
+    const w = await listed(t);
+    if (!['waiting', 'review'].includes(when)) await w.run();
+    if (when === 'waiting') w.db.exec("UPDATE registration SET state = 'waiting', pull = NULL");
+    if (['outdated', 'replaced'].includes(when)) w.db.prepare('UPDATE registration SET state = ?').run(when);
+    if (when === 'removing') await w.own('DELETE', FIXED);
+    const before = { ...w.db.prepare('SELECT * FROM registration').get() };
+    entry(w).set(fileOf(FIXED), text);
+    assert.equal(await w.run(), 0);
+    assert.deepEqual([{ ...w.db.prepare('SELECT * FROM registration').get() }, removals(w).length], [before, 0], `${when} ${text}`);
+    assert.ok(w.log.some((line) => line.includes('has a form this job does not read')), `${when} ${text}`);
+  }));
 });
 
 test('the reader of the job and the parser of the entry check never disagree, and it reads what the job and the registry write', () => {

@@ -276,9 +276,12 @@ export const publishQueue = async ({ results, worker, github, here = () => undef
     if (!adds.some(({ merged }) => merged)) return false;
     const main = await onMain(row.thing);
     if (!main.exists) return false;
-    if (!main.entry) return true;
-    const listed = await listingOf(row, main, adds);
-    if (listed === undefined) return true;
+    const listed = main.entry && await listingOf(row, main, adds);
+    // The entry on main or the one of the pull request has a form this job does not read, so the row waits.
+    if (listed === undefined) {
+      await clear(row);
+      return true;
+    }
     if (!listed || !isOwn(main, listed)) return false;
     // New notes that the owner sent after that pull request was made are not on main either. Notes that differ for
     // another reason come from a maintainer, and the row is listed.
@@ -380,12 +383,15 @@ export const publishQueue = async ({ results, worker, github, here = () => undef
       if (!result || result.version !== row.version) return undefined;
       const { status } = result;
       const today = dayOf(now);
-      // Its pull request passed a check before, so a store that is silent today does not hold it back.
-      if (status === 'unreachable' && !known) {
+      // Its pull request passed a check before, so a store that is silent today does not hold it back. After a failed check
+      // it does, since only a good check may clear that one.
+      if (status === 'unreachable' && (!known || row.invalid_day > 0)) {
         // A second run on the same day does not count, so it cannot refuse the row either.
         if (row.silent > 0 && dayOf(row.changed) === today) return undefined;
         const silent = row.silent + 1;
-        return silent >= SILENT_DAYS ? report(row, 'refused') : report(row, 'waiting', undefined, { silent, invalid_day: row.invalid_day });
+        if (silent < SILENT_DAYS) return report(row, 'waiting', undefined, { silent, invalid_day: row.invalid_day });
+        await closeAdd(row.thing);
+        return report(row, 'refused');
       }
       if (status === 'invalid') {
         // One verdict can be wrong, so only a second one on a later day refuses the row. The row keeps the day of the
@@ -411,9 +417,15 @@ export const publishQueue = async ({ results, worker, github, here = () => undef
         if (!number) return report(row, 'waiting');
         pulls.set(branch, number);
       }
-      // The owner took it back or changed it while this ran, so the pull request must not stay.
-      if (!await report(row, 'review', number)) await closeAdd(row.thing);
-      return undefined;
+      if (await report(row, 'review', number)) return undefined;
+      // The owner took it back or sent it again while this ran. With other values the pull request must not stay. With the
+      // same ones it does, since the next run would take a close by the job for the no of a maintainer. For the same reason
+      // it stays when the row cannot be read now. The next run then compares the values.
+      const again = (await worker.rows()).find(({ thing }) => thing === row.thing);
+      const wrong = again && wrongValue(again);
+      if (wrong) throw new Error(`the Worker sent a wrong ${wrong}`);
+      if (again?.state === 'waiting' && entryText(again) === text) return report(again, 'review', number);
+      return closeAdd(row.thing);
     },
   };
 
