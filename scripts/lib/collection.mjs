@@ -9,7 +9,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Worker } from 'node:worker_threads';
-import { Unreachable, fetchDocument } from './fetch.mjs';
+import { OutOfTime, Unreachable, fetchDocument } from './fetch.mjs';
 import { checkStore, notChecked } from './store.mjs';
 
 // A check can take the square of the length of a list, so a document of 1 MiB could run for hours. The largest known
@@ -105,7 +105,7 @@ const readThing = async ({ name, id, entry, errors }, spec, options) => {
   try {
     collection = JSON.parse((await fetchDocument(entry.collection, options)).toString('utf8'));
   } catch (e) {
-    result.status = e instanceof Unreachable ? 'unreachable' : 'invalid';
+    result.status = e instanceof OutOfTime ? 'unread' : e instanceof Unreachable ? 'unreachable' : 'invalid';
     result.errors.push(`${entry.collection}, ${e.message}`);
     return result;
   }
@@ -125,8 +125,8 @@ const readThing = async ({ name, id, entry, errors }, spec, options) => {
   return status === 'valid' ? { ...checked, collection, facts, notes } : checked;
 };
 
-// Reads and checks one entry. The status is valid, invalid or unreachable. The Collection and its facts are given only
-// when valid. It never throws, since the owner of one store must not be able to stop the build of the network.
+// Reads and checks one entry. The status is valid, invalid, unreachable, or unread when the time of the run ended first,
+// which is no fault of the Thing. The Collection and its facts are given only when valid. It never throws, since the owner of one store must not be able to stop the build of the network.
 export const checkThing = async (entry, spec, options) => {
   let result;
   try {
@@ -144,18 +144,19 @@ export const PARALLEL = 8;
 
 // Checks all entries, a few at a time. No read of a Collection goes on after the budget. The checks of one read just
 // before that can still add ms and stacMs of CHECK_LIMITS. A check of a store that runs at that time ends within graceMs
-// of STORE_LIMITS, and none starts later. A Collection not read in time makes its Thing unreachable for this run, and
-// like any failing Thing it keeps its history and stays linked. A store not checked in time is a warning.
-// shuffle is a text such as the day. It gives another order for each value, so the same slow stores cannot take the time of the same others every day.
-export const checkThings = async (entries, spec, { budgetMs = BUDGET_MS, shuffle, ...options } = {}) => {
+// of STORE_LIMITS, and none starts later. A Thing whose Collection was not read in time is unread. A store not checked
+// in time is a warning.
+// lastRead gives for an entry when it was last read, in ms, and the one read longest ago comes first. shuffle is a text
+// that is another one in each run. It sets the order of those that were last read at the same time.
+export const checkThings = async (entries, spec, { budgetMs = BUDGET_MS, shuffle, lastRead = () => 0, ...options } = {}) => {
   const deadline = Date.now() + budgetMs;
   const results = [];
-  const rank = ({ name }) => createHash('sha256').update(`${shuffle} ${name}`).digest('hex');
-  const order = [...entries.entries()];
-  if (shuffle) order.sort(([, a], [, b]) => (rank(a) < rank(b) ? -1 : 1));
+  const rank = ({ name }) => (shuffle ? createHash('sha256').update(`${shuffle} ${name}`).digest('hex') : '');
+  const order = [...entries.entries()].map(([at, entry]) => ({ at, entry, read: lastRead(entry), rank: rank(entry) }));
+  order.sort((a, b) => a.read - b.read || (a.rank < b.rank ? -1 : Number(a.rank > b.rank)));
   const queue = order.values();
   await Promise.all(Array.from({ length: PARALLEL }, async () => {
-    for (const [at, entry] of queue) results[at] = await checkThing(entry, spec, { ...options, deadline });
+    for (const { at, entry } of queue) results[at] = await checkThing(entry, spec, { ...options, deadline });
   }));
   return results;
 };

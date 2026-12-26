@@ -460,7 +460,7 @@ test('the self test passes with the pinned validator and stops a run when it doe
 
 // A copy of this repository with one entry and another validator, whose commands run as in a workflow. Only fetch is not
 // the real one.
-const repository = (code) => {
+const repository = (code, before = '') => {
   const at = folder();
   for (const path of ['scripts', 'schema', 'spec.json', 'package.json']) cpSync(join(ROOT, path), join(at, path), { recursive: true });
   symlinkSync(join(ROOT, 'node_modules'), join(at, 'node_modules'));
@@ -480,8 +480,9 @@ const repository = (code) => {
   writeFileSync(join(at, 'fetch.mjs'), `import { writeFileSync } from 'node:fs';
 import { webFetcher } from ${JSON.stringify(new URL('./store-web.mjs', import.meta.url).href)};
 const web = webFetcher({ root: ${JSON.stringify(storeWith())} });
-globalThis.fetch = (...args) => { writeFileSync(${JSON.stringify(asked)}, 'x'); return web(...args); };`);
-  const run = (script) => spawnSync(process.execPath, ['--import', pathToFileURL(join(at, 'fetch.mjs')).href, join(at, 'scripts', script)], { encoding: 'utf8', env: { PATH: process.env.PATH } });
+globalThis.fetch = (...args) => { writeFileSync(${JSON.stringify(asked)}, 'x'); return web(...args); };
+${before}`);
+  const run = (script, env = {}) => spawnSync(process.execPath, ['--import', pathToFileURL(join(at, 'fetch.mjs')).href, join(at, 'scripts', script)], { encoding: 'utf8', env: { PATH: process.env.PATH, ...env } });
   return { run, wasRead: () => existsSync(asked) };
 };
 
@@ -496,6 +497,32 @@ test('both commands show the warnings of a store as plain text, and the build sa
     assert.doesNotMatch(stdout, /##\[|\u001b/);
     if (script === 'build.mjs') assert.match(stdout, /^ {2}store last checked in full, never$/m);
   }
+});
+
+test('without time the build says in its log what it did not read, and the validate command fails', () => {
+  // Each look at the clock comes 11 minutes after the one before, so the time of a run is over before the first read.
+  const last = { things: [{ id: THING, collection: URL_OF_THING, status: 'valid', last_checked: '2026-01-01T00:00:00.000Z', store_checked: '2026-01-01T00:00:00.000Z',
+    title: 'Kept', mobility: 'moving', bbox: [1, 2, 3, 4], grid_code: null, temporal: ['2026-01-01T00:00:00Z', null], updated: null }] };
+  const { run, wasRead } = repository(`if (!target.startsWith('https:')) return real.validate(target, options); ${EMPTY}`, `
+let clock = Date.now();
+Date.now = () => { clock += 660_000; return clock; };
+const stores = globalThis.fetch;
+globalThis.fetch = async (url, ...more) => (url === 'https://net.example.org/index.json' ? new Response(${JSON.stringify(JSON.stringify(last))}) : stores(url, ...more));`);
+  const kept = run('build.mjs', { SITE_URL: 'https://net.example.org', GITHUB_ACTIONS: 'true' });
+  assert.equal(kept.status, 0, kept.stderr);
+  assert.match(kept.stdout, /^valid things\/.*, not read in this run, last read 2026-01-01T00:00:00\.000Z$/m);
+  assert.match(kept.stdout, /^warning, 1 of 1 Things were not read, the time for this run was used up/m);
+  assert.match(kept.stdout, /^::warning title=Not read::1 of 1 Things/m);
+  assert.match(kept.stdout, /^1 Things, 1 linked in the Catalog/m);
+  const fresh = run('build.mjs');
+  assert.equal(fresh.status, 0, fresh.stderr);
+  assert.match(fresh.stdout, /^unread things\/.*, not read in this run, last read never$/m);
+  assert.match(fresh.stdout, /^1 Things, 0 linked in the Catalog/m);
+  const checked = run('validate.mjs');
+  assert.equal(checked.status, 1, checked.stderr);
+  assert.match(checked.stdout, /^unread .*\n.*not read, the time for this run was used up$/m);
+  assert.match(checked.stdout, /1 entries checked, 0 removed, 1 failed/);
+  assert.equal(wasRead(), false);
 });
 
 test('both commands stop before they read a Thing when the validator does not work', () => {

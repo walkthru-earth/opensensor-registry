@@ -27,26 +27,65 @@ export const loadHistory = async (site, options) => {
     if (e instanceof Unreachable && e.message === 'HTTP 404') {
       return none('missing', 'the site has no index.json. This is normal on the first run, and later it means the history is lost');
     }
-    return none('unavailable', `the last index.json could not be read, ${e.message}. Failing Things start a new count and lose their last known data`);
+    return none('unavailable', `the last index.json could not be read, ${e.message}. Failing Things start a new count and lose their last known data, and a Thing not read in time is not linked`);
   }
 };
 
-// The fields a run carries over for one Thing. A failing Thing keeps invalid_since and unreachable_since until it is
-// valid again, so a store that goes back and forth between both does not restart the count. store_checked is when the
-// newest files of its store were last all read, or null, so a store that is never checked shows.
-export const carry = ({ id, url, status, storeChecked }, history, now) => {
+// A time of the last index that is not after limit, written again in the short form, or null.
+const pastTime = (time, limit) => (isTime(time) && Date.parse(time) <= Date.parse(limit) ? new Date(time).toISOString() : null);
+
+// How and when the Thing was last read, or undefined when the last index does not say it in full. Another address is
+// another document, so its entry does not count.
+const lastOf = ({ id, url }, history, now) => {
   const old = history.things.get(id);
-  const isPast = (time) => isTime(time) && Date.parse(time) <= Date.parse(now);
-  const before = url && old?.collection === url && isPast(old.store_checked) ? new Date(old.store_checked).toISOString() : null;
+  const read = pastTime(old?.last_checked, now);
+  if (!url || old?.collection !== url || !read || !['valid', 'invalid', 'unreachable'].includes(old.status)) return undefined;
+  if (old.status !== 'valid' && !pastTime(old[`${old.status}_since`], read)) return undefined;
+  return { status: old.status, read };
+};
+
+// When the Thing of an entry was last read, in ms, or 0. A run starts with the lowest, see checkThings.
+export const lastRead = ({ id, entry }, history, now) => {
+  const last = lastOf({ id, url: entry?.collection }, history, now);
+  return last ? Date.parse(last.read) : 0;
+};
+
+const knownOf = (old) => Object.fromEntries(KNOWN.map((key) => [key, old[key] ?? null]));
+
+// A failing Thing keeps invalid_since and unreachable_since until it is valid again, so a store that goes back and forth
+// between both does not restart the count. store_checked is when the newest files of its store were last all read, or
+// null, so a store that is never checked shows.
+const stateOf = ({ id, url, status, storeChecked }, history, now) => {
+  const old = history.things.get(id);
+  // Another address is another document, so what the old one said no longer counts.
+  const same = Boolean(url) && old?.collection === url;
+  const before = same ? pastTime(old.store_checked, now) : null;
   const since = { invalid_since: null, unreachable_since: null, store_checked: storeChecked ? now : before };
   if (status === 'valid') return { ...since, stale: false, known: undefined };
-  for (const key of ['invalid_since', 'unreachable_since']) {
-    if (isPast(old?.[key])) since[key] = old[key];
-  }
+  for (const key of ['invalid_since', 'unreachable_since']) since[key] = pastTime(old?.[key], now);
+  // It was not read, so no count starts and there is nothing to show.
+  if (status === 'unread') return { ...since, stale: false, known: undefined };
   since[`${status}_since`] ??= now;
   const first = Math.min(...[since.invalid_since, since.unreachable_since].filter(Boolean).map((t) => Date.parse(t)));
-  // Another address is another document, so what the old one said no longer counts.
-  const known = typeof old?.title === 'string' && old.title && url && old.collection === url;
-  const stale = Boolean(known) && Date.parse(now) - first < GRACE_DAYS * DAY_MS;
-  return { ...since, stale, known: stale ? Object.fromEntries(KNOWN.map((key) => [key, old[key] ?? null])) : undefined };
+  const stale = same && typeof old.title === 'string' && old.title !== '' && Date.parse(now) - first < GRACE_DAYS * DAY_MS;
+  return { ...since, stale, known: stale ? knownOf(old) : undefined };
+};
+
+const textsOf = (texts) => (Array.isArray(texts) ? texts : []).slice(0, 5).filter((t) => typeof t === 'string').map((t) => t.slice(0, 1500));
+
+// What the new index says about a Thing, apart from its facts. known has the last known facts when they are to be shown,
+// and they still need checkedFacts.
+// A Thing that this run did not read in time keeps what the last index said. Its state is worked out as of the time it
+// was last read, so its 30 days stand still. With no usable entry it is unread, and last_checked is null.
+export const carry = (result, history, now) => {
+  const { status, errors = [], warnings = [] } = result;
+  if (status !== 'unread') return { status, errors, warnings, last_checked: now, ...stateOf(result, history, now) };
+  const last = lastOf(result, history, now);
+  if (!last) return { status, errors: [], warnings: [], last_checked: null, ...stateOf(result, history, now) };
+  const old = history.things.get(result.id);
+  const state = stateOf({ ...result, status: last.status }, history, last.read);
+  return {
+    status: last.status, errors: textsOf(old.errors), warnings: textsOf(old.warnings), last_checked: last.read,
+    ...state, known: last.status === 'valid' ? knownOf(old) : state.known,
+  };
 };

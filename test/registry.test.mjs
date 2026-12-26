@@ -18,9 +18,9 @@ import { placeErrors, placeNotes } from '../scripts/lib/document.mjs';
 import { changedNames, parseEntry, readEntry } from '../scripts/lib/entry.mjs';
 import { factsOf, short } from '../scripts/lib/facts.mjs';
 import { fetchDocument } from '../scripts/lib/fetch.mjs';
-import { GRACE_DAYS, carry, loadHistory, siteOf } from '../scripts/lib/history.mjs';
+import { GRACE_DAYS, carry, lastRead, loadHistory, siteOf } from '../scripts/lib/history.mjs';
 import { authorOf, ownershipErrors, pathErrors } from '../scripts/lib/ownership.mjs';
-import { buildIndex, indexText, renderPage } from '../scripts/lib/network.mjs';
+import { buildCatalog, buildIndex, indexText, renderPage } from '../scripts/lib/network.mjs';
 import { ROOT, loadSpec } from '../scripts/lib/spec.mjs';
 import { escapeHtml, printable } from '../scripts/lib/text.mjs';
 import { HOST_FILE, upload } from '../scripts/store-upload.mjs';
@@ -298,7 +298,7 @@ test('slow hosts are read side by side and cannot use more than the time of the 
   assert.ok(Date.now() - start < 3000);
   assert.equal(most, 8);
   assert.deepEqual(results.map((r) => r.id), [...ids, FIXED]);
-  assert.ok(results.every((r) => r.status === 'unreachable'));
+  assert.ok(results.every((r) => r.status === 'unread'));
   assert.match(results.at(-1).errors[0], /the time for this run was used up/);
 });
 
@@ -578,7 +578,7 @@ test('a history with bad facts is not shown', () => {
   for (const change of [{ bbox: 'x' }, { temporal: null }, { updated: {} }, { mobility: '<b>' }]) assert.deepEqual([index(change).stale, index(change).title], [false, null]);
 });
 
-test('each day reads the Things in another order and gives them back in the same one', async () => {
+test('each run reads the Things in another order and gives them back in the same one', async () => {
   const ids = Array.from({ length: 30 }, (_, n) => `00000000-0000-4000-8000-0000000000${String(n).padStart(2, '0')}`);
   const entries = ids.map((id) => ({ name: `${id}.yaml`, id, errors: [], entry: { collection: urlOf(id), contact: 'octocat' } }));
   const orderOf = async (shuffle) => {
@@ -591,6 +591,179 @@ test('each day reads the Things in another order and gives them back in the same
   assert.notEqual(one, two);
   assert.equal(one, await orderOf('2026-01-01'));
   assert.equal(await orderOf(undefined), ids.map(urlOf).join());
+});
+
+// The rest of this part is about Things a run has no time for. That limit is ours and never marks a Thing.
+const thingIds = (count) => Array.from({ length: count }, (_, n) => `00000000-0000-4000-8000-0000000000${String(n).padStart(2, '0')}`);
+const childrenOf = (index) => buildCatalog(index, spec, SITE).links.filter((l) => l.rel === 'child').map((l) => l.href);
+// One run as build makes it, without the files. last is the text of the index before, and the answer is the next one.
+const runOf = async (ids, now, last, options) => {
+  const history = await loadHistory(SITE, fast(last === undefined ? {} : { [`${SITE}/index.json`]: last }));
+  const results = await checkThings(ids.map(entryOf), spec, { lastRead: (entry) => lastRead(entry, history, now), ...options });
+  const text = indexText(buildIndex(results, spec, now, history));
+  return { text, index: JSON.parse(text), children: childrenOf(JSON.parse(text)) };
+};
+const noTime = { ...fast({}), budgetMs: 0 };
+
+test('with more Things than the time is enough for, the others keep their status and stay linked, and the next run starts with them', { timeout: 60_000 }, async () => {
+  const ids = thingIds(12);
+  const things = folder(Object.fromEntries(ids.map((id) => [`${id}.yaml`, yamlOf(id)])));
+  const out = join(scratch, 'budget');
+  const page = (id) => example(FIXED).toString().replaceAll(FIXED, id);
+  let last;
+  // Only the first served reads get an answer. The others hang until the time of the run ends.
+  const run = async (n, served, budgetMs) => {
+    const asked = [];
+    const fetcher = async (url, { signal }) => {
+      if (url === `${SITE}/index.json`) return last === undefined ? new Response('', { status: 404 }) : new Response(last);
+      asked.push(ids.find((id) => url === urlOf(id)));
+      if (asked.length <= served) return new Response(page(asked.at(-1)));
+      return new Promise((_, no) => { signal.addEventListener('abort', () => no(signal.reason)); });
+    };
+    await build({ things, out, admin: join(scratch, 'none'), now: day(n), site: SITE, options: { fetcher, waitMs: 0, store: goodStore, budgetMs } });
+    last = readFileSync(join(out, 'index.json'), 'utf8');
+    const catalog = JSON.parse(readFileSync(join(out, 'catalog.json'), 'utf8'));
+    return { asked, index: JSON.parse(last), children: catalog.links.filter((l) => l.rel === 'child').length };
+  };
+  const alive = setInterval(() => {}, 1000);
+  try {
+    const first = await run(0, 12, 60_000);
+    assert.deepEqual([first.children, first.index.things.every((t) => t.last_checked === day(0))], [12, true]);
+
+    const short = await run(1, 3, 1000);
+    const read = short.asked.slice(0, 3);
+    assert.equal(short.children, 12);
+    for (const [n, thing] of short.index.things.entries()) {
+      const before = first.index.things[n];
+      if (read.includes(thing.id)) assert.equal(thing.last_checked, short.index.generated);
+      else assert.deepEqual(thing, before, 'all that was said stays, with its date');
+    }
+    const html = readFileSync(join(out, 'index.html'), 'utf8');
+    assert.equal(html.match(/valid, last read 2026-01-01</g).length, 9);
+
+    const next = await run(2, 12, 60_000);
+    assert.deepEqual(next.asked.slice(9).sort(), read.sort(), 'those read in the last run come last');
+    assert.ok(next.index.things.every((t) => t.last_checked === day(2) && t.status === 'valid'));
+  } finally {
+    clearInterval(alive);
+  }
+});
+
+test('a Thing that is not read on 31 runs in a row stays in the Catalog, valid or failing', async () => {
+  const good = await runOf([FIXED, MOVING], day(0), undefined, fast({ [urlOf(FIXED)]: example(FIXED), [urlOf(MOVING)]: example(MOVING) }));
+  // MOVING fails on the next day, so its count has begun.
+  let last = await runOf([FIXED, MOVING], day(1), good.text, fast({ [urlOf(FIXED)]: example(FIXED) }));
+  const then = last.index.things;
+  assert.deepEqual(then.map((t) => [t.status, t.stale, t.unreachable_since]), [['valid', false, null], ['unreachable', true, day(1)]]);
+  for (let n = 2; n <= 40; n += 1) {
+    last = await runOf([FIXED, MOVING], day(n), last.text, noTime);
+    assert.deepEqual(last.index.things, then, `run ${n}`);
+    assert.deepEqual(last.children.toSorted(), [urlOf(FIXED), urlOf(MOVING)]);
+  }
+  // A run that reads it and gets no answer takes it out, since its first failure is more than 30 days ago.
+  last = await runOf([FIXED, MOVING], day(41), last.text, fast({ [urlOf(FIXED)]: example(FIXED) }));
+  assert.deepEqual(last.children, [urlOf(FIXED)]);
+  assert.deepEqual([last.index.things[1].stale, last.index.things[1].unreachable_since, last.index.things[1].last_checked], [false, day(1), day(41)]);
+  // Out of the Catalog it stays out, and a run without time does not bring it back.
+  last = await runOf([FIXED, MOVING], day(42), last.text, noTime);
+  assert.deepEqual(last.children, [urlOf(FIXED)]);
+});
+
+test('a store that gives no answer in its own time is unreachable, and one that our time cut off is not read', async () => {
+  const alive = setInterval(() => {}, 1000);
+  const hang = (url, { signal }) => new Promise((_, no) => { signal.addEventListener('abort', () => no(signal.reason)); });
+  const halfway = async (url, { signal }) => new Response(new ReadableStream({ start(c) { c.enqueue(new Uint8Array(1)); signal.addEventListener('abort', () => c.error(signal.reason)); } }));
+  const busy = async () => new Response('', { status: 503 });
+  const slowly = async () => { await new Promise((done) => { setTimeout(done, 100); }); return busy(); };
+  const one = async (options) => (await checkThings([entryOf(FIXED)], spec, { waitMs: 0, store: goodStore, ...options }))[0];
+  const limits = { bytes: 1000, ms: 50, redirects: 3 };
+  try {
+    for (const fetcher of [hang, halfway, busy]) assert.equal((await one({ fetcher, limits, budgetMs: 10_000 })).status, 'unreachable');
+    // Cut off in the first try, between two tries, and before any try.
+    for (const options of [{ fetcher: hang, budgetMs: 100 }, { fetcher: halfway, budgetMs: 100 }, { fetcher: busy, budgetMs: 100, waitMs: 200 }, { fetcher: slowly, budgetMs: 150 }, { fetcher: hang, budgetMs: 0 }]) {
+      const { status, errors } = await one(options);
+      assert.deepEqual([status, errors.length], ['unread', 1]);
+      assert.match(errors[0], /not read, the time for this run was used up/);
+    }
+    // An answer that breaks a rule needs no more time.
+    assert.equal((await one({ fetcher: async () => new Response('x'), budgetMs: 100 })).status, 'invalid');
+  } finally {
+    clearInterval(alive);
+  }
+});
+
+test('a store that gives no answer leaves the Catalog after 30 days, also when some runs had no time for it', async () => {
+  let last = await runOf([FIXED], day(0), undefined, fast({ [urlOf(FIXED)]: example(FIXED) }));
+  for (let n = 1; n <= GRACE_DAYS + 1; n += 1) {
+    last = await runOf([FIXED], day(n), last.text, n % 3 === 0 ? noTime : fast({}));
+    assert.deepEqual([last.index.things[0].status, last.index.things[0].unreachable_since], ['unreachable', day(1)]);
+    assert.equal(last.children.length, n > GRACE_DAYS ? 0 : 1, `day ${n}`);
+  }
+});
+
+test('a new Thing that was not read is in the index as unread, not in the Catalog, and first in the next run', async () => {
+  const good = await runOf([FIXED], day(0), undefined, fast({ [urlOf(FIXED)]: example(FIXED) }));
+  const late = await runOf([FIXED, MOVING], day(1), good.text, noTime);
+  assert.deepEqual(late.children, [urlOf(FIXED)]);
+  const none = { title: null, mobility: null, bbox: null, grid_code: null, temporal: null, updated: null };
+  assert.deepEqual(late.index.things[1], { id: MOVING, entry: `things/${MOVING}.yaml`, collection: urlOf(MOVING), status: 'unread', errors: [], warnings: [],
+    last_checked: null, invalid_since: null, unreachable_since: null, store_checked: null, stale: false, ...none });
+  assert.match(renderPage(late.index, {}), /<td class="unread">unread<\/td>/);
+  // A second run without time changes nothing, and it is still first.
+  const again = await runOf([FIXED, MOVING], day(2), late.text, noTime);
+  assert.deepEqual(again.index.things, late.index.things);
+  const history = await loadHistory(SITE, fast({ [`${SITE}/index.json`]: again.text }));
+  assert.deepEqual([FIXED, MOVING].map((id) => lastRead(entryOf(id), history, day(3))), [Date.parse(day(0)), 0]);
+  // No last index means nothing to keep, for each Thing.
+  for (const lost of [undefined, '<html>']) {
+    const { index, children } = await runOf([FIXED], day(1), lost, noTime);
+    assert.deepEqual([index.things[0].status, index.things[0].last_checked, children], ['unread', null, []]);
+  }
+  // An entry with a wrong form needs no read, so it is invalid also without time.
+  const [wrong] = await checkThings([{ name: 'x.yaml', errors: ['wrong'] }], spec, noTime);
+  assert.equal(wrong.status, 'invalid');
+});
+
+test('the Thing that was read longest ago is read first, and the text of the run orders only those read at the same time', async () => {
+  const ids = thingIds(20);
+  const age = (id) => (ids.indexOf(id) * 7) % 5;
+  const orderOf = async (shuffle) => {
+    const asked = [];
+    await checkThings(ids.map(entryOf), spec, { shuffle, lastRead: ({ id }) => age(id), tries: 1, fetcher: async (url) => { asked.push(ids.find((id) => url === urlOf(id))); return new Response('', { status: 404 }); } });
+    return asked;
+  };
+  const [one, two] = [await orderOf(day(1)), await orderOf(day(2))];
+  for (const order of [one, two]) assert.deepEqual(order.map(age), ids.map(age).toSorted());
+  assert.notDeepEqual(one, two);
+});
+
+test('a last index with other values cannot give a status, a date or an old address to a Thing that was not read', async () => {
+  const { index } = await runOf([FIXED], day(0), undefined, fast({ [urlOf(FIXED)]: example(FIXED) }));
+  const next = (change) => runOf([FIXED], day(5), JSON.stringify({ things: [{ ...index.things[0], ...change }] }), noTime);
+  const kept = await next({});
+  assert.deepEqual([kept.index.things[0], kept.children.length], [index.things[0], 1]);
+  const failing = { status: 'invalid', invalid_since: day(0), last_checked: day(1) };
+  assert.deepEqual([(await next(failing)).index.things[0].stale, (await next({ ...failing, stale: 'x' })).index.things[0].stale], [true, true]);
+  for (const change of [
+    { status: 'listed' }, { status: ['valid'] }, { status: 'unread' }, { status: null }, { status: '<script>' },
+    { last_checked: day(9) }, { last_checked: 7 }, { last_checked: null }, { last_checked: 'soon' }, { last_checked: [day(0)] },
+    { collection: urlOf(MOVING) }, { title: '' }, { title: null }, { bbox: 'x' }, { mobility: '<b>' },
+    { ...failing, invalid_since: null }, { ...failing, invalid_since: day(9) }, { ...failing, invalid_since: day(2) }, { ...failing, status: 'unreachable' },
+  ]) {
+    const { index: { things: [thing] }, children } = await next(change);
+    assert.deepEqual([thing.status, thing.last_checked, thing.stale, thing.title, children], ['unread', null, false, null, []], JSON.stringify(change));
+  }
+  // The count is the one of the dates, whatever stale says.
+  const old = { ...failing, invalid_since: '2025-11-01T00:00:00.000Z', stale: true };
+  assert.deepEqual([(await next(old)).index.things[0].stale, (await next(old)).children], [false, []]);
+  // A very long fraction is still a time for Date.parse. It is written again, and lines are few and short.
+  const long = `2025-12-31T00:00:00.${'0'.repeat(5000)}Z`;
+  assert.ok(!Number.isNaN(Date.parse(long)));
+  const { things: [thing] } = (await next({ ...failing, last_checked: long, invalid_since: long, unreachable_since: long, store_checked: long,
+    errors: [7, { a: 1 }, ...Array(50).fill('e'.repeat(100_000))], warnings: 'w'.repeat(100) })).index;
+  const time = '2025-12-31T00:00:00.000Z';
+  assert.deepEqual([thing.last_checked, thing.invalid_since, thing.unreachable_since, thing.store_checked], [time, time, time, time]);
+  assert.deepEqual([thing.errors.map((e) => e.length), thing.warnings], [[300, 300, 300], []]);
 });
 
 test('the page links to the form only when its sign in works', () => {
