@@ -601,7 +601,7 @@ test('the time that our run missed does not count to the 30 days, and the time o
   assert.deepEqual([again.unread_ms, again.invalid_since, again.linked], [39 * DAY, day(1), true]);
   assert.equal((await run(69, LIMIT)).linked, true);
   const over = await run(70, LIMIT);
-  assert.deepEqual([over.status, over.unread_ms, over.linked], ['invalid', 39 * DAY, false]);
+  assert.deepEqual([over.status, over.unread_ms, over.linked, over.title, over.bbox], ['invalid', 39 * DAY, false, null, null]);
   // Out of the Catalog it stays out until a full check finds it good.
   assert.equal((await run(71, MISSED)).linked, false);
   assert.equal((await run(72, GOOD)).linked, true);
@@ -681,8 +681,8 @@ test('a check is missed only when the run had no time for it or could not start 
   const hang = `const end = Date.now() + 8000; while (Date.now() < end); ${EMPTY}`;
   assert.deepEqual(await missed(hang, { deadline: Date.now() + 500, limits: { graceMs: 500 } }), ['valid', true]);
   assert.deepEqual(await missed(hang, { limits: { totalMs: 500, graceMs: 500 } }), ['valid', false]);
-  // A check that ended, or found something wrong, was not missed, also near the end of a run.
-  assert.deepEqual(await missed(EMPTY, soon()), ['valid', false]);
+  // A check that ended, or found something wrong, was not missed, also near the end of a run and with no data file.
+  for (const code of [EMPTY, 'return { findings: [], counts: { data_files: 0 } };']) assert.deepEqual(await missed(code, soon()), ['valid', false]);
   assert.deepEqual(await missed(stopped.replace('[{', '[{ rule: "OST-ITM-001", severity: "error", path: "collection.json", message: "" }, {'), soon()), ['invalid', false]);
   // One that started and then failed is a warning and had its turn.
   for (const code of ['throw new Error("x");', 'process.exit(3);', `process.stdout.write("x"); ${EMPTY}`]) assert.deepEqual(await missed(code, {}), ['valid', false]);
