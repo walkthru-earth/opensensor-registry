@@ -4,8 +4,12 @@ export const LIMITS = { bytes: 1024 * 1024, ms: 20_000, redirects: 3 };
 // The document may be fine on the next try, unlike an answer that breaks a rule.
 export class Unreachable extends Error {}
 
-const once = async (url, limits, fetcher, ms) => {
-  const signal = AbortSignal.timeout(ms);
+// The time of the whole run ended before the store had all of its own. That limit is ours and says nothing about the store.
+export class OutOfTime extends Error {
+  constructor() { super('not read, the time for this run was used up'); }
+}
+
+const once = async (url, limits, fetcher, signal) => {
   let at = url;
   for (let hop = 0; ; hop += 1) {
     if (new URL(at).protocol !== 'https:') throw new Error('it is not https, or redirects to an address that is not');
@@ -44,15 +48,19 @@ const once = async (url, limits, fetcher, ms) => {
   }
 };
 
-// deadline is the time in ms after which no try starts and a running one is stopped.
+// deadline is the time in ms after which no try starts and a running one is stopped. Both throw OutOfTime. A store is
+// Unreachable only when each of its tries ended by itself or had all of limits.ms.
 export const fetchDocument = async (url, { limits = LIMITS, fetcher = fetch, tries = 3, waitMs = 2000, deadline = Infinity } = {}) => {
   for (let left = tries - 1; ; left -= 1) {
     const remaining = deadline - Date.now();
-    if (remaining <= 0) throw new Unreachable('not read, the time for this run was used up');
+    if (remaining <= 0) throw new OutOfTime();
+    const signal = AbortSignal.timeout(Math.min(limits.ms, Math.ceil(remaining)));
     try {
-      return await once(url, limits, fetcher, Math.min(limits.ms, Math.ceil(remaining)));
+      return await once(url, limits, fetcher, signal);
     } catch (e) {
-      if (!(e instanceof Unreachable) || left <= 0) throw e;
+      if (!(e instanceof Unreachable)) throw e;
+      if (signal.aborted && remaining < limits.ms) throw new OutOfTime();
+      if (left <= 0) throw e;
       await new Promise((done) => { setTimeout(done, waitMs); });
     }
   }

@@ -209,8 +209,9 @@ that a hostile Collection is never read where something can sign in.
 - **The queue.** At most 100 rows wait and a run opens at most 5 pull requests, so the last
   of 100 good rows gets its turn after 20 runs. Removals come first and can make that longer.
   A good row has no end while it waits. Only a day on which the check ran and the store gave
-  no answer counts as silent, and a good answer starts the count again. So neither a full
-  queue nor a gap in the daily runs ends a row.
+  no answer counts as silent, and a good answer starts the count again. A row that the check
+  had no time for waits, and that day does not count. So neither a full queue nor a gap in the
+  daily runs ends a row.
 - The intake starts after `build`, `store` and `deploy`, so it cannot touch their files. All runs
   of **Daily** wait for each other, so a Thing that is merged while the intake jobs run waits at
   most 55 minutes for them.

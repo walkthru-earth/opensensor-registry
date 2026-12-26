@@ -614,11 +614,34 @@ test('a full queue of good Things is served to the last one, also when removals 
   assert.deepEqual(states, { removing: removals, review: MAX_WAITING });
 });
 
-test('the check of a full queue fits in its time, so no row is called silent without a try', () => {
+test('the check of a full queue fits in its time, so each row gets a try', () => {
   const rounds = Math.ceil(MAX_WAITING / PARALLEL);
   assert.ok(rounds * (LIMITS.ms + CHECK_LIMITS.ms + CHECK_LIMITS.stacMs) < BUDGET_MS);
   const { jobs } = YAML.parse(readFileSync(new URL('../.github/workflows/daily.yml', import.meta.url), 'utf8'));
   assert.ok(BUDGET_MS + 10 * 60_000 <= jobs['intake-check']['timeout-minutes'] * 60_000);
+});
+
+test('a row that the check had no time for waits, and the day does not count as silent', async (t) => {
+  const w = world(t);
+  w.good(FIXED);
+  await w.register(FIXED);
+  w.db.exec(`UPDATE registration SET silent = ${SILENT_DAYS - 1}`);
+  const row = () => ({ ...w.db.prepare('SELECT state, silent FROM registration').get() });
+  for (let day = 0; day <= SILENT_DAYS; day += 1) {
+    w.later(DAY);
+    w.checkout();
+    await w.read();
+    const file = await checkQueue({ queue: JSON.parse(readFileSync(w.queue, 'utf8')), spec, options: { fetcher: w.fetcher, waitMs: 0, budgetMs: 0 } });
+    assert.deepEqual(file, { results: [] });
+    writeFileSync(w.result, JSON.stringify(file));
+    assert.equal(await w.end(), 0);
+    assert.deepEqual(row(), { state: 'waiting', silent: SILENT_DAYS - 1 });
+  }
+  assert.ok(w.log.includes(`unread ${FIXED}`));
+  // The same row with a store that gives no answer in its own time ends.
+  delete w.stores[FIXED];
+  await w.run();
+  assert.equal(row().state, 'refused');
 });
 
 test('the check of a row stops at the Collection, and its pull request gets the check of the store', async (t) => {

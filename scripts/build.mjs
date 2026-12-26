@@ -12,8 +12,8 @@ import { parseArgs } from 'node:util';
 import { adminErrors } from './lib/admin.mjs';
 import { checkThings, stacErrors } from './lib/collection.mjs';
 import { entryNames, readEntry } from './lib/entry.mjs';
-import { loadHistory, siteOf } from './lib/history.mjs';
-import { buildCatalog, buildIndex, indexText, renderAgents, renderPage, renderReadme } from './lib/network.mjs';
+import { lastRead, loadHistory, siteOf } from './lib/history.mjs';
+import { buildCatalog, buildIndex, indexText, isCarried, renderAgents, renderPage, renderReadme } from './lib/network.mjs';
 import { ROOT, loadSpec } from './lib/spec.mjs';
 import { selfTest } from './lib/store.mjs';
 import { complain, printable, say } from './lib/text.mjs';
@@ -24,8 +24,10 @@ export const build = async ({ things, out, admin, now, site, form = false, optio
   if (changed.length > 0) throw new Error(changed.join(', '));
   const spec = await loadSpec();
   await selfTest(spec);
-  const results = await checkThings(entryNames(things).map((name) => readEntry(things, name)), spec, { shuffle: now.slice(0, 10), ...options });
+  // First, since it says which Things were read longest ago.
   const history = await loadHistory(site, options);
+  const entries = entryNames(things).map((name) => readEntry(things, name));
+  const results = await checkThings(entries, spec, { shuffle: now, lastRead: (entry) => lastRead(entry, history, now), ...options });
   const index = buildIndex(results, spec, now, history);
   const catalog = buildCatalog(index, spec, site);
   const errors = await stacErrors(catalog, spec);
@@ -52,22 +54,31 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     complain(`${out} exists and is not an earlier build`);
     process.exit(2);
   }
-  const { things, history } = await build({
+  const index = await build({
     things: join(ROOT, 'things'), out, admin: join(ROOT, 'admin'), now: new Date().toISOString(),
     site: siteOf(process.env.SITE_URL), form: process.env.FORM_SIGN_IN === 'true',
   });
+  const { things, history } = index;
   if (history.message) {
     say(`warning, ${history.message}`);
     if (process.env.GITHUB_ACTIONS && history.status !== 'off') console.log(`::warning title=History::${printable(history.message).replaceAll('%', '%25')}`);
   }
-  for (const { entry, status, errors, warnings, stale, store_checked: checked, last_checked: now } of things) {
-    say(`${status} ${entry}${stale ? ', still linked' : ''}`);
+  let unread = 0;
+  for (const { entry, status, errors, warnings, stale, store_checked: checked, last_checked: read } of things) {
+    const late = status === 'unread' || isCarried({ last_checked: read }, index);
+    if (late) unread += 1;
+    say(`${status} ${entry}${stale ? ', still linked' : ''}${late ? `, not read in this run, last read ${read ?? 'never'}` : ''}`);
     for (const error of errors) say(`  ${error}`);
     for (const warning of warnings) say(`  warning, ${warning}`);
-    if (checked !== now) say(`  store last checked in full, ${checked ?? 'never'}`);
+    if (checked !== read) say(`  store last checked in full, ${checked ?? 'never'}`);
     if (status !== 'valid' && process.env.GITHUB_ACTIONS) {
       console.log(`::warning title=${status} Thing::${printable(entry).replaceAll('%', '%25')} is ${status}, see the log of the build step`);
     }
+  }
+  if (unread > 0) {
+    const message = `${unread} of ${things.length} Things were not read, the time for this run was used up. The next run starts with them`;
+    say(`warning, ${message}`);
+    if (process.env.GITHUB_ACTIONS) console.log(`::warning title=Not read::${message}`);
   }
   const linked = things.filter((t) => t.status === 'valid' || t.stale).length;
   say(`${things.length} Things, ${linked} linked in the Catalog. Written to ${out}`);
