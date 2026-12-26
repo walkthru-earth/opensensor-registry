@@ -1,8 +1,10 @@
 // The texts of the network page and of the intake form in each language, docs/languages.md. ready.mjs of intake/ runs
 // this too, so it needs no package.
+import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { CONSENTS } from '../../intake/src/consent.ts';
 import { printable } from './text.mjs';
 
 export const LANGUAGES = fileURLToPath(new URL('../../intake/public/lang/', import.meta.url));
@@ -11,7 +13,7 @@ export const LIST = 'index.json';
 // A missing or old text in these is an error. In any other language it is a warning, and that text is in English.
 const COMPLETE = ['en', 'ar-EG'];
 const GROUPS = ['shared', 'network', 'form', 'consent'];
-const CONSENT_FIELDS = ['version', 'approved'];
+const LIMIT = 1000;
 
 const isObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
 const has = (object, key) => isObject(object) && Object.hasOwn(object, key);
@@ -19,19 +21,35 @@ const has = (object, key) => isObject(object) && Object.hasOwn(object, key);
 // 'a {b} c' gives ['a ', 'b', ' c']. Each second part is the name of a placeholder.
 export const partsOf = (text) => text.split(/\{([a-z_]+)\}/);
 const placeholdersOf = (text) => partsOf(text).filter((_, i) => i % 2 === 1).sort().join(', ');
-const numbersOf = (text) => (text.match(/[0-9]+/g) ?? []).sort().join(', ');
+const numbersOf = (text) => (text.normalize('NFKC').match(/[0-9]+/g) ?? []).sort().join(', ');
 
-// What no text may have. ZWJ, ZWNJ, LRM and RLM are the only invisible characters some languages need.
-const textError = (text, limit) => {
+// Names with a dot, such as collection.json. The last part needs two characters, so that z.B. is none.
+const NAME = /[\p{L}\p{M}\p{N}-]+(?:\.[\p{L}\p{M}\p{N}-]+)*\.[\p{L}\p{M}\p{N}-]{2,}/gu;
+const namesOf = (text) => (text.match(NAME) ?? []).filter((name) => /\p{L}/u.test(name));
+// A language can put a word part before or after a name, as in collection.json-Datei. But no Latin letter or digit may touch
+// it, since evilOpenSensor.Space is another host.
+const withoutNames = (text, english) => namesOf(english).reduce(
+  (rest, name) => rest.replace(new RegExp(`(?<![a-z0-9]-*)${name.replaceAll('.', '\\.')}(?![a-z0-9])`, 'giu'), 'xx'), text);
+
+// What no text may have. ZWJ, ZWNJ, LRM and RLM are the only invisible characters some languages need, with the variation
+// selectors. This finds what is easy to find. A person still reads each text.
+const textError = (text, limit, english = '') => {
   if (typeof text !== 'string' || text.trim() === '') return 'is empty or not a text';
   if (text !== text.trim()) return 'starts or ends with a space';
   if ([...text].length > limit) return `is longer than ${limit} characters`;
-  if (/[<>&]/.test(text)) return 'has one of the characters < > &, and no HTML is allowed';
-  if (/:\/\/|www\.|@/i.test(text)) return 'has an address, and only a placeholder may stand for one';
-  const hidden = /(?![\u200c-\u200f])[\p{C}\p{Zl}\p{Zp}]/u.exec(text);
+  const hidden = /(?![\u200c-\u200f]|\p{Variation_Selector})[\p{C}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/u.exec(text);
   if (hidden) return `has the hidden character U+${hidden[0].codePointAt(0).toString(16).toUpperCase().padStart(4, '0')}`;
+  // Burmese has six marks in a row.
+  if (/[\p{M}\u200c-\u200f]{7}|[\u200c-\u200f]{3}/u.test(text)) return 'has too many marks or joiners in a row';
   if (/(?![0-9])\p{Nd}/u.test(text)) return 'has other digits than 0 to 9';
   if (/[{}]/.test(partsOf(text).filter((_, i) => i % 2 === 0).join(''))) return 'has a { or } that is not part of a placeholder';
+  // The plain form, in which a wide or small @ is an @. A placeholder counts as a word.
+  const plain = partsOf(text).map((part, i) => (i % 2 === 0 ? part : 'xx')).join('').normalize('NFKC').replace(/[\u200c-\u200f]/g, '');
+  if (!/(?!\p{Default_Ignorable_Code_Point})[\p{L}\p{N}]/u.test(plain)) return 'has no letter or digit';
+  if (/[<>&]/.test(plain)) return 'has one of the characters < > &, and no HTML is allowed';
+  if (/@|\/\/|\\|www\.|mailto:|[a-z][a-z0-9+.-]*:\S/i.test(plain)) return 'has an address, and only a placeholder may stand for one';
+  const [name] = namesOf(withoutNames(plain, english));
+  if (name) return `has ${name}, which the English text does not have`;
   return undefined;
 };
 
@@ -55,6 +73,15 @@ const directionOf = (tag) => {
   return (locale.getTextInfo?.() ?? locale.textInfo)?.direction;
 };
 
+// SHA-256 of all a person agrees to, the version and each text, sorted by key.
+const hashOf = (consent) => createHash('sha256').update(JSON.stringify(Object.entries(consent).sort(([a], [b]) => (a < b ? -1 : 1)))).digest('hex');
+// Only the list in intake/src/consent.ts approves a text. The same version with another text is an error, not a new text.
+const approval = ({ version }, hash, approved) => {
+  if (!Object.hasOwn(approved, version)) return { ready: false, errors: [] };
+  const ready = approved[version] === hash;
+  return { ready, errors: ready ? [] : [`consent has the version ${version}, which is approved with another text`] };
+};
+
 const parse = (folder, name) => {
   const json = readFileSync(join(folder, name), 'utf8');
   let doc;
@@ -75,28 +102,30 @@ const headErrors = (tag, doc) => {
   if (doc.tag !== tag) errors.push('tag is not the file name');
   const wrong = textError(doc.name, 40);
   if (wrong) errors.push(`name ${wrong}`);
-  const expected = canonical && directionOf(canonical);
-  if (!['ltr', 'rtl'].includes(doc.dir) || (expected && doc.dir !== expected)) errors.push(`dir must be ${expected ?? 'ltr or rtl'}`);
+  if (canonical && doc.dir !== directionOf(canonical)) errors.push(`dir must be ${directionOf(canonical)}`);
   for (const key of Object.keys(doc)) if (!['tag', 'name', 'dir', ...GROUPS].includes(key)) errors.push(`${key} is not a known key`);
   return errors;
 };
 
-const readEnglish = (doc) => {
+const readEnglish = (doc, approved) => {
   const errors = headErrors('en', doc);
   for (const group of GROUPS) {
     if (!isObject(doc[group])) errors.push(`${group} is missing`);
     for (const [key, text] of Object.entries(doc[group] ?? {})) {
-      const wrong = group === 'consent' && CONSENT_FIELDS.includes(key) ? undefined : textError(text, 1000);
+      const wrong = textError(text, LIMIT, String(text));
       if (wrong) errors.push(`${group}.${key} ${wrong}`);
     }
   }
   if (!/^\d{4}-\d{2}-\d{2}$/.test(doc.consent?.version)) errors.push('consent.version is not a date');
-  if (doc.consent?.approved !== true) errors.push('consent.approved must be true, since the form falls back to English');
-  return errors;
+  if (errors.length > 0) return { errors };
+  const consentHash = hashOf(doc.consent);
+  const { ready, errors: other } = approval(doc.consent, consentHash, approved);
+  if (!ready && other.length === 0) other.push(`consent has the version ${doc.consent.version}, which is not approved, and the form needs it`);
+  return { errors: other.map((e) => `${e}. Its SHA-256 is ${consentHash}`), consentHash };
 };
 
 // Compares one translation with the English. Gives its texts, with English where one is missing or old.
-const readTranslation = (tag, doc, english) => {
+const readTranslation = (tag, doc, english, approved) => {
   const [errors, warnings, missing, texts] = [headErrors(tag, doc), [], [], {}];
   for (const group of GROUPS) {
     const own = has(doc, group) ? doc[group] : {};
@@ -104,11 +133,10 @@ const readTranslation = (tag, doc, english) => {
       errors.push(`${group} is not an object`);
       continue;
     }
-    const fields = group === 'consent' ? CONSENT_FIELDS : [];
     for (const key of Object.keys(own)) if (!has(english[group], key)) errors.push(`${group}.${key} is not a known key`);
     texts[group] = {};
     for (const [key, en] of Object.entries(english[group])) {
-      if (fields.includes(key)) continue;
+      if (group === 'consent' && key === 'version') continue;
       const at = `${group}.${key}`;
       const pair = has(own, key) ? own[key] : undefined;
       texts[group][key] = en;
@@ -116,9 +144,9 @@ const readTranslation = (tag, doc, english) => {
       if (pair === undefined) gap = `${at} is missing`;
       else if (!isObject(pair) || Object.keys(pair).sort().join() !== 'en,text') errors.push(`${at} must have en and text, and nothing else`);
       else {
-        const wrong = textError(pair.text, 2 * [...en].length + 40);
+        // An old text is held to its own English, since it was right for that one.
+        const wrong = textError(pair.text, pair.en === en ? 2 * [...en].length + 40 : LIMIT, String(pair.en));
         if (wrong) errors.push(`${at} ${wrong}`);
-        // The old English of a stale text says which placeholders and numbers belong in it. The new text is not judged by them.
         else if (pair.en !== en) gap = `${at} is a translation of an older English text`;
         else if (placeholdersOf(pair.text) !== placeholdersOf(en)) errors.push(`${at} must have the placeholders of the English text, ${placeholdersOf(en) || 'which has none'}`);
         else if (numbersOf(pair.text) !== numbersOf(en)) errors.push(`${at} must have the numbers of the English text, ${numbersOf(en) || 'which has none'}`);
@@ -130,35 +158,38 @@ const readTranslation = (tag, doc, english) => {
       (COMPLETE.includes(tag) || (group === 'consent' && pair !== undefined) ? errors : warnings).push(gap);
     }
   }
-  const { version, approved } = doc.consent ?? {};
+  const version = isObject(doc.consent) ? doc.consent.version : undefined;
   if (isObject(doc.consent)) {
-    if (typeof approved !== 'boolean') errors.push('consent.approved must be true or false');
     // A number at the end is for a change of the translation alone.
     const wanted = `${english.consent.version}-${tag}`;
     const rest = typeof version === 'string' && version.startsWith(wanted) ? version.slice(wanted.length) : 'x';
-    if (!/^(-[2-9])?$/.test(rest)) errors.push(`consent.version must be ${wanted}`);
-    if (approved === true && missing.some((at) => at.startsWith('consent.'))) errors.push('consent.approved is true, and a text of the block is missing');
+    if (!/^(-([2-9]|[1-9][0-9]+))?$/.test(rest)) errors.push(`consent.version must be ${wanted}`);
   } else if (COMPLETE.includes(tag)) errors.push('consent.version is missing');
-  const { consent, ...rest } = texts;
-  return { errors, warnings, language: { ...rest, consent: { version, approved: approved === true, ...consent }, missing } };
+  const consent = { version, ...texts.consent };
+  // A block with a gap has no hash, so it is never the text of a version.
+  const consentHash = missing.some((at) => at.startsWith('consent.')) ? undefined : hashOf(consent);
+  const { ready, errors: other } = approval(consent, consentHash, approved);
+  return { errors: [...errors, ...other], warnings, language: { ...texts, consent, consentHash, missing, formReady: ready } };
 };
 
 // All languages, English first. Throws with one line for each fault. `formReady` says if the intake form may use a
-// language. When it is false, the whole form is in English. `missing` names the texts that are in English.
-export const readLanguages = (folder = LANGUAGES) => {
+// language. When it is false, the whole form is in English. `missing` names the texts that are in English. `consentHash`
+// is what the owner puts in the list of approved texts.
+export const readLanguages = (folder = LANGUAGES, approved = CONSENTS) => {
   const { doc: english, double } = parse(folder, 'en.json');
-  const faults = [...readEnglish(english), ...(double === undefined ? [] : [`has the key ${double} twice`])].map((e) => `en.json ${e}`);
+  const { errors: wrong, consentHash } = readEnglish(english, approved);
+  const faults = [...wrong, ...(double === undefined ? [] : [`has the key ${double} twice`])].map((e) => `en.json ${e}`);
   if (faults.length > 0) throw new Error(faults.map(printable).join('\n'));
-  const total = GROUPS.reduce((sum, group) => sum + Object.keys(english[group]).length, -CONSENT_FIELDS.length);
-  const languages = [{ ...english, missing: [], warnings: [], formReady: true, total }];
+  const total = GROUPS.reduce((sum, group) => sum + Object.keys(english[group]).length, -1);
+  const languages = [{ ...english, missing: [], warnings: [], consentHash, formReady: true, total }];
   for (const name of readdirSync(folder).filter((n) => n.endsWith('.json') && !['en.json', LIST].includes(n)).sort()) {
     const tag = name.slice(0, -'.json'.length);
     try {
       const { doc, double: again } = parse(folder, name);
-      const { errors, warnings, language } = readTranslation(tag, doc, english);
+      const { errors, warnings, language } = readTranslation(tag, doc, english, approved);
       if (again !== undefined) errors.push(`has the key ${again} twice`);
       faults.push(...errors.map((e) => `${name} ${e}`));
-      languages.push({ tag, name: doc.name, dir: doc.dir, ...language, warnings: warnings.map((w) => `${name} ${w}`), formReady: language.consent.approved, total });
+      languages.push({ tag, name: doc.name, dir: doc.dir, ...language, warnings: warnings.map((w) => `${name} ${w}`), total });
     } catch (e) {
       faults.push(e.message);
     }

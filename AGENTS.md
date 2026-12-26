@@ -109,7 +109,8 @@ Rules that hold in every repo.
 - The intake Worker holds no GitHub credential and never fetches a submitted address.
   Its rules in `intake/src/check.ts` follow `schema/entry.schema.json`, and tests compare
   them and `intake/registration.schema.json`. A new consent text needs a new version in
-  that file, in the page and in each file of `intake/public/lang/`, and the owner approves it.
+  that file, in the page and in each file of `intake/public/lang/`. The
+  owner approves it, and only then its SHA-256 goes in `intake/src/consent.ts`, the one list.
 - For this flow say "register a Thing". Never say account or sign up, both app stores
   treat that in a special way.
 - An email address may stand only in `contact` of an entry. Never print a contact on

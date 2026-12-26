@@ -99,7 +99,7 @@
     },
     "grace": {
       "en": "A Thing that fails its check stays in the Catalog for {days} days. Time that ends with a run that had no time to check it does not count.",
-      "text": "الجهاز اللي ميعديش من الفحص بيفضل في الكتالوج {days} يوم. الوقت اللي بيخلص بتشغيلة ملحقتش تفحصه مش بيتحسب."
+      "text": "الجهاز اللي ميعديش من الفحص بيفضل في الكتالوج {days} يوم. الوقت اللي بيخلص بتشغيل ملحقش يفحصه مش بيتحسب."
     },
     "last_run": {
       "en": "Last run {time}.",
@@ -177,7 +177,7 @@
     },
     "receipt_text": {
       "en": "Copy it now and keep it. With it you can see the state of your registration and ask for removal. We cannot send it again.",
-      "text": "انسخه دلوقتي واحتفظ بيه. بيه تقدر تشوف حالة تسجيلك وتطلب الإزالة. مش هنقدر نبعته تاني."
+      "text": "انسخه دلوقتي واحتفظ بيه. هتقدر بيه تشوف حالة تسجيلك وتطلب الإزالة. مش هنقدر نبعته تاني."
     },
     "receipt_copy": {
       "en": "Copy the receipt",
@@ -225,7 +225,7 @@
     },
     "state_outdated": {
       "en": "Your Thing is listed, but not with what you sent last. Remove it and send it again if you want to change it.",
-      "text": "جهازك موجود في السجل، بس مش بآخر حاجة بعتها. شيله وابعته تاني لو عايز تغيره."
+      "text": "جهازك موجود في السجل، بس مش بآخر حاجة إنت بعتها. شيله وابعته تاني لو عايز تغيره."
     },
     "state_replaced": {
       "en": "The Thing is listed with an entry that is not the one of this registration, so your receipt cannot remove it. Ask a maintainer at the address above.",
@@ -277,7 +277,7 @@
     },
     "error_no_answer": {
       "en": "No answer. Please send it again, that is safe.",
-      "text": "مفيش رد. ابعته تاني من فضلك، ده آمن."
+      "text": "مفيش رد. ابعته تاني من فضلك، مفيش مشكلة في كده."
     },
     "wrong_thing": {
       "en": "This is not a Thing id.",
@@ -342,14 +342,13 @@
   },
   "consent": {
     "version": "2026-12-25-ar-EG",
-    "approved": false,
     "title": {
       "en": "Your data",
       "text": "بياناتك"
     },
     "private": {
       "en": "We keep your contact private. Only the registry maintainers, and Cloudflare that stores it for us, can read it. We use it to reach you about this Thing. You can ask us to remove it at any time.",
-      "text": "بنخلي بيانات التواصل بتاعتك خاصة. مسؤولين السجل، و Cloudflare اللي بتخزنها لنا، هم بس اللي يقدروا يقروها. بنستخدمها عشان نوصل لك بخصوص الجهاز ده. تقدر تطلب مننا نشيلها في أي وقت."
+      "text": "بنخلي بيانات التواصل بتاعتك خاصة. مسؤولين السجل، و Cloudflare اللي بتخزنها لنا، هما بس اللي يقدروا يقروها. بنستخدمها عشان نوصل لك بخصوص الجهاز ده. تقدر تطلب مننا نشيلها في أي وقت."
     },
     "public": {
       "en": "The Thing id, the Collection address and the notes go into a public GitHub repository. They stay in its history after a removal. The place your Collection names is public too, and it can be your home.",
@@ -357,7 +356,7 @@
     },
     "responsible": {
       "en": "Responsible for your data is {publisher}. Without a receipt, ask for removal at {email}. Cloudflare is our processor. It stores the contact, runs the check against robots below and counts requests by IP address to stop floods. We delete the contact when we refuse the Thing, when you ask for removal and when your registration ends. For up to 7 days after that it can still be restored from the backups of the database.",
-      "text": "المسؤول عن بياناتك هو {publisher}. لو معاكش إيصال، اطلب الإزالة على {email}. Cloudflare هي اللي بتعالج البيانات لحسابنا. بتخزن بيانات التواصل، وبتشغل فحص الروبوتات اللي تحت، وبتعد الطلبات حسب عنوان IP عشان توقف سيل الطلبات. بنمسح بيانات التواصل لما نرفض الجهاز، ولما تطلب الإزالة، ولما تسجيلك ينتهي. لحد 7 أيام بعد كده، لسه ممكن استرجاعها من النسخ الاحتياطية لقاعدة البيانات."
+      "text": "المسؤول عن بياناتك هو {publisher}. لو معاكش إيصال، اطلب الإزالة على {email}. Cloudflare هي اللي بتعالج البيانات لحسابنا. بتخزن بيانات التواصل، وبتشغل فحص الروبوتات اللي تحت، وبتعد الطلبات حسب عنوان IP عشان توقف سيل الطلبات. بنمسح بيانات التواصل لما نرفض الجهاز، ولما تطلب الإزالة، ولما تسجيلك ينتهي. لحد 7 أيام بعد كده، لسه ممكن نسترجعها من النسخ الاحتياطية لقاعدة البيانات."
     },
     "agree": {
       "en": "I agree, and I own this Thing or may speak for it.",

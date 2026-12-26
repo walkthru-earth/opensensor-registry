@@ -11,6 +11,7 @@ import Ajv from 'ajv/dist/2020.js';
 import { inspect } from 'node:util';
 import { runInNewContext } from 'node:vm';
 import { check, COLLECTION, CONSENT, EMAIL_IN_NOTES, LIMITS } from '../src/check.ts';
+import { CONSENTS } from '../src/consent.ts';
 import { MAX_WAITING } from '../src/config.ts';
 import { handle, type Env } from '../src/index.ts';
 import { HOST, jwk, net, noKeys, PASS, REF, SECRET, setup, sign } from './support.ts';
@@ -80,6 +81,7 @@ test('the rules are those of the entry schema, and the page has the same consent
   assert.deepEqual([LIMITS.collection, LIMITS.notes], [properties.collection.maxLength, properties.notes.maxLength]);
   const page = read('../public/index.html');
   assert.equal(/id="consent"[^>]*data-version="([^"]+)"/.exec(page)?.[1], CONSENT);
+  assert.ok(Object.hasOwn(CONSENTS, CONSENT));
   // A change of this text needs a new version, so that a row says what the person agreed to.
   assert.ok(page.includes('We keep your contact private. Only the registry maintainers, and Cloudflare that stores it for us, can read it. We use it to reach you about this Thing. You can ask us to remove it at any time.'));
   // The docs say the same about who can read it.
@@ -112,14 +114,20 @@ test('the look of the form is a copy of brand/, and a deploy stops without it', 
   const root = fileURLToPath(new URL('../../', import.meta.url));
   const scratch = mkdtempSync(join(tmpdir(), 'intake-look-'));
   try {
-    for (const path of ['brand', 'scripts/lib', 'intake/public', 'intake/ready.mjs', 'intake/wrangler.toml']) cpSync(join(root, path), join(scratch, path), { recursive: true });
+    for (const path of ['brand', 'scripts/lib', 'intake/public', 'intake/ready.mjs', 'intake/src', 'intake/wrangler.toml']) cpSync(join(root, path), join(scratch, path), { recursive: true });
     const at = (path: string) => join(scratch, 'intake/public', path);
     const errors = () => spawnSync(process.execPath, [join(scratch, 'intake/ready.mjs')], { encoding: 'utf8' });
     assert.deepEqual([errors().status, errors().stderr], [0, '']);
     // It wrote the list of languages the form may use.
     assert.deepEqual(JSON.parse(readFileSync(at('lang/index.json'), 'utf8'))[0], { tag: 'en', name: 'English', dir: 'ltr' });
     rmSync(at('lang/index.json'));
-    writeFileSync(at('lang/fr.json'), '{');
+    // A language with a text that is missing is no reason to stop, and the deploy names the text.
+    writeFileSync(at('lang/tlh.json'), JSON.stringify({ tag: 'tlh', name: 'Klingon', dir: 'ltr' }));
+    assert.equal(errors().status, 0);
+    assert.match(errors().stdout, /^tlh\.json form\.send is missing$/m);
+    rmSync(at('lang/index.json'));
+    writeFileSync(at('lang/tlh.json'), '{');
+    writeFileSync(at('a\n::error::b'), 'x');
     writeFileSync(at('lang/notes.txt'), 'x');
     writeFileSync(at('brand/logo.webp'), 'x');
     writeFileSync(at('brand/notes.txt'), 'x');
@@ -127,8 +135,8 @@ test('the look of the form is a copy of brand/, and a deploy stops without it', 
     rmSync(at('favicon.ico'));
     const { status, stderr } = errors();
     assert.equal(status, 1);
-    assert.deepEqual(stderr.trim().split('\n').sort().map((line) => line.replace(/JSON, .*/, 'JSON')), ['public/brand/logo.webp is not the file in brand/', 'public/brand/notes.txt is not a file of the form',
-      'public/brand/quicksand.woff2 is missing', 'public/favicon.ico is missing', 'public/lang/fr.json is not JSON', 'public/lang/notes.txt is not a file of the form']);
+    assert.deepEqual(stderr.trim().split('\n').sort().map((line) => line.replace(/JSON, .*/, 'JSON')), ['public/a\\u{a}::error::b is not a file of the form', 'public/brand/logo.webp is not the file in brand/', 'public/brand/notes.txt is not a file of the form',
+      'public/brand/quicksand.woff2 is missing', 'public/favicon.ico is missing', 'public/lang/notes.txt is not a file of the form', 'public/lang/tlh.json is not JSON']);
     assert.equal(existsSync(at('lang/index.json')), false);
   } finally {
     rmSync(scratch, { recursive: true });

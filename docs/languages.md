@@ -8,6 +8,7 @@ they read these files.
 | --- | --- |
 | `en.json` | The English texts. All other languages follow it |
 | `ar-EG.json` | Egyptian Arabic |
+| `intake/src/consent.ts` | The approved consent texts, version and SHA-256. Only a maintainer changes it |
 | `index.json` | The languages the form may use. `npm run deploy` writes it, and git ignores it |
 
 ## Add a language
@@ -41,7 +42,9 @@ Then open an issue or a pull request, see [Who does what](#who-does-what).
   it to where your language needs it. The table below says what each one is.
 - Keep the numbers, with the digits 0 to 9.
 - Keep technical names in Latin letters, such as STAC, GitHub, Cloudflare and `collection.json`.
-- Write no HTML and no address. The characters `<`, `>`, `&` and `@` are not allowed.
+- Write no HTML and no address. The characters `<`, `>`, `&`, `@` and `\` are not allowed, and no
+  colon with a letter on both sides.
+- Put a space after a dot. A name with a dot, such as `collection.json`, may stand only where the English has it.
 - A Thing is the device, a sensor is a part of it. Use one word for each and keep to it.
 - Egyptian Arabic uses the words of the e-paper screens, الجهاز for a Thing, الحساس for a
   sensor, السجل for the registry and الشبكة for the network.
@@ -71,12 +74,16 @@ Then open an issue or a pull request, see [Who does what](#who-does-what).
 | The same in the consent text | | Error | Missing is a warning, old is an error |
 | Unknown key, or a key that stands twice | Error | Error | Error |
 | A placeholder or a number was changed | | Error | Error |
-| HTML, an address, or a hidden character that can turn text around | Error | Error | Error |
+| HTML, an address, a host name, a hidden character, or a text nobody can see | Error | Error | Error |
 | More than twice the length of the English and 40 characters | | Error | Error |
 | Wrong tag or direction, or no name | Error | Error | Error |
 
-The joiners ZWJ and ZWNJ and the marks LRM and RLM are allowed, since some languages need them.
-The tests print how complete each language is. They cannot tell if a text is right. A person must.
+The joiners ZWJ and ZWNJ and the marks LRM and RLM are allowed, since some languages need them, but not
+many in a row. The tests print how complete each language is, and a deploy prints the texts that are missing.
+
+The search for an address finds `//`, a scheme such as `mailto:`, `www.`, each form of `@`, and a
+name with a dot that the English does not have. It cannot find all, such as an address in words, a word with
+a letter that looks like another one, or an insult. So **a person still reads each file**.
 
 ## The consent text
 
@@ -85,18 +92,20 @@ So it is all or nothing.
 
 - It must say exactly what the English says, with nothing softened, added or left out.
 - `version` is the English version, a dash and the tag, such as `2026-12-25-fr`.
-- `approved` is `false` in a new file. **Only the owner of the registry approves it**, after a
-  native speaker who did not write it has read it. Then it becomes `true`.
-- Until then the whole form is in English for that language, never a mix. The network page
-  does not need it and uses the language.
-- After an approval each change needs a new version, `-2` at the end and then `-3`, and a new
-  approval.
+- **The file cannot approve itself.** The list in `intake/src/consent.ts` names each approved version
+  with the SHA-256 of the whole block, the version and all its texts. The owner of the registry approves a
+  text, and a maintainer then adds that line. `npm test` prints the SHA-256.
+- A version that is not in the list is not approved. Until it is there, the whole form is in English for that
+  language, never a mix. The network page does not need it and uses the language.
+- A version that is in the list with another text is an error. So each change after an approval needs a new
+  version, `-2` at the end and then `-3`, and a new approval.
 - When the English changes, it gets a new date, and each translation must follow in the same
   pull request. Take the whole group out of a language nobody can update.
 
-The test `Arabic is not used by the form before a person approves its consent text` changes
-with the approval of the Arabic. The Worker accepts only the English version now, so it must
-learn a new version before that version is in the form.
+**The Egyptian Arabic.** An AI wrote it. The owner approved it with its consent text. It had two reviews by an
+AI against the English, none by a native speaker and none by a lawyer. Corrections are welcome, in an issue or
+a pull request. It gets into the list together with the change of the Worker that accepts its version, and the test
+`Arabic is not used by the form before its version is in the list` changes then.
 
 ## Who does what
 
@@ -106,7 +115,8 @@ learn a new version before that version is in the form.
 - **A maintainer** reads the file, puts it on a branch of this repository and opens the pull
   request from there, with you as the author of the commit. The tests run then.
 - **A native speaker other than the author** reads the texts before the merge. Name that
-  person in the pull request. A text from a machine needs this even more.
+  person in the pull request. A text from a machine needs this even more. When nobody has done it, the pull
+  request and this guide must say so.
 
 ## For developers
 
@@ -114,6 +124,8 @@ learn a new version before that version is in the form.
   English first, and each language has its texts with English where one is missing. `missing` names
   those, so that a page can mark them as English. It throws when a file is wrong.
 - `formReady` says if the form may use a language, and `formList()` gives the list for `index.json`.
+- `CONSENTS` in `intake/src/consent.ts` is the list. The Worker can import it too, and accepts a version when
+  `Object.hasOwn(CONSENTS, version)`. `consentHash` of a language is what goes in it.
 - `partsOf(text)` splits a text at its placeholders, so that a page can put an element between two
   pieces of text. Never put a text in HTML without `escapeHtml`.
 - **One folder for both pages.** The Worker serves only `intake/public/`, and the build of the

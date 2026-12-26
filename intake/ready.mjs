@@ -2,6 +2,7 @@
 // while a language file is wrong. Then it writes the list of the languages the form may use, docs/languages.md.
 import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { LIST, formList, readLanguages } from '../scripts/lib/languages.mjs';
+import { complain, say } from '../scripts/lib/text.mjs';
 
 const read = (path) => readFileSync(new URL(path, import.meta.url));
 const errors = ['public/index.html', 'wrangler.toml'].flatMap((file) =>
@@ -29,5 +30,7 @@ try {
 }
 if (errors.length === 0) writeFileSync(new URL(`public/lang/${LIST}`, import.meta.url), `${JSON.stringify(formList(languages), null, 2)}\n`);
 
-for (const line of errors) console.error(line);
+// A text that is missing in a language stops nothing.
+for (const line of languages.flatMap((l) => l.warnings)) say(line);
+for (const line of errors) complain(line);
 process.exitCode = errors.length > 0 ? 1 : 0;

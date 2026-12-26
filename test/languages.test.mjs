@@ -1,10 +1,12 @@
 // The language files, docs/languages.md. English must be the text the two pages show now, so nothing drifts.
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { runInNewContext } from 'node:vm';
+import { CONSENTS } from '../intake/src/consent.ts';
 import { GRACE_DAYS } from '../scripts/lib/history.mjs';
 import { LANGUAGES, formList, partsOf, readLanguages } from '../scripts/lib/languages.mjs';
 import { renderPage } from '../scripts/lib/network.mjs';
@@ -86,30 +88,32 @@ test('every text is one a page uses now, or one of the two that come later', () 
     for (const key of Object.keys(en[group])) {
       if (group === 'form' && /^(?:state|error|wrong|say)_/.test(key)) continue;
       const used = new RegExp(`\\b(?:${{ shared: 'en\\.shared', network: 'n', form: 'f', consent: 'c' }[group]})\\.${key}\\b`).test(source);
-      assert.equal(used || key === 'approved', !later.includes(`${group}.${key}`), `${group}.${key}`);
+      assert.equal(used, !later.includes(`${group}.${key}`), `${group}.${key}`);
     }
   }
 });
 
 test('how complete each language is', (t) => {
-  for (const { tag, total, missing, warnings, formReady } of languages) {
-    t.diagnostic(`${tag} has ${total - missing.length} of ${total} texts${formReady ? '' : ', and the form does not use it, since its consent text is not approved'}`);
+  for (const { tag, total, missing, warnings, formReady, consentHash } of languages) {
+    t.diagnostic(`${tag} has ${total - missing.length} of ${total} texts${formReady ? '' : ', and the form does not use it, since its consent text is not approved'}. SHA-256 of the consent text ${consentHash}`);
     for (const warning of warnings) t.diagnostic(warning);
   }
   assert.deepEqual([en.missing, ar.missing], [[], []]);
 });
 
-test('Arabic is not used by the form before a person approves its consent text', () => {
-  assert.deepEqual([ar.dir, ar.consent.version, ar.consent.approved, ar.formReady], ['rtl', '2026-12-25-ar-EG', false, false]);
-  assert.deepEqual(formList(languages).map(({ tag }) => tag), languages.filter((l) => l.consent.approved).map(({ tag }) => tag));
-  assert.ok(formList(languages).some(({ tag }) => tag === 'en'));
+test('Arabic is not used by the form before its version is in the list', () => {
+  assert.deepEqual([ar.dir, ar.consent.version, ar.formReady, Object.hasOwn(CONSENTS, ar.consent.version)], ['rtl', '2026-12-25-ar-EG', false, false]);
+  assert.deepEqual([en.formReady, CONSENTS[en.consent.version]], [true, en.consentHash]);
+  assert.deepEqual(formList(languages).map(({ tag }) => tag), languages.filter((l) => Object.hasOwn(CONSENTS, l.consent.version)).map(({ tag }) => tag));
+  // The hash is over the version and the texts a person sees, sorted by key.
+  assert.equal(ar.consentHash, createHash('sha256').update(JSON.stringify(Object.entries(ar.consent).sort(([a], [b]) => (a < b ? -1 : 1)))).digest('hex'));
 });
 
 const scratch = mkdtempSync(join(tmpdir(), 'languages-test-'));
 after(() => rmSync(scratch, { recursive: true, force: true }));
 let folders = 0;
 // The real files, with some changed or added. A value is an object, a text, or a function that changes the real file.
-const withFiles = (files) => {
+const withFiles = (files, approved) => {
   folders += 1;
   const at = join(scratch, String(folders));
   cpSync(LANGUAGES, at, { recursive: true });
@@ -121,42 +125,52 @@ const withFiles = (files) => {
     }
     writeFileSync(join(at, name), typeof content === 'string' ? content : JSON.stringify(content));
   }
-  return () => readLanguages(at);
+  return () => readLanguages(at, approved);
+};
+const find = (all, tag = 'tlh') => all.find((l) => l.tag === tag);
+// The list with the consent text of this file in it.
+const approve = (file) => {
+  const { consent, consentHash } = find(withFiles({ 'tlh.json': file })());
+  return { ...CONSENTS, [consent.version]: consentHash };
 };
 const source = JSON.parse(readFileSync(join(LANGUAGES, 'en.json'), 'utf8'));
-// A made up translation into German of the texts that keep() picks.
-const german = (keep = () => true) => {
-  const pairs = (group) => Object.fromEntries(Object.entries(source[group]).filter(([key]) => !['version', 'approved'].includes(key) && keep(`${group}.${key}`)).map(([key, text]) => [key, { en: text, text: `De ${text}` }]));
-  return { tag: 'de', name: 'Deutsch', dir: 'ltr', shared: pairs('shared'), network: pairs('network'), form: pairs('form'), consent: { version: '2026-12-25-de', approved: true, ...pairs('consent') } };
+// A made up translation of the texts that keep() picks, into a language nobody adds. A Mac takes TLH.json and tlh.json for one file.
+const klingon = (keep = () => true) => {
+  const pairs = (group) => Object.fromEntries(Object.entries(source[group]).filter(([key]) => key !== 'version' && keep(`${group}.${key}`)).map(([key, text]) => [key, { en: text, text: `New ${text}` }]));
+  return { tag: 'tlh', name: 'Klingon', dir: 'ltr', shared: pairs('shared'), network: pairs('network'), form: pairs('form'), consent: { version: '2026-12-25-tlh', ...pairs('consent') } };
 };
 
 test('one new file with half of the texts is a new language, with English for the rest', () => {
   let count = 0;
-  const half = german((at) => { count += 1; return count % 2 === 1 && !at.startsWith('consent.'); });
+  const half = klingon((at) => { count += 1; return count % 2 === 1 && !at.startsWith('consent.'); });
   delete half.consent;
-  const all = withFiles({ 'de.json': half })();
-  const de = all.find((l) => l.tag === 'de');
-  assert.deepEqual([de.name, de.dir, de.formReady, de.shared.header, de.shared.made_by], ['Deutsch', 'ltr', false, `De ${source.shared.header}`, source.shared.made_by]);
+  const all = withFiles({ 'tlh.json': half })();
+  const de = all.find((l) => l.tag === 'tlh');
+  assert.deepEqual([de.name, de.dir, de.formReady, de.shared.header, de.shared.made_by], ['Klingon', 'ltr', false, `New ${source.shared.header}`, source.shared.made_by]);
   assert.ok(de.missing.length > de.total / 2 - 1 && de.missing.length < de.total);
   assert.equal(de.warnings.length, de.missing.length);
-  assert.ok(de.warnings.includes('de.json shared.made_by is missing'));
+  assert.ok(de.warnings.includes('tlh.json shared.made_by is missing'));
   for (const group of ['shared', 'network', 'form']) assert.deepEqual(Object.keys(de[group]), Object.keys(source[group]));
-  assert.equal(formList(all).some(({ tag }) => tag === 'de'), false);
+  assert.equal(formList(all).some(({ tag }) => tag === 'tlh'), false);
   // With a whole and approved consent block the form may use it, also when other texts are in English.
-  assert.ok(formList(withFiles({ 'de.json': german((at) => at !== 'form.send') })()).some(({ tag }) => tag === 'de'));
+  const whole = klingon((at) => at !== 'form.send');
+  assert.ok(formList(withFiles({ 'tlh.json': whole }, approve(whole))()).some(({ tag }) => tag === 'tlh'));
   // The list ready.mjs writes is no language.
   assert.equal(withFiles({ 'index.json': '[]' })().length, languages.length);
 });
 
 test('an old translation is English with a warning, and an error in Arabic and in a consent text', () => {
   const old = (group, key) => (d) => { d[group][key].en = 'Old'; };
-  const de = withFiles({ 'de.json': (() => { const d = german(); old('form', 'send')(d); return d; })() })().find((l) => l.tag === 'de');
-  assert.deepEqual([de.form.send, de.missing, de.warnings], ['Send', ['form.send'], ['de.json form.send is a translation of an older English text']]);
+  const de = withFiles({ 'tlh.json': (() => { const d = klingon(); old('form', 'send')(d); return d; })() })().find((l) => l.tag === 'tlh');
+  assert.deepEqual([de.form.send, de.missing, de.warnings], ['Send', ['form.send'], ['tlh.json form.send is a translation of an older English text']]);
   assert.throws(withFiles({ 'ar-EG.json': old('form', 'send') }), { message: 'ar-EG.json form.send is a translation of an older English text' });
-  const stale = german();
-  stale.consent.approved = false;
+  // A text that became too long only because the English is shorter now is old, and not wrong.
+  const long = klingon();
+  long.form.send = { en: 'x'.repeat(50), text: 'y'.repeat(60) };
+  assert.equal(find(withFiles({ 'tlh.json': long })()).form.send, 'Send');
+  const stale = klingon();
   old('consent', 'agree')(stale);
-  assert.throws(withFiles({ 'de.json': stale }), { message: 'de.json consent.agree is a translation of an older English text' });
+  assert.throws(withFiles({ 'tlh.json': stale }), { message: 'tlh.json consent.agree is a translation of an older English text' });
 });
 
 for (const [what, change, message] of [
@@ -173,8 +187,20 @@ for (const [what, change, message] of [
   ['other digits', (d) => { d.form.wrong_notes.text = 'x \u0662'; }, 'form.wrong_notes has other digits than 0 to 9'],
   ['a tag of HTML', (d) => { d.form.send.text = '<b>x'; }, 'form.send has one of the characters < > &, and no HTML is allowed'],
   ['an entity of HTML', (d) => { d.form.send.text = '&amp;'; }, 'form.send has one of the characters < > &, and no HTML is allowed'],
-  ...['x://y', 'WWW.x', 'a@b'].map((text) => [`the address ${text}`, (d) => { d.form.send.text = text; }, 'form.send has an address, and only a placeholder may stand for one']),
-  ...['000A', '0007', '202A', '202E', '2066', '2069', '200B', '2028', 'FEFF'].map((code) => [`the character ${code}`, (d) => { d.form.send.text = `a${String.fromCodePoint(parseInt(code, 16))}b`; }, `form.send has the hidden character U+${code}`]),
+  ...['x://y', 'WWW.x', 'a@b', 'me\uff20b', 'me\ufe6bb', '//x', 'mailto:x', 'mailto: x', 'javascript:x', 'https:/x', 'https:\\\\x', 'java\u200dscript:x'].map((text) => [`the address ${text}`, (d) => { d.form.send.text = text; }, 'form.send has an address, and only a placeholder may stand for one']),
+  ...[['go to evil.example/x', 'evil.example'], ['me (at) evil.example', 'evil.example'], ['evil\uff0eexample', 'evil.example'], ['evil\u200d.example', 'evil.example'], ['a.b.example', 'a.b.example'], ['One.Two', 'One.Two']]
+    .map(([text, name]) => [`the name in ${text}`, (d) => { d.form.send.text = text; }, `form.send has ${name}, which the English text does not have`]),
+  ...['x.OpenSensor.Space', 'xOpenSensor.Space', 'x-OpenSensor.Space', 'OpenSensor.Space.x1', 'OpenSensor.Spaces'].map((name) => [`${name} for OpenSensor.Space`, (d) => { d.shared.header.text = name; }, /^ar-EG\.json shared\.header has \S+, which the English text does not have$/m]),
+  ['more after a host name', (d) => { d.form.say_no_challenge.text = '{host}.evil'; }, /form\.say_no_challenge has \S+, which/],
+  ['a wide <', (d) => { d.form.send.text = '\uff1cb\uff1e'; }, 'form.send has one of the characters < > &, and no HTML is allowed'],
+  ['a small 2', (d) => { d.form.send.text = 'x\u00b2'; }, 'form.send must have the numbers of the English text, which has none'],
+  ...['\u2800', '\u2800\u200f', '\u200f', '...'].map((text) => [`only ${JSON.stringify(text)}`, (d) => { d.form.send.text = text; }, 'form.send has no letter or digit']),
+  ['a name nobody sees', (d) => { d.name = '\u200f'; }, 'name has no letter or digit'],
+  ['many marks', (d) => { d.form.send.text = `a${'\u0301'.repeat(7)}`; }, 'form.send has too many marks or joiners in a row'],
+  ['many joiners', (d) => { d.form.send.text = `a${'\u200f'.repeat(3)}b`; }, 'form.send has too many marks or joiners in a row'],
+  ['marks and joiners in turns', (d) => { d.form.send.text = `a${'\u0301\u200d'.repeat(4)}`; }, 'form.send has too many marks or joiners in a row'],
+  ['a key with a line break', (d) => { d.form['a\n::error::b'] = 'x'; }, 'form.a\\u{a}::error::b is not a known key'],
+  ...['034F', '3164', '000A', '0007', '202A', '202E', '2066', '2069', '200B', '2028', 'FEFF'].map((code) => [`the character ${code}`, (d) => { d.form.send.text = `a${String.fromCodePoint(parseInt(code, 16))}b`; }, `form.send has the hidden character U+${code}`]),
   ['an empty text', (d) => { d.form.send.text = ' '; }, 'form.send is empty or not a text'],
   ['a space at the end', (d) => { d.form.send.text = 'x '; }, 'form.send starts or ends with a space'],
   ['a text that is a number', (d) => { d.form.send.text = 1; }, 'form.send is empty or not a text'],
@@ -185,27 +211,62 @@ for (const [what, change, message] of [
   ['a wrong direction', (d) => { d.dir = 'ltr'; }, 'dir must be rtl'],
   ['no name', (d) => { delete d.name; }, 'name is empty or not a text'],
   ['HTML in the name', (d) => { d.name = '<b>'; }, 'name has one of the characters < > &, and no HTML is allowed'],
-  ['an approval that is a text', (d) => { d.consent.approved = 'true'; }, 'consent.approved must be true or false'],
+  ['an approval of its own', (d) => { d.consent.approved = true; }, 'consent.approved is not a known key'],
+  ['no consent block', (d) => { delete d.consent; }, 'consent.version is missing'],
+  ['one more key beside a text', (d) => { d.form.send.note = 'x'; }, 'form.send must have en and text, and nothing else'],
   ['the version of another consent text', (d) => { d.consent.version = '2026-12-24-ar-EG'; }, 'consent.version must be 2026-12-25-ar-EG'],
+  ...['-1', '-0', '-02', '-x', '2'].map((end) => [`the version end ${end}`, (d) => { d.consent.version += end; }, 'consent.version must be 2026-12-25-ar-EG']),
   ['no version', (d) => { delete d.consent.version; }, 'consent.version must be 2026-12-25-ar-EG'],
 ]) {
   test(`a language file with ${what} is refused`, () => {
     let error;
     try { withFiles({ 'ar-EG.json': change })(); } catch (e) { error = e; }
-    assert.ok(error?.message.split('\n').includes(`ar-EG.json ${message}`), error?.message);
+    if (message instanceof RegExp) assert.match(error?.message ?? '', message);
+    else assert.ok(error?.message.split('\n').includes(`ar-EG.json ${message}`), error?.message);
   });
 }
 
 test('a file that is not one language is refused', () => {
-  assert.throws(withFiles({ 'de.json': '{' }), /^Error: de\.json is not JSON, /);
-  assert.throws(withFiles({ 'de.json': '[]' }), { message: 'de.json is not an object' });
-  assert.throws(withFiles({ 'de.json': '{"tag": "de", "name": "Deutsch", "dir": "ltr", "form": {"send": 1, "s\\u0065nd": 2}}' }), /de\.json has the key send twice/);
-  assert.throws(withFiles({ 'DE.json': german() }), /DE\.json the file name is no language tag, use de/);
-  assert.throws(withFiles({ 'x_y.json': german() }), /x_y\.json the file name is no language tag$/m);
-  assert.throws(withFiles({ 'en.json': (d) => { d.consent.approved = false; } }), /en\.json consent\.approved must be true/);
-  assert.throws(withFiles({ 'en.json': (d) => { d.form.send = '<'; } }), /en\.json form\.send has one of/);
-  // An approved consent text is whole.
-  assert.throws(withFiles({ 'de.json': german((at) => at !== 'consent.agree') }), { message: 'de.json consent.approved is true, and a text of the block is missing' });
+  assert.throws(withFiles({ 'tlh.json': '{' }), /^Error: tlh\.json is not JSON, /);
+  assert.throws(withFiles({ 'tlh.json': '[]' }), { message: 'tlh.json is not an object' });
+  assert.throws(withFiles({ 'tlh.json': '{"tag": "tlh", "name": "Klingon", "dir": "ltr", "form": {"send": 1, "s\\u0065nd": 2}}' }), /tlh\.json has the key send twice/);
+  assert.throws(withFiles({ 'TLH.json': klingon() }), /TLH\.json the file name is no language tag, use tlh/);
+  assert.throws(withFiles({ 'x_y.json': klingon() }), /x_y\.json the file name is no language tag$/m);
+  assert.throws(withFiles({ 'en.json': JSON.stringify(source).replace('"form":{', '"form":{"send":"Old",') }), { message: 'en.json has the key send twice' });
+  assert.throws(withFiles({ 'en.json': (d) => { delete d.network; } }), { message: 'en.json network is missing' });
+  assert.throws(withFiles({ 'en.json': (d) => { d.consent.version = 'new'; } }), /en\.json consent\.version is not a date$/m);
+  assert.throws(withFiles({ 'en.json': (d) => { d.form.send = '<b>'; } }), /en\.json form\.send has one of/);
+  // Intl knows no direction for this one.
+  assert.throws(withFiles({ 'qaa.json': { ...klingon(), tag: 'qaa', dir: 'up', consent: undefined } }), /^Error: qaa\.json dir must be /);
+});
+
+test('a consent text counts as approved only while the list has the hash of exactly this text', () => {
+  const file = klingon();
+  const list = approve(file);
+  const ready = (d, approved = list) => find(withFiles({ 'tlh.json': d }, approved)()).formReady;
+  const changed = (change) => { const d = structuredClone(file); change(d.consent); return d; };
+  const message = (version) => ({ message: `tlh.json consent has the version ${version}, which is approved with another text` });
+  assert.deepEqual([ready(file), ready(file, CONSENTS)], [true, false]);
+  assert.throws(() => ready(changed((c) => { c.agree.text = 'Other'; })), message('2026-12-25-tlh'));
+  assert.throws(() => ready(changed((c) => { delete c.agree; })), message('2026-12-25-tlh'));
+  // A change of the translation alone has its own version, and that one is not approved yet.
+  for (const end of ['-2', '-9', '-10']) assert.equal(ready(changed((c) => { c.version += end; c.agree.text = 'Other'; })), false);
+  // The order of the keys says nothing.
+  assert.equal(ready(changed((c) => { const { title } = c; delete c.title; c.title = title; })), true);
+  // The English is held to the list as well, or its form would show a text that no version stands for.
+  assert.throws(withFiles({ 'en.json': (d) => { d.consent.agree = 'I agree.'; } }), /en\.json consent has the version 2026-12-25, which is approved with another text\. Its SHA-256 is [0-9a-f]{64}$/m);
+  assert.throws(withFiles({}, {}), /^Error: en\.json consent has the version 2026-12-25, which is not approved, and the form needs it\. /m);
+});
+
+test('real texts pass', () => {
+  const english = 'Read collection.json of OpenSensor.Space, CC BY 4.0. It is free.';
+  const change = (d) => { d.form.send = english; };
+  const check = (text) => find(withFiles({ 'en.json': change, 'ar-EG.json': (d) => { d.form.send = { en: english, text }; }, 'tlh.json': { ...klingon(() => false), consent: undefined, form: { send: { en: english, text } } } })()).form.send;
+  for (const text of [
+    'Lies collection.json von OpenSensor.Space, CC BY 4.0. Es ist frei.', 'Die collection.json-Datei, z.B. 4.0 (OpenSensor.Space).', 'Note : collection.json. Et: 4.0 ?',
+    '\u05d4-collection.json 4.0', 'ph\u01b0\u01a1ng ti\u1ec7n'.normalize('NFD') + ' 4.0.', '\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645 4.0', '\u0928\u092e\u0938\u094d\u0924\u0947 4.0\u0964', '\u4f60\u597d\u30024.0\u3002',
+    '\u1019\u103c\u103d\u103e\u1031\u102c\u1037 4.0',
+  ]) assert.equal(check(text), text);
 });
 
 test('Arabic and English must be there, and the invisible characters a language needs are fine', () => {
