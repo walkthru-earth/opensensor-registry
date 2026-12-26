@@ -789,6 +789,8 @@ test('a check is missed only when the run had no time for it or could not start 
   const close = () => ({ deadline: Date.now() + 1500 });
   assert.deepEqual(await missed(waits, close()), ['valid', true]);
   assert.deepEqual(await missed(stopped, soon()), ['valid', false]);
+  // One that uses up the time of its own had its turn.
+  assert.deepEqual(await missed(waits, { limits: { totalMs: 1000 } }), ['valid', false]);
   // What it could not read by then does not mark the store. With all of its own time it does.
   const silent = (code) => code.replace('[{', '[{ rule: "OST-CRL-001", severity: "error", path: "README.md", message: "" }, {');
   assert.deepEqual(await missed(silent(waits), close()), ['valid', true]);
