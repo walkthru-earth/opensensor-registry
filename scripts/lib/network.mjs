@@ -24,11 +24,19 @@ export const indexText = (index, limit = HISTORY_BYTES) => {
 // Whether all that the index says about a Thing is from an earlier run, since this one had no time to read it.
 export const isCarried = ({ last_checked: read }, { generated }) => Boolean(read) && read !== generated;
 
+// When the validator gave no report on any store, on two or more, the fault is more likely ours than that of each store.
+// So these checks count as missed. With one store nobody can tell, and it keeps its turn.
+const withOurFaults = (results) => {
+  const checks = results.filter(({ store }) => store && !store.missed);
+  if (checks.length < 2 || checks.some(({ store }) => store.reported !== false)) return results;
+  return results.map((result) => (result.store ? { ...result, store: { ...result.store, missed: true } } : result));
+};
+
 export const buildIndex = (results, spec, now, history) => ({
   generated: now,
   spec_commit: spec.commit,
   history: { status: history.status, message: history.message },
-  things: results.map((result) => {
+  things: withOurFaults(results).map((result) => {
     const { name, id, url } = result;
     let { known, errors, warnings, ...state } = carry(result, history, now);
     // The facts of a good Collection are not shown while its store keeps the Thing marked, like those of any failing one.

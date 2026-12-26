@@ -120,14 +120,15 @@ const readThing = async ({ name, id, entry, errors }, spec, options) => {
   // The deeper check of the store, its File Items and Parquet files. The pull request check and the daily build use it.
   // It has its own process and time limit. options.store is false in the intake, and a stand in in most tests.
   const store = options?.store ?? checkStore;
-  const { status, errors: broken, warnings, complete, read, missed } = store ? await storeOf(store, entry.collection, spec, options, collection) : { status: 'valid', errors: [], warnings: [] };
-  const checked = { ...result, status, errors: broken, warnings, storeChecked: complete === true, storeRead: read === true, storeMissed: missed === true };
+  const { status, errors: broken, warnings, ...how } = store ? await storeOf(store, entry.collection, spec, options, collection) : { status: 'valid', errors: [], warnings: [] };
+  const checked = { ...result, status, errors: broken, warnings, storeChecked: how.complete === true, store: how };
   return status === 'valid' ? { ...checked, collection, facts, notes } : checked;
 };
 
 // Reads and checks one entry. The status is valid, invalid, unreachable, or unread when the time of the run ended first,
-// which is no fault of the Thing. The Collection and its facts are given only when valid. The three store fields are
-// given only when the store had its turn, and storeMissed says that this run had no time to check it. It never throws, since the owner of one store must not be able to stop the build of the network.
+// which is no fault of the Thing. The Collection and its facts are given only when valid. store is there only when the
+// store had its turn, and says how its check went, see verdictOf in store.mjs. It never throws, since the owner of one
+// store must not be able to stop the build of the network.
 export const checkThing = async (entry, spec, options) => {
   let result;
   try {

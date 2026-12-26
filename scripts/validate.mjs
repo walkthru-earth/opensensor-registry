@@ -77,9 +77,9 @@ for (const { name, errors } of chosen.removed) {
   say(`${errors.length > 0 ? 'refused' : 'removed'} ${name}`);
   for (const error of errors) say(`  ${error}`);
 }
-for (const { name, status: found, errors, collection, warnings, notes = [], storeMissed } of await checkThings(chosen.entries, spec)) {
-  // Nobody looked at the store, so this cannot pass. A store that was checked in part passes with its warning.
-  const status = found === 'valid' && storeMissed ? 'unchecked' : found;
+for (const { name, status: found, errors, collection, warnings, notes = [], store } of await checkThings(chosen.entries, spec)) {
+  // No data file was looked at for lack of time, so this cannot pass. A store that was checked in part passes with its warning.
+  const status = found === 'valid' && store?.missed && !store.read ? 'unchecked' : found;
   if (status !== 'valid') failed += 1;
   say(`${status} ${name}${collection ? `, ${collection.title}` : ''}`);
   for (const error of errors) say(`  ${error}`);
