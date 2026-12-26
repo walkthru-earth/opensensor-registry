@@ -4,7 +4,8 @@ A person who does not use GitHub can register a Thing with one form. A small Clo
 Worker keeps the registration in a queue. Once a day a job checks the queue and opens a
 pull request for each good Thing. A maintainer merges it, as for any other entry.
 
-The [owner setup](#owner-setup-once) comes first. Facts were checked on 2026-12-25, numbers like [3] point to the sources at the end.
+The [owner setup](#owner-setup-once) comes first. Facts were checked on 2026-12-25, numbers
+like [3] point to the sources at the end.
 
 | Part | Where |
 | --- | --- |
@@ -91,17 +92,38 @@ them. A wrong receipt and an unknown Thing both give `404`.
 
 | State | Meaning | Row kept | Contact kept |
 | --- | --- | --- | --- |
-| `waiting` | The daily job has not accepted it yet. A store that gives no answer is tried again each day | Until its turn, or until the store was silent on 14 days in a row on which the check ran | Yes |
+| `waiting` | The daily job has not accepted it yet. A store that gives no answer is tried again each day. With `second_look` a check failed, see below | Until its turn, until the check failed on two days, or until the store was silent on 14 days in a row on which the check ran | Yes |
 | `review` | The check passed and the pull request is open, see `pull_url` | Until it is merged or closed | Yes |
 | `listed` | The pull request was merged | While the entry exists | Yes, unless it was deleted before |
 | `outdated` | An older version of what the owner sent is listed, since its pull request was merged after a newer one was sent. To change it, remove it and send it again | While the entry exists | Yes, unless it was deleted before |
 | `replaced` | The Thing is listed with an entry that is not the one of this registration, for example after a maintainer changed its address or made its contact public. The receipt cannot remove it. Ask a maintainer. It turns back when the listed entry is there again | While the Thing has an entry | Yes, unless it was deleted before |
-| `refused` | The check failed, the store was silent on 14 days, a maintainer closed the pull request, or the Thing has an entry already | 14 days | **Deleted** |
+| `refused` | The check failed on two days, the store was silent on 14 days, a maintainer closed the pull request, or the Thing has an entry already | 14 days | **Deleted** |
 | `removing` | Removal was asked. If the Thing is listed, a pull request takes the entry out | Until the daily job sees that the entry is not on main | **Deleted** |
 
+**A second look.** One failed check refuses nothing. The row stays `waiting` with its contact,
+and the answer of `GET` has one more field, `"second_look": true`. When the check fails again
+on a later day, the row becomes `refused`. A good check in between clears the first failed
+one, and so does sending the Thing again. Several runs on one day count as one day. A day on
+which the store was silent or the check had no time counts as nothing here. In every other case
+the field is missing.
+
+A failed check is an answer of the store, so the 14 silent days start again after it. A silent day
+does not clear a failed check, also while a pull request is open. So a row that only fails or is
+silent still has an end.
+
+A pull request that is open while the row waits stays open after the first failed check and is
+closed with the refusal. When a maintainer closes it, the next run makes the row `refused`. When the
+owner sends the same values again while the job opens a pull request, it stays open for them.
+
+**The limit of this.** A good check is stored by a report to the Worker, also when GitHub gives
+an error. If the job `intake-publish` does not run or cannot reach the Worker, nothing can be
+stored. Then a failed check before that day still counts, unless a pull request was opened on that
+day.
+
 After a finished removal `GET` gives `404`. So a `404` after `removing` means that the row is gone.
-That is the same as no entry, except after a maintainer deleted the row by hand. A `replaced` row says that it still has one. The Worker never says that a Thing is removed,
-since it cannot see `main`. Only the daily job can, and it ends the row then.
+That is the same as no entry, except after a maintainer deleted the row by hand. A `replaced`
+row says that it still has one. The Worker never says that a Thing is removed, since it cannot
+see `main`. Only the daily job can, and it ends the row then.
 
 The contact is deleted when the owner asks for removal, when the Thing is refused and when the
 row ends. No other change deletes it, since a state can turn back and a deleted address cannot.
@@ -109,14 +131,16 @@ row ends. No other change deletes it, since a state can turn back and a deleted 
 A row counts as listed while the entry on main has the Collection address that the row listed
 and a private contact.
 Other notes by a maintainer change nothing. The days are in
-one place, `SILENT_DAYS` and `KEEP_REFUSED` in `scripts/lib/intake.mjs`, and only the daily job ends a row by its age.
-When a maintainer closes a removal without merging, the state goes back to `listed`
-or `outdated`, with that pull request as `pull_url` and without a contact. The owner can ask again.
+one place, `SILENT_DAYS` and `KEEP_REFUSED` in `scripts/lib/intake.mjs`, and only the daily job
+ends a row by its age. When a maintainer closes a removal without merging, the state goes back
+to `listed` or `outdated`, with that pull request as `pull_url` and without a contact. The
+owner can ask again.
 
 **The state follows what is on `main`.** A report of the job can be lost, and a maintainer can
 reopen a refused pull request and merge it. So each run compares the rows with the entries
 on `main` and with the pull requests of the job. A `waiting` or `refused` row whose pull
-request was merged becomes `listed`, or `outdated` when the owner has sent other values since, and a `refused` one that is open again becomes `review`.
+request was merged becomes `listed`, or `outdated` when the owner has sent other values since,
+and a `refused` one that is open again becomes `review`.
 
 `listed` and `refused` show up with the daily run after the decision. The state has no
 reason for `refused`. The person can run the check in the
@@ -170,8 +194,8 @@ For both.
 To know how a listed Thing is doing, read the whole `index.json` of the registry. Never ask
 the intake for one Thing to learn that. `stale` there means that the
 **Collection** or the store did not pass the check of the registry, and the last known data is
-shown. It does **not** mean that the sensor is silent. A silent sensor can have a good Collection, and a working
-one can be stale because its store did not answer.
+shown. It does **not** mean that the sensor is silent. A silent sensor can have a good
+Collection, and a working one can be stale because its store did not answer.
 
 ## The daily job
 
@@ -186,10 +210,10 @@ that a hostile Collection is never read where something can sign in.
 
 - **Nothing that `intake-check` hands over may decide a removal, a state of a listed row or the
   deletion of its contact.** Its result counts as hostile. `intake-publish` reads the rows from the
-  Worker again and takes only how the check of one version of a waiting row ended. A false word can at worst
-  refuse a good Thing, which its owner can send again, or open a pull request that the check
-  **Entries** looks at again. The job checks each value of a row against a strict pattern and
-  writes the file for the pull request itself.
+  Worker again and takes only how the check of one version of a waiting row ended. False words
+  on two days can at worst refuse a good Thing, which its owner can send again. One false word
+  can open a pull request that the check **Entries** looks at again. The job checks each value
+  of a row against a strict pattern and writes the file for the pull request itself.
 - `intake-check` looks at the Collection only and not at the
   [store](../README.md#the-check-of-the-store). A full queue of 100 rows runs in 13 rounds of 8.
   With the longest time for each row that is 13 times 100 seconds, about 22 minutes, and the
@@ -198,8 +222,10 @@ that a hostile Collection is never read where something can sign in.
 - `intake-publish` reads each entry itself from `main`, with the small reader in
   `scripts/lib/entry-reader.mjs`. That is not a second copy of the entry check. It only reads, and it
   knows one key on each line, with a plain or quoted value and comments. Any other form makes
-  the row wait and changes nothing, and the log says so. To let the row go on, write the entry in the simple form.
-  When the merged pull request itself had the other form, remove the entry by hand.
+  the row wait and changes nothing, and the log says so. A folder in the place of the file does
+  the same. This is about the entry only. A waiting row still ends when the check of its
+  Collection fails on two days or its store is silent on 14 days. To let the row go on, write the entry in the simple form. When the merged pull
+  request itself had the other form, remove the entry by hand.
 - When `intake-check` fails, or its result is missing or broken, new Things wait for the next run.
   Removals go on.
 - The jobs hand files over as artifacts, and anyone can read those of a public repository [4].
@@ -410,14 +436,17 @@ This is a description of what is built, not legal advice.
 
 ## Owner setup, once
 
-You need the owner of the GitHub organization, and access to Cloudflare on the free plan. Do it after "Set up the repository" in the README.
+You need the owner of the GitHub organization, and access to Cloudflare on the free plan. Do it
+after "Set up the repository" in the README.
 
 **Cloudflare**, in `intake/`.
 
 - [ ] 1. `npm ci --ignore-scripts`, then `npx wrangler login`.
 - [ ] 2. `npx wrangler d1 create opensensor-intake`. Put the id in `database_id` in
   `wrangler.toml`.
-- [ ] 3. `npx wrangler d1 execute opensensor-intake --remote --file schema.sql`.
+- [ ] 3. `npx wrangler d1 execute opensensor-intake --remote --file schema.sql`. It does not change a
+  table that exists. One made from an older `schema.sql` must be deleted and made again, and that
+  deletes all registrations.
 - [ ] 4. Choose the host name. It must be in a zone you have at Cloudflare, since a rate limit
   rule works on a zone and not on `workers.dev` [11]. Put it in `HOSTNAME`, without `https://`.
   In `wrangler.toml` set `workers_dev = false`, so that no second address goes around the
@@ -471,7 +500,8 @@ You need the owner of the GitHub organization, and access to Cloudflare on the f
   daily run would wait for one. Only `intake` may ever hold the key of the App.
 - [ ] 15. The ruleset of `main` in the README must be on. Keep the App **off its bypass
   list**, because Contents write could otherwise change `main`.
-- [ ] 16. Set the repository variables.
+- [ ] 16. Set the repository variables, only after steps 3 and 9. The table and the Worker must be
+  live first, since the job accepts a row only when it has all the fields the job knows.
 
   | Variable | Value |
   | --- | --- |

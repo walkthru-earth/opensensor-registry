@@ -14,10 +14,15 @@ export const MAX_PULLS = 5;
 export const SILENT_DAYS = 14;
 // Seconds until a refused row is deleted.
 export const KEEP_REFUSED = 14 * 86_400;
+// The text of an entry that is there and is no file, for example a folder. The reader knows no empty entry either, so the
+// row waits.
+export const NO_FILE = '';
 const dayOf = (seconds) => Math.floor(seconds / 86_400);
 export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const STATES = ['removing', 'review', 'refused', 'listed', 'outdated', 'replaced', 'waiting'];
 const MAX_PULL = 1_000_000_000;
+// The same limit as in intake/src/index.ts.
+const MAX_DAY = 1_000_000;
 const fileOf = (thing) => `things/${thing}.yaml`;
 const addBranch = (thing) => `intake/add-${thing}`;
 const removeBranch = (thing) => `intake/remove-${thing}`;
@@ -34,7 +39,9 @@ export const wrongValue = (row) => {
     listed_pull: isPull(row.listed_pull),
     listed_collection: row.listed_collection === null || isAddress(row.listed_collection),
     silent: Number.isSafeInteger(row.silent) && row.silent >= 0,
+    invalid_day: Number.isSafeInteger(row.invalid_day) && row.invalid_day >= 0 && row.invalid_day <= MAX_DAY,
     created: isTime(row.created),
+    sent: isTime(row.sent),
     changed: isTime(row.changed),
     collection: isAddress(row.collection) && row.collection.endsWith(`/thing=${row.thing}/collection.json`),
     notes: row.notes === null || (row.notes !== '' && isNotes(row.notes)),
@@ -59,8 +66,8 @@ export const readQueue = (rows) => {
 };
 
 // The job of the check reads hostile documents, so its result counts as hostile too. It can only say how the check of
-// one version of a waiting row ended. The rows themselves come from the Worker again. A false word can refuse a good row
-// or open a pull request that the check Entries looks at again, and nothing else.
+// one version of a waiting row ended. The rows themselves come from the Worker again. False words on two days can refuse a
+// good row, and one can open a pull request that the check Entries looks at again, and nothing else.
 export const readResults = (file) => {
   const wrong = () => new Error('the result of the check has a wrong form');
   if (!Array.isArray(file?.results)) throw wrong();
@@ -109,7 +116,7 @@ export const workerClient = ({ url, oidc, fetcher = fetch, waitMs = 35_000 }) =>
         }
       }
     },
-    // more can have listed_pull, listed_collection and silent.
+    // more can have listed_pull, listed_collection, silent and invalid_day. The Worker sets the last two to 0 without it.
     report: async ({ thing, version }, state, pull, more = {}) => (await call('', { thing, version, state, ...(pull ? { pull } : {}), ...more })).applied === true,
   };
 };
@@ -138,7 +145,11 @@ export const githubClient = ({ api, repository, token, fetcher = fetch }) => {
   };
   const file = async (thing, ref) => {
     const found = await call('GET', `contents/${fileOf(thing)}?ref=${encodeURIComponent(ref)}`, undefined, [404]);
-    return found && { sha: found.sha, text: Buffer.from(found.content, 'base64').toString('utf8') };
+    if (found === undefined) return undefined;
+    if (typeof found?.content === 'string') return { sha: found.sha, text: Buffer.from(found.content, 'base64').toString('utf8') };
+    // GitHub answers with a list for a folder, and names a link to one and a submodule. Any other answer is a fault.
+    if (Array.isArray(found) || ['symlink', 'submodule'].includes(found?.type)) return { text: NO_FILE };
+    throw new Error('GitHub gave an answer about the entry that this job does not know');
   };
   const deleteBranch = (branch) => call('DELETE', `git/refs/heads/${branch}`, undefined, [404, 422]);
   return {
@@ -200,14 +211,14 @@ Merge to take the Thing out of the registry. The file stays in the git history. 
 // needs no request.
 export const publishQueue = async ({ results, worker, github, here = () => undefined, now = Math.floor(Date.now() / 1000) }) => {
   const all = await worker.rows();
-  const pulls = await github.openPulls();
+  let pulls;
   let left = MAX_PULLS;
   let failed = 0;
   // entry is undefined when the file has a form that the reader does not know. Then the row waits and nothing changes.
   const onMain = async (thing) => {
     const text = (await github.file(thing, 'main'))?.text;
     const entry = text === undefined ? undefined : readSimpleEntry(text);
-    if (text !== undefined && !entry) say(`the entry of ${thing} on main has a form this job does not read, so its row waits`);
+    if (text !== undefined && !entry) say(`the entry of ${thing} on main ${text === NO_FILE ? 'is a folder or empty. It ' : ''}has a form this job does not read, so its row waits`);
     return { exists: text !== undefined, text, entry };
   };
   const close = async (thing, branch) => {
@@ -222,6 +233,13 @@ export const publishQueue = async ({ results, worker, github, here = () => undef
     say(`${applied ? state : 'changed meanwhile'} ${row.thing}${pull ? `, pull request ${pull}` : ''}`);
     return applied;
   };
+  // A good check clears what was counted against a waiting row, also when nothing else can be done for it in this run.
+  const clear = async (row) => {
+    const { version, status } = results.get(row.thing) ?? {};
+    if (row.state !== 'waiting' || version !== row.version || status !== 'valid' || (row.silent === 0 && row.invalid_day === 0)) return;
+    await report(row, 'waiting');
+  };
+  const clearAfterError = (row) => clear(row).catch((e) => say(`failed ${row.thing}, ${e.message}`));
   // Gives the number of the pull request, or nothing when the run is at its limit.
   const propose = async (change) => {
     if (left === 0) return undefined;
@@ -258,14 +276,17 @@ export const publishQueue = async ({ results, worker, github, here = () => undef
     if (!adds.some(({ merged }) => merged)) return false;
     const main = await onMain(row.thing);
     if (!main.exists) return false;
-    if (!main.entry) return true;
-    const listed = await listingOf(row, main, adds);
-    if (listed === undefined) return true;
+    const listed = main.entry && await listingOf(row, main, adds);
+    // The entry on main or the one of the pull request has a form this job does not read, so the row waits.
+    if (listed === undefined) {
+      await clear(row);
+      return true;
+    }
     if (!listed || !isOwn(main, listed)) return false;
     // New notes that the owner sent after that pull request was made are not on main either. Notes that differ for
     // another reason come from a maintainer, and the row is listed.
     const late = row.state === 'waiting' && (main.entry.notes ?? null) !== row.notes
-      && adds.some(({ number, made }) => number === listed.listed_pull && made < row.changed);
+      && adds.some(({ number, made }) => number === listed.listed_pull && made < row.sent);
     await report(row, late ? 'outdated' : listedState(row, listed), listed.listed_pull, listed);
     return true;
   };
@@ -351,7 +372,8 @@ export const publishQueue = async ({ results, worker, github, here = () => undef
       if (await listIfMerged(row, adds)) return undefined;
       const text = entryText(row);
       // Left from a run that stopped before its report. A closed one counts only for what was sent before it was made.
-      const pull = adds.find(({ state, made }) => state === 'open' || made >= row.changed);
+      // sent is the time the owner sent the row. No report moves it, so the no of a maintainer is always heard.
+      const pull = adds.find(({ state, made }) => state === 'open' || made >= row.sent);
       const known = pull && (await github.file(row.thing, pull.sha))?.text === text;
       // One with older values must not be merged any more.
       if (!known) await closeAdd(row.thing);
@@ -360,27 +382,50 @@ export const publishQueue = async ({ results, worker, github, here = () => undef
       // Not checked, or changed since the check. The next run takes it.
       if (!result || result.version !== row.version) return undefined;
       const { status } = result;
-      // Its pull request passed a check before, so a store that is silent today does not hold it back.
-      if (status === 'unreachable' && !known) {
+      const today = dayOf(now);
+      // Its pull request passed a check before, so a store that is silent today does not hold it back. After a failed check
+      // it does, since only a good check may clear that one.
+      if (status === 'unreachable' && (!known || row.invalid_day > 0)) {
         // A second run on the same day does not count, so it cannot refuse the row either.
-        if (row.silent > 0 && dayOf(row.changed) === dayOf(now)) return undefined;
+        if (row.silent > 0 && dayOf(row.changed) === today) return undefined;
         const silent = row.silent + 1;
-        return silent >= SILENT_DAYS ? report(row, 'refused') : report(row, 'waiting', undefined, { silent });
+        if (silent < SILENT_DAYS) return report(row, 'waiting', undefined, { silent, invalid_day: row.invalid_day });
+        await closeAdd(row.thing);
+        return report(row, 'refused');
       }
-      if (status === 'invalid' || (await onMain(row.thing)).exists) {
+      if (status === 'invalid') {
+        // One verdict can be wrong, so only a second one on a later day refuses the row. The row keeps the day of the
+        // first, since changed also moves on a day when the store is silent.
+        // A pull request that was made on that day or later shows a good check whose report was lost, so this is a first one.
+        const passedSince = known && dayOf(pull.made) >= row.invalid_day;
+        const first = (!passedSince && row.invalid_day) || today;
+        // Until then an open pull request stays open. If the job closed it, that would look like the no of a maintainer.
+        if (first >= today) return report(row, 'waiting', undefined, { invalid_day: first });
+        await closeAdd(row.thing);
+        return report(row, 'refused');
+      }
+      const main = await onMain(row.thing);
+      if (main.exists && !main.entry) return clear(row);
+      if (main.exists) {
         await closeAdd(row.thing);
         return report(row, 'refused');
       }
       let number = known ? pull.number : undefined;
       if (!number) {
         number = await propose({ branch, thing: row.thing, title: `Add Thing ${row.thing}`, body: ADD, text });
-        // No room in this run. The report says that the store answered, so its silent days start again.
+        // No room in this run. The report says that the check passed, so the silent days and the day of a failed check go.
         if (!number) return report(row, 'waiting');
         pulls.set(branch, number);
       }
-      // The owner took it back or changed it while this ran, so the pull request must not stay.
-      if (!await report(row, 'review', number)) await closeAdd(row.thing);
-      return undefined;
+      if (await report(row, 'review', number)) return undefined;
+      // The owner took it back or sent it again while this ran. With other values the pull request must not stay. With the
+      // same ones it does, since the next run would take a close by the job for the no of a maintainer. For the same reason
+      // it stays when the row cannot be read now. The next run then compares the values.
+      const again = (await worker.rows()).find(({ thing }) => thing === row.thing);
+      const wrong = again && wrongValue(again);
+      if (wrong) throw new Error(`the Worker sent a wrong ${wrong}`);
+      if (again?.state === 'waiting' && entryText(again) === text) return report(again, 'review', number);
+      return closeAdd(row.thing);
     },
   };
 
@@ -394,6 +439,12 @@ export const publishQueue = async ({ results, worker, github, here = () => undef
       say(`failed ${row.thing}, the Worker sent a wrong ${wrong}`);
     }
   }
+  try {
+    pulls = await github.openPulls();
+  } catch (e) {
+    for (const row of rows) await clearAfterError(row);
+    throw e;
+  }
   // Removals come first, so a full queue cannot hold one back.
   for (const state of STATES) {
     for (const row of rows.filter((r) => r.state === state)) {
@@ -402,6 +453,7 @@ export const publishQueue = async ({ results, worker, github, here = () => undef
       } catch (e) {
         failed += 1;
         say(`failed ${row.thing}, ${e.message}`);
+        await clearAfterError(row);
       }
     }
   }

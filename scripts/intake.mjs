@@ -4,10 +4,10 @@
 //   node scripts/intake.mjs check <queue> <result>   run the checks on them, signs in nowhere
 //   node scripts/intake.mjs publish <result>   open pull requests and report to the Worker
 // read and publish take INTAKE_URL and the variables of the runner. publish also takes GH_TOKEN.
-import { existsSync, lstatSync, readFileSync, writeFileSync } from 'node:fs';
+import { lstatSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { actionsToken, githubClient, publishQueue, readQueue, readResults, waitingOf, workerClient } from './lib/intake.mjs';
+import { NO_FILE, actionsToken, githubClient, publishQueue, readQueue, readResults, waitingOf, workerClient } from './lib/intake.mjs';
 import { ROOT } from './lib/spec.mjs';
 import { complain, say } from './lib/text.mjs';
 
@@ -47,7 +47,14 @@ export const main = async ([command, ...files], env, { fetcher = fetch, options,
   const results = handedOver(files[0], readResults, 'new Things wait') ?? new Map();
   const here = (thing) => {
     const path = join(things, `${thing}.yaml`);
-    return existsSync(path) ? readFileSync(path, 'utf8') : undefined;
+    // A folder, or a link that points to itself, in the place of the file makes only its own row wait.
+    try {
+      const stat = statSync(path, { throwIfNoEntry: false });
+      return stat && (stat.isFile() ? readFileSync(path, 'utf8') : NO_FILE);
+    } catch (e) {
+      if (e.code === 'ELOOP') return NO_FILE;
+      throw e;
+    }
   };
   const { opened, failed } = await publishQueue({ results, worker, github, here });
   say(`${opened} pull requests opened, ${failed} registrations failed`);
