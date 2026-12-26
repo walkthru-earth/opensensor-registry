@@ -217,9 +217,9 @@ A check that did not end does not clear a mark either.
   30 days, and the Thing waits. The next run reads it before those that had their turn after
   it, see `store_waiting_since`.
 - When the check started and reached its own limits or failed, the time counts for a Thing that is
-  already marked. The self test has shown that the validator works, and a store that is never
-  checked to the end must not stay linked for good.
-- So a marked Thing whose store takes longer than the 60 seconds keeps its mark also when it was
+  already marked. The self test has shown that the validator works here. So a marked Thing gets a
+  good check or leaves the Catalog after 30 days.
+- A marked Thing whose store takes longer than the 60 seconds keeps its mark also when it was
   mended, until the validator needs less time for it.
 - In a pull request an entry whose store had no check for lack of time is `unchecked` and fails.
   Run the check again. A store that was checked in part passes with its warning, such as a large
