@@ -106,8 +106,21 @@ and a reviewer looks at it. It can be a custom domain or a copy.
 
 Eight Things are checked at a time, and no read of a Collection goes on after the first 10
 minutes of a run. The checks of a Collection read just before that can add up to 80 seconds.
-A Thing whose Collection was not read in time counts as `unreachable` for that run. The order
-is another one each day, so slow stores do not take the time of the same others every day.
+That limit is ours, so it never marks a Thing.
+
+- A Thing whose Collection the build did not read in time keeps its status, its facts and its
+  dates from the last `index.json`, and it stays linked when it was linked. `last_checked`
+  keeps the older date, and the log says that the Thing was not read. A run that does not read
+  a Thing never starts its 30 days and never takes it out of the Catalog.
+- A Thing with no usable earlier entry for its address has nothing to keep. It is `unread`, and
+  it is not linked until a run reads it.
+- The time counts as ours when it ends before the store had all of its 3 tries. A store that
+  had them and gave no good answer is `unreachable`.
+- Each run starts with the Things that were read longest ago, and those never read come first.
+  Among Things last read at the same time the order is another one in each run.
+- In a pull request an entry that was not read in time is `unread` and fails the check. Run the
+  check again, or change fewer entries in one pull request.
+- A registration of the intake that was not read in time waits for the next run.
 
 Steps 4 and 5 run the scripts of stac-opensensor and its locked
 stac-node-validator, at the commit in [spec.json](spec.json). Only the schemas of that
@@ -218,8 +231,9 @@ stale.
 | `id`, `entry`, `collection` | The UUID, the file here and the address of the Collection |
 | `invalid_since`, `unreachable_since` | When it first failed that way. Both are kept until it is valid again |
 | `stale` | `true` when it fails and is still linked with its last known data |
-| `status` | `valid`, `invalid` when a rule is broken, `unreachable` when the store gave no good answer |
-| `errors`, `last_checked` | What is wrong, at most 5 lines, and when the check ran. `npm run validate` shows more |
+| `status` | `valid`, `invalid` when a rule is broken, `unreachable` when the store gave no good answer, `unread` when no run had the time to read it and no usable earlier result is known, which is no fault of the Thing |
+| `errors` | What is wrong, at most 5 lines. `npm run validate` shows more |
+| `last_checked` | When the Thing was last read. Equal to `generated` when this run read it. An older date means that this run had no time for it, and all fields of the Thing are from that date. `null` while it is `unread` |
 | `warnings` | What the check of the store found that does not mark the Thing, at most 5 lines |
 | `store_checked` | When the newest files of the store were last all found and read, whatever was wrong with them, or `null`. A new address starts again |
 | `title`, `mobility`, `bbox`, `temporal`, `updated` | As in the Collection, with the title cut at 200 characters. `temporal` is start and end, and the end is `null` while it runs |
@@ -227,6 +241,8 @@ stale.
 
 A Thing that stops passing stays in `catalog.json` for 30 days, counted from its
 first failed run. For that time it is `stale`, with its last known title and place.
+Only a run that reads the Thing takes it out. That run counts all days since the first
+failure, also those on which no run had time for it.
 Then it leaves `catalog.json` until it passes again, and stays in `index.json` with
 its errors. This holds for `invalid` and `unreachable` alike. An owner gets time to
 fix a small mistake, and a Collection that stays wrong does not mislead readers for
@@ -235,7 +251,8 @@ good. A new Thing that never passed is not linked.
 The build remembers this by reading the last `index.json` from the published site,
 at the address in the repository variable `SITE_URL`. When that fails the run goes on
 with a warning, `history` in the new `index.json` says so, and Things that fail on
-that day lose their last known data and leave `catalog.json` until they pass.
+that day lose their last known data and leave `catalog.json` until they pass. A Thing
+that such a run does not read in time leaves it until a run reads it.
 
 Its file in `things/` is never deleted by a
 workflow. The output is not committed, because `last_checked` changes every
