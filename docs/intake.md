@@ -92,7 +92,7 @@ them. A wrong receipt and an unknown Thing both give `404`.
 
 | State | Meaning | Row kept | Contact kept |
 | --- | --- | --- | --- |
-| `waiting` | The daily job has not accepted it yet. A store that gives no answer is tried again each day. With `second_look` a check failed, see below | Until its turn, or until the store was silent on 14 days in a row on which the check ran | Yes |
+| `waiting` | The daily job has not accepted it yet. A store that gives no answer is tried again each day. With `second_look` a check failed, see below | Until its turn, until the check failed on two days, or until the store was silent on 14 days in a row on which the check ran | Yes |
 | `review` | The check passed and the pull request is open, see `pull_url` | Until it is merged or closed | Yes |
 | `listed` | The pull request was merged | While the entry exists | Yes, unless it was deleted before |
 | `outdated` | An older version of what the owner sent is listed, since its pull request was merged after a newer one was sent. To change it, remove it and send it again | While the entry exists | Yes, unless it was deleted before |
@@ -104,8 +104,19 @@ them. A wrong receipt and an unknown Thing both give `404`.
 and the answer of `GET` has one more field, `"second_look": true`. When the check fails again
 on a later day, the row becomes `refused`. A good check in between clears the first failed
 one, and so does sending the Thing again. Several runs on one day count as one day. A day on
-which the store was silent or the check had no time counts as nothing here. In every other case the
-field is missing.
+which the store was silent or the check had no time counts as nothing here. In every other case
+the field is missing.
+
+A failed check is an answer of the store, so the 14 silent days start again after it. A silent day
+does not clear a failed check. So a row that only fails or is silent still has an end.
+
+A pull request that is open while the row waits stays open after the first failed check and is
+closed with the refusal. When a maintainer closes it, the next run makes the row `refused`.
+
+**The limit of this.** A good check is stored by a report to the Worker, also when GitHub gives
+an error. If the job `intake-publish` does not run or cannot reach the Worker, nothing can be
+stored. Then a failed check before that day still counts, unless a pull request was opened on that
+day.
 
 After a finished removal `GET` gives `404`. So a `404` after `removing` means that the row is gone.
 That is the same as no entry, except after a maintainer deleted the row by hand. A `replaced`
@@ -484,7 +495,8 @@ after "Set up the repository" in the README.
   daily run would wait for one. Only `intake` may ever hold the key of the App.
 - [ ] 15. The ruleset of `main` in the README must be on. Keep the App **off its bypass
   list**, because Contents write could otherwise change `main`.
-- [ ] 16. Set the repository variables.
+- [ ] 16. Set the repository variables, only after steps 3 and 9. The table and the Worker must be
+  live first, since the job accepts a row only when it has all the fields the job knows.
 
   | Variable | Value |
   | --- | --- |

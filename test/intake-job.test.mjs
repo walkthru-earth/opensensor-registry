@@ -16,7 +16,7 @@ import { main } from '../scripts/intake.mjs';
 import { parseEntry } from '../scripts/lib/entry.mjs';
 import { CHECK_LIMITS, PARALLEL } from '../scripts/lib/collection.mjs';
 import { LIMITS } from '../scripts/lib/fetch.mjs';
-import { KEEP_REFUSED, MAX_PULLS, SILENT_DAYS, entryText, publishQueue, readResults, workerClient, wrongValue } from '../scripts/lib/intake.mjs';
+import { KEEP_REFUSED, MAX_PULLS, NO_FILE, SILENT_DAYS, entryText, githubClient, publishQueue, readResults, workerClient, wrongValue } from '../scripts/lib/intake.mjs';
 import { readSimpleEntry } from '../scripts/lib/entry-reader.mjs';
 import { BUDGET_MS, checkQueue } from '../scripts/lib/intake-check.mjs';
 import { ROOT, loadSpec } from '../scripts/lib/spec.mjs';
@@ -132,7 +132,7 @@ const world = (t) => {
       assert.equal(init.headers.authorization, `Bearer ${REQUEST_TOKEN}`);
       return Response.json({ value: await sign(Math.floor(Date.now() / 1000), { aud: searchParams.get('audience') }) });
     }
-    if (host === HOST) return w.reportsFail && init.method === 'POST' ? new Response('no', { status: 503 }) : handle(new Request(url, init), env, inside);
+    if (host === HOST) return init.method === 'POST' && [true, JSON.parse(init.body).state].includes(w.reportsFail) ? new Response('no', { status: 503 }) : handle(new Request(url, init), env, inside);
     const doc = stores[/thing=([0-9a-f-]+)/.exec(url)[1]];
     return doc === undefined ? new Response('no', { status: 503 }) : new Response(typeof doc === 'string' ? doc : JSON.stringify(doc));
   };
@@ -140,7 +140,7 @@ const world = (t) => {
   // moves one hour back.
   w.later = (seconds = 3600) => {
     for (const p of github.pulls) p.created_at = new Date(Date.parse(p.created_at) - seconds * 1000).toISOString();
-    db.prepare('UPDATE registration SET created = created - ?, changed = changed - ?, invalid_day = max(0, invalid_day - ?)').run(seconds, seconds, Math.floor(seconds / DAY));
+    db.prepare('UPDATE registration SET created = created - ?, changed = changed - ?, sent = sent - ?, invalid_day = max(0, invalid_day - ?)').run(seconds, seconds, seconds, Math.floor(seconds / DAY));
   };
   w.register = async (thing, extra = {}) => {
     w.later();
@@ -176,7 +176,7 @@ const world = (t) => {
   w.check = () => main(['check', w.queue, w.result], {}, { fetcher: async () => assert.fail('the check signs in nowhere'), options: outside.options });
   w.end = () => main(['publish', w.result], variables, outside);
   w.run = async () => { w.checkout(); await w.read(); await w.check(); return w.end(); };
-  w.age = (thing, seconds) => db.prepare('UPDATE registration SET created = created - ?, changed = changed - ? WHERE thing = ?').run(seconds, seconds, thing);
+  w.age = (thing, seconds) => db.prepare('UPDATE registration SET created = created - ?, changed = changed - ?, sent = sent - ? WHERE thing = ?').run(seconds, seconds, seconds, thing);
   w.state = (thing) => db.prepare('SELECT state FROM registration WHERE thing = ?').get(thing)?.state;
   return w;
 };
@@ -414,7 +414,7 @@ test('a row with a wrong id stops the job before a file is written', async () =>
 });
 
 // What the Worker hands over for one waiting Thing.
-const rowOf = (change = {}) => ({ thing: FIXED, version: '0123456789abcdef', state: 'waiting', collection: urlOf(FIXED), notes: null, pull: null, listed_pull: null, listed_collection: null, silent: 0, invalid_day: 0, created: 1, changed: 1, ...change });
+const rowOf = (change = {}) => ({ thing: FIXED, version: '0123456789abcdef', state: 'waiting', collection: urlOf(FIXED), notes: null, pull: null, listed_pull: null, listed_collection: null, silent: 0, invalid_day: 0, created: 1, sent: 1, changed: 1, ...change });
 
 test('text of a row cannot add a key to the entry', () => {
   for (const notes of ['', 'On the roof', '" # x', '\\', '\\"', '!!js/function x', '&a b', '*a', '- a', '{a: b}', '# x', ': x', 'yes', '1e3', '${{ x }}', '\u{1f6f0} caf\u00e9', '\ufffd', '\ue000']) {
@@ -431,8 +431,8 @@ test('each value of a row is checked before it is used, and its name is all that
   const wrong = [
     ['version', ['', 'x', 1, null, '0123456789ABCDEF']], ['state', ['toString', 'removed', '', null, 'Waiting']],
     ['pull', ['7', '7/merge', 0, -1, 1.5, 1e9 + 1, 1e21, undefined, [7]]], ['listed_pull', ['7', 0, 1.5, undefined]],
-    ['listed_collection', ['x', 1, undefined, `${urlOf(FIXED)}?x`, [urlOf(FIXED)]]], ['silent', ['1', -1, null]], ['invalid_day', ['1', -1, 1.5, null, undefined]],
-    ['created', ['1', 0, null]], ['changed', ['1', -1, undefined]],
+    ['listed_collection', ['x', 1, undefined, `${urlOf(FIXED)}?x`, [urlOf(FIXED)]]], ['silent', ['1', -1, null]], ['invalid_day', ['1', -1, 1.5, 1_000_001, null, undefined]],
+    ['created', ['1', 0, null]], ['sent', ['1', 0, null, undefined]], ['changed', ['1', -1, undefined]],
     ['collection', [urlOf(FIXED).replace('https', 'http'), urlOf(idOf(1)), `${urlOf(FIXED)}?x`, urlOf(FIXED).replace('store', 'a:b@store'), urlOf(FIXED).replace('/net', '/net\nx: y'), urlOf(FIXED).replace('/net', `/${'n'.repeat(1000)}`), urlOf(FIXED).replace('/net', '/n\u202et'), [urlOf(FIXED)], null]],
     ['notes', ['a@example.org', 'x\ncontact: evil', '\u0085contact: evil', 'a\u2028b', '\ud800', 'x'.repeat(281), '', 1, undefined, { a: 1 }]],
   ].flatMap(([name, values]) => values.map((value) => [name, value]));
@@ -445,6 +445,7 @@ test('each value of a row is checked before it is used, and its name is all that
     assert.deepEqual(await publishQueue({ results, worker, github }), { opened: 0, failed: 1 });
     assert.equal(log.at(-1), `failed ${FIXED}, the Worker sent a wrong ${name}`);
   }
+  assert.equal(wrongValue(rowOf({ invalid_day: 1_000_000 })), undefined, 'the limit of the Worker');
   // A row in review has a pull request.
   assert.equal(wrongValue(rowOf({ state: 'review' })), 'pull');
 });
@@ -601,7 +602,7 @@ test('a silent store ends the row after 14 days with a check, and a gap or a sec
 test('a full queue of good Things is served to the last one, also when removals come first', async (t) => {
   const removals = 12;
   const w = world(t);
-  const add = (n, state, listed) => w.db.prepare("INSERT INTO registration VALUES (?, ?, 'c', NULL, 'v', 'r', ?, NULL, ?, ?, 0, 0, lower(hex(randomblob(8))), unixepoch(), unixepoch())").run(idOf(n), urlOf(idOf(n)), state, listed, listed && urlOf(idOf(n)));
+  const add = (n, state, listed) => w.db.prepare("INSERT INTO registration VALUES (?, ?, 'c', NULL, 'v', 'r', ?, NULL, ?, ?, 0, 0, lower(hex(randomblob(8))), unixepoch(), unixepoch(), unixepoch())").run(idOf(n), urlOf(idOf(n)), state, listed, listed && urlOf(idOf(n)));
   for (let n = 1; n <= MAX_WAITING; n += 1) add(n, 'waiting', null);
   for (let n = 1001; n <= 1000 + removals; n += 1) {
     add(n, 'removing', 77);
@@ -793,36 +794,139 @@ test('a row gets the same limits on its document as an entry', async (t) => {
   assert.equal(w.state(FIXED), 'refused');
 });
 
-test('a pull request left open is closed when the Thing no longer passes', async (t) => {
+test('a pull request left open is closed when the Thing no longer passes on a second day', async (t) => {
   const w = world(t);
   w.good(FIXED);
   await w.register(FIXED);
   w.reportsFail = true;
   await w.run();
   w.reportsFail = false;
-  w.later();
+  w.later(DAY);
   w.stores[FIXED] = { type: 'Collection' };
   await w.run();
-  assert.deepEqual([w.state(FIXED), w.github.open().length, failedDay(w)], ['waiting', 0, today()]);
-  // The job closed it, not a maintainer. So a good check opens a new one.
-  w.good(FIXED);
+  assert.deepEqual([w.state(FIXED), w.github.open().length, failedDay(w)], ['waiting', 1, today()]);
+  w.later(DAY);
   await w.run();
-  assert.deepEqual([w.state(FIXED), w.github.open().map((p) => p.number)], ['review', [2]]);
+  assert.deepEqual([w.state(FIXED), contactOf(w), w.github.open().length], ['refused', null, 0]);
 });
 
-test('a pull request that is closed after a failed check is not taken for the no of a maintainer when the run stops', async (t) => {
+// The report about a new pull request is lost, or the answer of GitHub that it was made. One minute goes by in between,
+// since a test in which all happens in one second hides a time that is compared with the wrong one.
+const losses = {
+  report: (w) => { w.reportsFail = 'review'; w.during = () => w.later(60); return () => { w.reportsFail = false; w.during = undefined; }; },
+  answer: (w) => {
+    w.during = () => { w.later(60); throw new Error('the answer is lost'); };
+    return () => { w.during = undefined; };
+  },
+};
+test('a maintainer is heard when the report about a new pull request was lost, after a failed check too', async (t) => {
+  for (const [name, lose] of Object.entries(losses)) {
+    for (const before of [[], ['invalid'], ['unreachable']]) {
+      for (const [decision, wanted] of [['close', 'refused'], ['edit and merge', 'listed']]) {
+        const w = world(t);
+        w.good(FIXED);
+        await w.register(FIXED, { notes: 'mine' });
+        for (const word of before) await dayWith(w, word);
+        w.later(DAY);
+        const mend = lose(w);
+        assert.equal(await w.run(), 1);
+        mend();
+        const what = `${name}, ${before}, ${decision}`;
+        const { state, silent, invalid_day } = w.db.prepare('SELECT * FROM registration').get();
+        assert.deepEqual([state, silent, invalid_day, w.github.open().length], ['waiting', 0, 0, 1], what);
+        if (decision === 'close') w.github.answer('PATCH', 'pulls/1', undefined, { state: 'closed' });
+        else {
+          w.github.branches.get(`intake/add-${FIXED}`).set(fileOf(FIXED), entryText({ collection: urlOf(FIXED), notes: 'better' }));
+          w.github.merge(1);
+        }
+        w.later(DAY);
+        await w.run();
+        await w.run();
+        assert.deepEqual([w.state(FIXED), contactOf(w), w.github.pulls.length], [wanted, wanted === 'refused' ? null : EMAIL, 1], what);
+      }
+    }
+  }
+});
+
+test('a maintainer who closes the pull request while the row waits for a second look is heard', async (t) => {
   const w = world(t);
   w.good(FIXED);
   await w.register(FIXED);
+  const mend = losses.report(w);
+  await w.run();
+  mend();
+  assert.equal(await dayWith(w, 'invalid'), 'waiting');
+  w.github.answer('PATCH', 'pulls/1', undefined, { state: 'closed' });
+  assert.equal(await dayWith(w, 'valid'), 'refused');
+  assert.equal(w.github.pulls.length, 1);
+});
+
+test('a pull request shows a good check whose reports were all lost', async (t) => {
+  const w = world(t);
+  w.good(FIXED);
+  await w.register(FIXED);
+  await dayWith(w, 'invalid');
   w.reportsFail = true;
-  await w.run();
-  w.later();
-  w.stores[FIXED] = { type: 'Collection' };
-  assert.equal(await w.run(), 1);
-  assert.equal(w.github.open().length, 1, 'without a report it stays open');
+  await dayWith(w, 'valid');
   w.reportsFail = false;
-  await w.run();
-  assert.deepEqual([w.state(FIXED), w.github.open().length], ['waiting', 0]);
+  assert.deepEqual([failedDay(w), w.github.open().length], [today() - 1, 1]);
+  assert.equal(await dayWith(w, 'invalid'), 'waiting', 'the first failed one after a good one');
+  assert.equal(await dayWith(w, 'invalid'), 'refused');
+});
+
+test('only a good check clears a failed one when GitHub gives an error', async (t) => {
+  // The first question of the run, and the first one about the row.
+  for (const failing of ['pulls?state=open', 'pulls?state=all']) {
+    for (const [word, code] of [['valid', 0], ['old', 1], ['invalid', 1], ['unreachable', 1], ['unread', 1]]) {
+      const w = world(t);
+      await w.register(FIXED);
+      await dayWith(w, 'invalid');
+      const { fetcher } = w.github;
+      w.github.fetcher = (url, init) => (url.includes(failing) ? new Response('{}', { status: 500 }) : fetcher(url, init));
+      // Without the open pull requests the job can do nothing for any row, so the run stops with the error.
+      if (failing === 'pulls?state=open') await assert.rejects(dayWith(w, word), /HTTP 500/);
+      else await dayWith(w, word);
+      assert.deepEqual([w.state(FIXED), failedDay(w)], ['waiting', code && today() - 1], `${failing} ${word}`);
+    }
+  }
+});
+
+test('an unreadable entry on main and an open pull request do not keep a failed check after a good one', async (t) => {
+  for (const [word, kept] of [['valid', false], ['unreachable', true]]) {
+    const w = world(t);
+    w.good(FIXED);
+    await w.register(FIXED);
+    const mend = losses.report(w);
+    await w.run();
+    mend();
+    await dayWith(w, 'invalid');
+    w.github.main.set(fileOf(FIXED), FOLDER);
+    await dayWith(w, word);
+    assert.deepEqual([w.state(FIXED), failedDay(w), w.github.open().length], ['waiting', kept ? today() - 1 : 0, 1], word);
+    // The report did not hide the pull request from the next run.
+    w.github.answer('PATCH', 'pulls/1', undefined, { state: 'closed' });
+    assert.equal(await dayWith(w, 'valid'), 'refused');
+  }
+});
+
+test('a link that points to itself makes only its own row wait', async (t) => {
+  const w = world(t);
+  for (const thing of [FIXED, idOf(2)]) { w.good(thing); await w.register(thing); }
+  w.db.prepare("UPDATE registration SET state = 'refused', contact = NULL WHERE thing = ?").run(FIXED);
+  w.checkout();
+  await w.read();
+  await w.check();
+  const path = join(w.folder, fileOf(FIXED));
+  symlinkSync(path, path);
+  assert.equal(await w.end(), 0);
+  assert.deepEqual([w.state(FIXED), w.state(idOf(2))], ['refused', 'review']);
+});
+
+test('only an answer that names a folder, a link or a submodule counts as no file', async () => {
+  const file = (body) => githubClient({ api: 'https://api.github.test', repository: REPOSITORY, token: 'x', fetcher: async () => Response.json(body) }).file(FIXED, 'main');
+  for (const body of [[], [{ name: 'x', type: 'file' }], { type: 'symlink', target: 'x' }, { type: 'submodule' }]) assert.equal((await file(body)).text, NO_FILE);
+  assert.equal((await file({ type: 'file', sha: 'x', content: Buffer.from('text').toString('base64') })).text, 'text');
+  for (const body of [{}, null, 'x', 1, { type: 'file' }, { type: 'dir' }, { content: 1 }]) await assert.rejects(file(body), /does not know/, inspect(body));
 });
 
 test('the check Entries lets the bot add and remove, and nobody else', () => {
@@ -1201,13 +1305,13 @@ test('a merged pull request in a form the job does not read makes its row wait',
 
 const today = () => Math.floor(Date.now() / 1000 / DAY);
 const failedDay = (w) => w.db.prepare('SELECT invalid_day FROM registration').get().invalid_day;
-// One day of a waiting row, with the words that the runs of that day hand over.
+// One day of a waiting row, with the words that the runs of that day hand over. old is a good check of older values.
 const dayWith = async (w, ...words) => {
   w.later(DAY);
   w.checkout();
   for (const status of words) {
     const { version } = w.db.prepare('SELECT version FROM registration').get();
-    writeFileSync(w.result, JSON.stringify({ results: status === 'unread' ? [] : [{ thing: FIXED, version, status }] }));
+    writeFileSync(w.result, JSON.stringify({ results: status === 'unread' ? [] : [{ thing: FIXED, version: status === 'old' ? 'old' : version, status: status === 'old' ? 'valid' : status }] }));
     await w.end();
   }
   return w.state(FIXED);

@@ -20,6 +20,7 @@ type Row = { receipt: string; state: string; pull: number | null; invalid_day: n
 const MAX_BODY = 8192;
 const PAGE = 200;
 const MAX_PULL = 1_000_000_000;
+// The same limit as in scripts/lib/intake.mjs.
 const MAX_DAY = 1_000_000;
 const NEW_VERSION = 'lower(hex(randomblob(8)))';
 // The state a row must have before the daily job may give it the new one. The job follows what is on main, so a row whose
@@ -94,11 +95,11 @@ const register = async (request: Request, env: Env, fetcher: typeof fetch, now: 
   // the holder of a receipt that is not the person who typed the contact cannot learn the contact by guessing.
   if (old && !['waiting', 'refused'].includes(old.state)) return reply(409, { error: 'in_review' });
   // One statement, so two requests at once cannot pass the limit or take the row of another receipt.
-  const { meta } = await env.DB.prepare(`INSERT INTO registration (thing, collection, contact, notes, consent, receipt, state, version, created, changed)
-    SELECT ?1, ?2, ?3, ?4, ?5, ?6, 'waiting', ${NEW_VERSION}, ?7, ?7
+  const { meta } = await env.DB.prepare(`INSERT INTO registration (thing, collection, contact, notes, consent, receipt, state, version, created, sent, changed)
+    SELECT ?1, ?2, ?3, ?4, ?5, ?6, 'waiting', ${NEW_VERSION}, ?7, ?7, ?7
       WHERE (SELECT COUNT(*) FROM registration WHERE thing <> ?1 AND (state = 'waiting' OR (state = 'removing' AND listed_pull IS NULL))) < ${MAX_WAITING}
     ON CONFLICT (thing) DO UPDATE SET collection = excluded.collection, contact = excluded.contact, notes = excluded.notes,
-      consent = excluded.consent, state = 'waiting', pull = NULL, silent = 0, invalid_day = 0, version = excluded.version, changed = excluded.changed
+      consent = excluded.consent, state = 'waiting', pull = NULL, silent = 0, invalid_day = 0, version = excluded.version, sent = excluded.sent, changed = excluded.changed
       WHERE receipt = excluded.receipt AND state IN ('waiting', 'refused')`)
     .bind(thing, collection, contact, notes, CONSENT, hash, now).run();
   return meta.changes === 1 ? reply(202, stateOf(env, thing, { state: 'waiting', pull: null, invalid_day: 0 })) : reply(503, { error: 'full' });
@@ -132,7 +133,7 @@ const job = async (request: Request, env: Env, now: number) => {
     const after = new URL(request.url).searchParams.get('after') ?? '';
     if (after !== '' && !UUID.test(after)) return reply(400, { error: 'input' });
     // The columns are named, so the contact and the receipt can never be part of the answer.
-    const { results } = await env.DB.prepare(`SELECT thing, collection, notes, state, pull, listed_pull, listed_collection, silent, invalid_day, version, created, changed FROM registration
+    const { results } = await env.DB.prepare(`SELECT thing, collection, notes, state, pull, listed_pull, listed_collection, silent, invalid_day, version, created, sent, changed FROM registration
       WHERE thing > ? ORDER BY thing LIMIT ${PAGE}`).bind(after).all();
     return reply(200, { registrations: results });
   }

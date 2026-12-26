@@ -21,6 +21,8 @@ const dayOf = (seconds) => Math.floor(seconds / 86_400);
 export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const STATES = ['removing', 'review', 'refused', 'listed', 'outdated', 'replaced', 'waiting'];
 const MAX_PULL = 1_000_000_000;
+// The same limit as in intake/src/index.ts.
+const MAX_DAY = 1_000_000;
 const fileOf = (thing) => `things/${thing}.yaml`;
 const addBranch = (thing) => `intake/add-${thing}`;
 const removeBranch = (thing) => `intake/remove-${thing}`;
@@ -37,8 +39,9 @@ export const wrongValue = (row) => {
     listed_pull: isPull(row.listed_pull),
     listed_collection: row.listed_collection === null || isAddress(row.listed_collection),
     silent: Number.isSafeInteger(row.silent) && row.silent >= 0,
-    invalid_day: Number.isSafeInteger(row.invalid_day) && row.invalid_day >= 0,
+    invalid_day: Number.isSafeInteger(row.invalid_day) && row.invalid_day >= 0 && row.invalid_day <= MAX_DAY,
     created: isTime(row.created),
+    sent: isTime(row.sent),
     changed: isTime(row.changed),
     collection: isAddress(row.collection) && row.collection.endsWith(`/thing=${row.thing}/collection.json`),
     notes: row.notes === null || (row.notes !== '' && isNotes(row.notes)),
@@ -142,8 +145,11 @@ export const githubClient = ({ api, repository, token, fetcher = fetch }) => {
   };
   const file = async (thing, ref) => {
     const found = await call('GET', `contents/${fileOf(thing)}?ref=${encodeURIComponent(ref)}`, undefined, [404]);
-    // GitHub answers with a list for a folder, and without content for a link to one.
-    return found && { sha: found.sha, text: typeof found.content === 'string' ? Buffer.from(found.content, 'base64').toString('utf8') : NO_FILE };
+    if (found === undefined) return undefined;
+    if (typeof found?.content === 'string') return { sha: found.sha, text: Buffer.from(found.content, 'base64').toString('utf8') };
+    // GitHub answers with a list for a folder, and names a link to one and a submodule. Any other answer is a fault.
+    if (Array.isArray(found) || ['symlink', 'submodule'].includes(found?.type)) return { text: NO_FILE };
+    throw new Error('GitHub gave an answer about the entry that this job does not know');
   };
   const deleteBranch = (branch) => call('DELETE', `git/refs/heads/${branch}`, undefined, [404, 422]);
   return {
@@ -205,7 +211,7 @@ Merge to take the Thing out of the registry. The file stays in the git history. 
 // needs no request.
 export const publishQueue = async ({ results, worker, github, here = () => undefined, now = Math.floor(Date.now() / 1000) }) => {
   const all = await worker.rows();
-  const pulls = await github.openPulls();
+  let pulls;
   let left = MAX_PULLS;
   let failed = 0;
   // entry is undefined when the file has a form that the reader does not know. Then the row waits and nothing changes.
@@ -227,6 +233,13 @@ export const publishQueue = async ({ results, worker, github, here = () => undef
     say(`${applied ? state : 'changed meanwhile'} ${row.thing}${pull ? `, pull request ${pull}` : ''}`);
     return applied;
   };
+  // A good check clears what was counted against a waiting row, also when nothing else can be done for it in this run.
+  const clear = async (row) => {
+    const { version, status } = results.get(row.thing) ?? {};
+    if (row.state !== 'waiting' || version !== row.version || status !== 'valid' || (row.silent === 0 && row.invalid_day === 0)) return;
+    await report(row, 'waiting');
+  };
+  const clearAfterError = (row) => clear(row).catch((e) => say(`failed ${row.thing}, ${e.message}`));
   // Gives the number of the pull request, or nothing when the run is at its limit.
   const propose = async (change) => {
     if (left === 0) return undefined;
@@ -270,7 +283,7 @@ export const publishQueue = async ({ results, worker, github, here = () => undef
     // New notes that the owner sent after that pull request was made are not on main either. Notes that differ for
     // another reason come from a maintainer, and the row is listed.
     const late = row.state === 'waiting' && (main.entry.notes ?? null) !== row.notes
-      && adds.some(({ number, made }) => number === listed.listed_pull && made < row.changed);
+      && adds.some(({ number, made }) => number === listed.listed_pull && made < row.sent);
     await report(row, late ? 'outdated' : listedState(row, listed), listed.listed_pull, listed);
     return true;
   };
@@ -356,7 +369,8 @@ export const publishQueue = async ({ results, worker, github, here = () => undef
       if (await listIfMerged(row, adds)) return undefined;
       const text = entryText(row);
       // Left from a run that stopped before its report. A closed one counts only for what was sent before it was made.
-      const pull = adds.find(({ state, made }) => state === 'open' || made >= row.changed);
+      // sent is the time the owner sent the row. No report moves it, so the no of a maintainer is always heard.
+      const pull = adds.find(({ state, made }) => state === 'open' || made >= row.sent);
       const known = pull && (await github.file(row.thing, pull.sha))?.text === text;
       // One with older values must not be merged any more.
       if (!known) await closeAdd(row.thing);
@@ -376,20 +390,16 @@ export const publishQueue = async ({ results, worker, github, here = () => undef
       if (status === 'invalid') {
         // One verdict can be wrong, so only a second one on a later day refuses the row. The row keeps the day of the
         // first, since changed also moves on a day when the store is silent.
-        const first = row.invalid_day || today;
-        if (first < today) {
-          await closeAdd(row.thing);
-          return report(row, 'refused');
-        }
-        // The report comes first. A closed pull request that is newer than the row means that a maintainer said no.
-        await report(row, 'waiting', undefined, { invalid_day: first });
-        return closeAdd(row.thing);
+        // A pull request that was made on that day or later shows a good check whose report was lost, so this is a first one.
+        const passedSince = known && dayOf(pull.made) >= row.invalid_day;
+        const first = (!passedSince && row.invalid_day) || today;
+        // Until then an open pull request stays open. If the job closed it, that would look like the no of a maintainer.
+        if (first >= today) return report(row, 'waiting', undefined, { invalid_day: first });
+        await closeAdd(row.thing);
+        return report(row, 'refused');
       }
       const main = await onMain(row.thing);
-      if (main.exists && !main.entry) {
-        // The store answered, so what was counted against it goes. Nothing else changes.
-        return !known && (row.silent > 0 || row.invalid_day > 0) ? report(row, 'waiting') : undefined;
-      }
+      if (main.exists && !main.entry) return clear(row);
       if (main.exists) {
         await closeAdd(row.thing);
         return report(row, 'refused');
@@ -417,6 +427,12 @@ export const publishQueue = async ({ results, worker, github, here = () => undef
       say(`failed ${row.thing}, the Worker sent a wrong ${wrong}`);
     }
   }
+  try {
+    pulls = await github.openPulls();
+  } catch (e) {
+    for (const row of rows) await clearAfterError(row);
+    throw e;
+  }
   // Removals come first, so a full queue cannot hold one back.
   for (const state of STATES) {
     for (const row of rows.filter((r) => r.state === state)) {
@@ -425,11 +441,7 @@ export const publishQueue = async ({ results, worker, github, here = () => undef
       } catch (e) {
         failed += 1;
         say(`failed ${row.thing}, ${e.message}`);
-        // The check passed, so the failed one before it does not count any more, also when GitHub gave an error here.
-        const { version, status } = results.get(row.thing) ?? {};
-        if (state === 'waiting' && row.invalid_day > 0 && version === row.version && status === 'valid') {
-          await report(row, 'waiting').catch((again) => say(`failed ${row.thing}, ${again.message}`));
-        }
+        await clearAfterError(row);
       }
     }
   }

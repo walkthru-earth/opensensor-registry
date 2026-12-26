@@ -218,7 +218,7 @@ test('two requests at once cannot take the row of another receipt', async () => 
     hook.afterRead = () => {
       hook.afterRead = undefined;
       db.exec('DELETE FROM registration');
-      db.prepare("INSERT INTO registration VALUES (?, 'u', 'other@example.org', NULL, 'v', 'other', 'waiting', NULL, NULL, NULL, 0, 0, 'v', ?, ?)").run(THING, NOW, NOW);
+      db.prepare("INSERT INTO registration VALUES (?, 'u', 'other@example.org', NULL, 'v', 'other', 'waiting', NULL, NULL, NULL, 0, 0, 'v', ?, ?, ?)").run(THING, NOW, NOW, NOW);
     };
     assert.ok((await send(env, request))[0] >= 400);
     const { receipt, contact, state } = db.prepare('SELECT * FROM registration').get() as any;
@@ -318,7 +318,7 @@ test('a refused Thing can be sent again', async () => {
 
 const fill = (db: any, n: number) => {
   for (let i = 0; i < n; i += 1) {
-    db.prepare("INSERT INTO registration VALUES (?, 'u', 'c', NULL, 'v', 'r', 'waiting', NULL, NULL, NULL, 0, 0, 'v', ?, ?)").run(`${String(i).padStart(8, '0')}-0000-4000-8000-000000000000`, NOW, NOW);
+    db.prepare("INSERT INTO registration VALUES (?, 'u', 'c', NULL, 'v', 'r', 'waiting', NULL, NULL, NULL, 0, 0, 'v', ?, ?, ?)").run(`${String(i).padStart(8, '0')}-0000-4000-8000-000000000000`, NOW, NOW, NOW);
   }
 };
 test('the queue has a limit, and a waiting row can still be corrected when it is full', async () => {
@@ -487,7 +487,7 @@ test('the job reads all rows in pages, and never a contact or a receipt', async 
   const first = (await send(env, job(await sign(NOW))))[1].registrations;
   const second = (await send(env, job(await sign(NOW), undefined, `?after=${first.at(-1).thing}`)))[1].registrations;
   assert.deepEqual([first.length, second.length], [200, 51]);
-  assert.deepEqual(Object.keys(second.at(-1)).sort(), ['changed', 'collection', 'created', 'invalid_day', 'listed_collection', 'listed_pull', 'notes', 'pull', 'silent', 'state', 'thing', 'version']);
+  assert.deepEqual(Object.keys(second.at(-1)).sort(), ['changed', 'collection', 'created', 'invalid_day', 'listed_collection', 'listed_pull', 'notes', 'pull', 'sent', 'silent', 'state', 'thing', 'version']);
   assert.equal(second.at(-1).thing, THING);
   // The next page starts after the last row of this one, so a page without an order could leave rows out.
   assert.match(asked.at(-1)!, /WHERE thing > \? ORDER BY thing LIMIT 200$/);
@@ -505,7 +505,7 @@ test('a report counts only for the version and the state the job read', async ()
   assert.deepEqual(await report(env, db, 'waiting'), { applied: true }, 'the store answered and there was no room');
   assert.deepEqual(await report(env, db, 'review', 7), { applied: true });
   for (const body of [{ thing: THING, version, state: 'other' }, { thing: THING, version, state: 'toString' }, { thing: 'x', version, state: 'review' },
-    { thing: THING, version, state: 'review', pull: '7' }, { thing: THING, version, state: 'review', pull: 1e9 + 1 }, { thing: THING, version, state: 'listed', listed_pull: '7' }, { thing: THING, version, state: 'listed', listed_collection: 'x' }, { thing: THING, version, state: 'listed', listed_collection: `${good.collection}?x` }, { thing: THING, version, state: 'listed', listed_collection: [good.collection] }, { thing: THING, version, state: 'waiting', silent: '1' }, ...['1', -1, 1.5, null, 1e9].map((invalid_day) => ({ thing: THING, version, state: 'waiting', invalid_day })), { thing: THING, state: 'review' }, []]) {
+    { thing: THING, version, state: 'review', pull: '7' }, { thing: THING, version, state: 'review', pull: 1e9 + 1 }, { thing: THING, version, state: 'listed', listed_pull: '7' }, { thing: THING, version, state: 'listed', listed_collection: 'x' }, { thing: THING, version, state: 'listed', listed_collection: `${good.collection}?x` }, { thing: THING, version, state: 'listed', listed_collection: [good.collection] }, { thing: THING, version, state: 'waiting', silent: '1' }, ...['1', -1, 1.5, null, 1_000_001].map((invalid_day) => ({ thing: THING, version, state: 'waiting', invalid_day })), { thing: THING, state: 'review' }, []]) {
     assert.deepEqual(await send(env, job(await sign(NOW), body)), [400, { error: 'input' }]);
   }
 });
@@ -521,6 +521,17 @@ test('the days a store is silent are kept with the row, and a good answer or a n
   assert.deepEqual([await say({ silent: 3 }), await say({}), await say({ silent: 5 })], [3, 0, 5]);
   await send(env, post(good));
   assert.equal((db.prepare('SELECT silent FROM registration').get() as any).silent, 0);
+});
+
+test('only the owner moves the time the row was sent, and a day up to the limit is taken', async () => {
+  const { db, env } = setup();
+  const times = () => ({ ...db.prepare('SELECT created, sent, changed, invalid_day FROM registration').get() as any });
+  await send(env, post(good));
+  const { version } = db.prepare('SELECT version FROM registration').get() as any;
+  await send(env, job(await sign(NOW + 60), { thing: THING, version, state: 'waiting', invalid_day: 1_000_000 }), undefined, NOW + 60);
+  assert.deepEqual(times(), { created: NOW, sent: NOW, changed: NOW + 60, invalid_day: 1_000_000 });
+  await send(env, post(good), undefined, NOW + 120);
+  assert.deepEqual(times(), { created: NOW, sent: NOW + 120, changed: NOW + 120, invalid_day: 0 });
 });
 
 test('the owner sees that a failed check gets a second look, until a good check, a new registration or a removal', async () => {
