@@ -61,7 +61,7 @@ collections:
       hint: >-
         Your Thing UUID. It is the thing= part of your store path and the id in
         your collection.json.
-        ده الـ UUID بتاع الجهاز، وهتلاقيه في id جوه collection.json.
+        ده الـ UUID بتاع الجهاز، وهتلاقيه بعد thing وعلامة = في عنوان التخزين، وفي id جوه collection.json.
       pattern:
         - '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
         - Type a UUID, like 123e4567-e89b-12d3-a456-426614174000. اكتب UUID بنفس الشكل ده.
@@ -80,7 +80,7 @@ collections:
         # Same rule as schema/entry.schema.json. Change both together.
         pattern:
           - '^https://[A-Za-z0-9.-]+(:[0-9]+)?/([^\s?#@\\<>"]+/)?collection\.json$'
-          - 'Use an https:// address that ends in /collection.json, with no ? # or @ in it. اكتب عنوان https آخره collection.json ومن غير ? أو # أو @ فيه.'
+          - 'Use an https:// address that ends in /collection.json, with no ? # or @ in it. اكتب عنوان https آخره collection.json بعد علامة / ومن غير ? أو # أو @ فيه.'
       - name: contact
         label: Public contact (GitHub username or email)
         label_localized:

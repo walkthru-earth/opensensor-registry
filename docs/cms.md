@@ -249,7 +249,8 @@ cp "$T/package/locales/$L.json" admin/locales/
 LANGUAGE
 ```
 
-A language with no file here shows the English screen and an error message of the CMS.
+A language with no file here shows the English screen and an error message of the CMS. A text
+that the CMS has not translated shows in English.
 
 ### Update the CMS
 
