@@ -46,6 +46,7 @@ Give exactly one of `receipt` and `receipt_hash`.
 | `400 input` | `fields` names the wrong fields, never their values |
 | `403 origin` | Not sent from the form page |
 | `403 challenge` | Turnstile did not accept the token. A token works once, so a repeat needs a new one |
+| `429 slow` | Too many requests from this client. Nothing was read or changed. Wait a minute, then send the same again. The Turnstile token was not used |
 | `409 registered` | This Thing was sent with another receipt, for example from an older phone. Use that receipt, or ask a maintainer, see [Remove without a receipt](#remove-without-a-receipt) |
 | `409 in_review` | It is in review, listed or being removed. Nothing was changed. Read the state with the receipt |
 | `503 full` | The queue takes no more now. Try again in a day or two |
@@ -53,8 +54,9 @@ Give exactly one of `receipt` and `receipt_hash`.
 
 An error is `{"error": "<word>"}`.
 
-The Worker checks the shape and the size first, then Turnstile, and only then it asks the
-database. So every answer about a stored Thing needs a passed Turnstile check.
+The Worker checks the rate limit first, then the `Origin` header, then the shape and the size,
+then Turnstile, and only then it asks the database. So every answer about a stored Thing needs a
+passed Turnstile check.
 
 **A repeat.** While a Thing is `waiting` or `refused`, the same receipt sends it again and all
 values are replaced. In every other state the answer is `409 in_review`. The Worker never
@@ -84,6 +86,10 @@ stores only its hash.
 `GET /v1/registrations/<thing>` and `DELETE /v1/registrations/<thing>`, both with
 `Authorization: Bearer <receipt>`. They need no Turnstile token, so an app can call
 them. A wrong receipt and an unknown Thing both give `404`.
+Both count for the same rate limit as `POST`, and it is checked before the receipt. So both can
+answer `429` with `{"error": "slow"}`. That says nothing about the Thing, and nothing was changed.
+Keep the receipt and the last known state, and wait a minute before the next try. Both can also
+answer `503` with `try again later`.
 `DELETE` gives `202` and the state `removing`, whatever the state was before.
 
 ```json
@@ -408,9 +414,11 @@ This is a description of what is built, not legal advice.
   contact for the publisher [8]. Only the registry maintainers, and Cloudflare that stores it
   for us, can read the contact. The form says the same, and a test compares both. Of the
   maintainers it is those with access to the Cloudflare dashboard of the publisher.
-- **IP addresses.** The Worker reads none, stores none and writes no log of requests.
-  Cloudflare turns Workers Logs on for a new Worker [9], and `wrangler.toml` turns it off
-  here. That does not stop Cloudflare itself. It processes the IP address and other traffic
+- **IP addresses.** The Worker reads the address of the visitor from the header
+  `cf-connecting-ip`, only for the rate limit. It gives the binding `LIMITER` the whole IPv4
+  address, or the first 64 bits of an IPv6 address, and Cloudflare counts with that. The Worker
+  does not store the address, does not send it to Turnstile and writes no log of requests.
+  Cloudflare turns Workers Logs on for a new Worker [9], and `wrangler.toml` turns it off here. That does not stop Cloudflare itself. It processes the IP address and other traffic
   data of each visitor to run its network, under its own policy [8].
 - **Turnstile** uses the IP address, the TLS fingerprint, the browser name and the site to
   tell people from robots. Cloudflare does that for the publisher, and also for itself, to
@@ -437,7 +445,7 @@ This is a description of what is built, not legal advice.
 | --- | --- |
 | Cloudflare is gone or the Worker is down | The form stops and the job `intake-read` fails. The page, the check and all listed Things go on. Delete `INTAKE_URL` to turn the jobs off. The contacts are only in your last backup, which `sqlite3` can read |
 | Someone sends a Thing of another person | A maintainer must look at the host before each merge, see [CONTRIBUTING.md](../CONTRIBUTING.md#for-reviewers-look-at-the-host). A maintainer may delete the row, and the owner then registers |
-| Many requests | The rate limit of step 10 below comes first, then shape and size, and Turnstile before the database. The number of waiting rows has a limit |
+| Many requests | The rate limit of step 10 below comes first, then the origin, shape and size, and Turnstile before the database. The number of waiting rows has a limit |
 | Someone asks if a Thing was sent | Each answer about it needs a passed Turnstile check or the receipt, and no answer has a contact |
 | A link has a `receipt_hash` | The page must tell the person to close it when they did not come from their app. The receipt gives the state and the removal and never the contact |
 | The repository is renamed | The Worker refuses the job. Change `WORKFLOW_REF` in `wrangler.toml` and the policy of the App |
@@ -474,12 +482,10 @@ after "Set up the repository" in the README.
 - [ ] 9. `npm run deploy`. It stops while a placeholder is left. Commit the changed files.
 
 - [ ] 10. **The rate limit must work before the form goes live.** It is the binding `LIMITER` in
-  `wrangler.toml`, 20 requests in 10 seconds for each IP address on every path that starts with
-  `/v1/registrations` [11]. It leaves out `/v1/job`, since the daily job sends many reports in
-  a row. Cloudflare counts in each of its locations on its own and calls the limit approximate.
-  On 2026-12-26 a burst of 80 requests passed whole. With 10 clients sending without a pause the
-  first `429` came after 3.4 seconds, and after that about 6 of 10 requests were refused. So it
-  slows a flood and is no exact count. What protects the data is Turnstile and the receipt. To
+  `wrangler.toml`, 20 requests in 10 seconds for each client on every path that starts with
+  `/v1/registrations`. One IPv4 address counts as one client, and one IPv6 /64 counts as one
+  client. The limit leaves out `/v1/job`, since the daily job sends many reports in a row.
+  Cloudflare counts in each of its locations on its own and calls the limit approximate [11]. To
   test it, send requests with a wrong receipt for about 20 seconds and look for `429`.
 
 **GitHub App.**

@@ -25,7 +25,8 @@ binding = "DB"
 database_name = "opensensor-intake"
 database_id = "35a3c780-0078-4aa4-8c47-4c6aac58902b"
 
-# 20 requests in 10 seconds for each IP address, counted in each Cloudflare location on its own.
+# 20 requests in 10 seconds for each client, counted in each Cloudflare location on its own. One IPv4 address or one
+# IPv6 /64 counts as one client.
 # The namespace is any number no other Worker of the account uses.
 [[ratelimits]]
 name = "LIMITER"

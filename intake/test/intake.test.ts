@@ -556,9 +556,9 @@ test('the owner sees that a failed check gets a second look, until a good check,
   assert.deepEqual((await send(env, own('DELETE', RECEIPT)))[1], { ...waiting, state: 'removing' });
 });
 
-test('the page says when a Thing waits for a second look', async () => {
-  const told = async (answer: object) => {
-    const page: any = openForm('', { fetch: async () => Response.json(answer) });
+test('the page says when a Thing waits for a second look, and when there were too many requests', async () => {
+  const told = async (answer: object, status = 200) => {
+    const page: any = openForm('', { fetch: async () => Response.json(answer, { status }) });
     page('own-thing').value = THING;
     page('own-receipt').value = RECEIPT;
     page('manage').on.submit({ preventDefault: () => {} });
@@ -567,6 +567,7 @@ test('the page says when a Thing waits for a second look', async () => {
   };
   assert.match(await told({ state: 'waiting', second_look: true }), /failed\. It is checked again on another day/);
   assert.match(await told({ state: 'waiting' }), /^Received\. The daily job/);
+  assert.match(await told({ error: 'slow' }, 429), /^Too many requests from your network\. Wait a minute/);
 });
 
 test('the owner follows the state and removes the Thing with the receipt', async () => {
@@ -638,6 +639,44 @@ test('too many requests from one address stop before Turnstile and the database'
   }
   assert.deepEqual(limit.keys, ['192.0.2.7', '192.0.2.7', '192.0.2.7']);
   assert.deepEqual([asked, calls], [[], []]);
+});
+
+test('one IPv4 address or one IPv6 /64 counts as one client, and all with no usable address as one', async () => {
+  for (const [address, key] of [
+    ['192.0.2.7', '192.0.2.7'], ['192.0.2.8', '192.0.2.8'], ['::ffff:192.0.2.7', '192.0.2.7'], ['::FFFF:C000:207', '192.0.2.7'], ['0:0:0:0:0:ffff:192.0.2.7', '192.0.2.7'],
+    ['2001:db8:1:2:3:4:5:6', '2001:db8:1:2::/64'], ['2001:0DB8:0001:0002::9', '2001:db8:1:2::/64'], ['2001:db8:1:3::9', '2001:db8:1:3::/64'],
+    ['2001:db8::1', '2001:db8:0:0::/64'], ['2001:db8:0:0:1::', '2001:db8:0:0::/64'], ['2001:0:0:1::1', '2001:0:0:1::/64'], ['::1', '0:0:0:0::/64'], ['::', '0:0:0:0::/64'],
+    [null, 'none'], ['', 'none'], ['unknown', 'none'], ['1234', 'none'], ['abcd', 'none'], ['1.2', 'none'], ['999.0.2.7', 'none'], ['192.0.2.7, 192.0.2.8', 'none'], ['192.0.2.7:443', 'none'],
+    ['2001:db8:::1', 'none'], ['2001:db8:1:2:3:4:5:6:7', 'none'], ['[2001:db8::1]', 'none'], ['fe80::1%en0', 'none'], ['::1]/x[', 'none'], [':', 'none'], ['.', 'none'], ['x'.repeat(5000), 'none'],
+  ] as [string | null, string][]) {
+    const { env, asked, limit } = setup();
+    limit.success = false;
+    const request = own('GET', RECEIPT);
+    if (address !== null) request.headers.set('cf-connecting-ip', address);
+    assert.deepEqual(await send(env, request), [429, { error: 'slow' }], String(address));
+    assert.deepEqual([limit.keys, asked], [[key], []], String(address));
+  }
+});
+
+test('the IP address goes to the rate limit only', async (t) => {
+  const seen: string[] = [];
+  for (const name of ['log', 'info', 'warn', 'error', 'debug'] as const) t.mock.method(console, name, (...a: unknown[]) => { seen.push(inspect(a)); });
+  const { db, env, limit } = setup();
+  const { calls, fetcher } = net();
+  const from = (request: Request) => { request.headers.set('cf-connecting-ip', '192.0.2.7'); return request; };
+  const broken = { ...env, DB: { prepare: () => { throw new Error('x'); } } } as Env;
+  for (const [request, e] of [[post(good), env], [own('GET', RECEIPT), env], [own('GET', RECEIPT), broken]] as [Request, Env][]) seen.push(inspect(await send(e, from(request), fetcher)));
+  seen.push(inspect(calls, { depth: null }), JSON.stringify(db.prepare('SELECT * FROM registration').all()));
+  assert.deepEqual(limit.keys, Array(3).fill('192.0.2.7'));
+  assert.ok(seen.join().includes('intake failed') && seen.join().includes(THING));
+  assert.ok(!seen.join().includes('192.0.2'));
+});
+
+test('wrangler.toml has the binding that the Worker asks, with the limit that the docs name', () => {
+  const [, block] = /^\[\[ratelimits\]\]\n((?:[^\n[]+\n)+)/m.exec(read('../wrangler.toml'))!;
+  assert.match(block, /^name = "LIMITER"$/m);
+  const [, limit, period] = /^simple = \{ limit = (\d+), period = (\d+) \}$/m.exec(block)!;
+  assert.ok(read('../../docs/intake.md').replace(/\s+/g, ' ').includes(`the binding \`LIMITER\` in \`wrangler.toml\`, ${limit} requests in ${period} seconds for each client`));
 });
 
 test('the rate limit leaves out the daily job', async () => {

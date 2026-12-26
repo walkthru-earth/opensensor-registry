@@ -6,7 +6,8 @@
 //   GET    /v1/job?after=<thing>      the next rows, never with a contact
 //   POST   /v1/job                    { thing, version, state, pull, listed_pull, listed_collection, silent, invalid_day }, what became of one row
 // It never fetches the submitted URL, holds no GitHub credential and logs only fixed words.
-// The order in each route is the rate limit, shape and size, then the proof of a person or of the job, then the database.
+// The order for registrations is the rate limit, for POST the origin, shape and size, then the proof of a person or the
+// receipt, then the database. /v1/job has no rate limit step. It checks the token of the job first.
 import { check, COLLECTION, CONSENT, LIMITS, RECEIPT, UUID } from './check.ts';
 import { MAX_WAITING, WITH_CONTACT } from './config.ts';
 import { isDailyJob, type Keys } from './oidc.ts';
@@ -62,6 +63,18 @@ const readJson = async (request: Request): Promise<unknown> => {
   let at = 0;
   for (const chunk of chunks) { all.set(chunk, at); at += chunk.length; }
   try { return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(all)); } catch { return undefined; }
+};
+
+// Whom the rate limit counts. One IPv4 address counts as one client, and so does one IPv6 /64. The URL parser checks the
+// address and gives each IPv6 address one short form. All requests with no usable address count as one client together.
+const clientOf = (address: string | null) => {
+  if (!address || !/^[\da-f:.]*[:.][\da-f:.]*$/i.test(address)) return 'none';
+  const url = `http://[${address.includes(':') ? address : `::ffff:${address}`}]/`;
+  if (!URL.canParse(url)) return 'none';
+  const [head, tail] = new URL(url).hostname.slice(1, -1).split('::').map((part) => part.split(':').filter(Boolean));
+  const groups = [...head, ...Array(8 - head.length - (tail?.length ?? 0)).fill('0'), ...(tail ?? [])];
+  if (groups.slice(0, 6).join() !== '0,0,0,0,0,ffff') return `${groups.slice(0, 4).join(':')}::/64`;
+  return groups.slice(6).flatMap((group) => [parseInt(group, 16) >> 8, parseInt(group, 16) & 255]).join('.');
 };
 
 const isPerson = async (token: string, env: Env, fetcher: typeof fetch) => {
@@ -161,10 +174,10 @@ export const handle = async (request: Request, env: Env, fetcher: typeof fetch =
   const { pathname } = new URL(request.url);
   const thing = /^\/v1\/registrations\/([^/]+)$/.exec(pathname)?.[1]?.toLowerCase();
   try {
-    // Not for /v1/job, since the daily job sends many reports in a row. Cloudflare sets the address, a client cannot. Without
-    // the binding this throws and the answer is 503, so the form never runs without a limit.
+    // Not for /v1/job, since the daily job sends many reports in a row. Cloudflare sets the address, a client cannot. It goes
+    // to the limit and nowhere else. Without the binding this throws and the answer is 503, so the form never runs without a limit.
     if (pathname.startsWith('/v1/registrations')
-      && !(await env.LIMITER.limit({ key: request.headers.get('cf-connecting-ip') ?? 'none' })).success) return reply(429, { error: 'slow' });
+      && !(await env.LIMITER.limit({ key: clientOf(request.headers.get('cf-connecting-ip')) })).success) return reply(429, { error: 'slow' });
     if (pathname === '/v1/registrations' && request.method === 'POST') return await register(request, env, fetcher, now);
     if (thing && UUID.test(thing) && ['GET', 'DELETE'].includes(request.method)) return await own(request, env, thing, now);
     if (pathname !== '/v1/job' || !['GET', 'POST'].includes(request.method)) return reply(404, { error: 'not found' });

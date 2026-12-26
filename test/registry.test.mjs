@@ -1133,6 +1133,12 @@ test('the form and the schema have the same patterns', { skip: !existsSync(join(
   }
 });
 
+test('the page of the form may talk to GitHub and the sign in Worker of base_url, and to no other host', { skip: !existsSync(join(ROOT, 'admin')) }, () => {
+  const { base_url: worker } = YAML.parse(readFileSync(join(ROOT, 'admin/config.yml'), 'utf8')).backend;
+  const [, allowed] = /connect-src ([^;"]*)/.exec(readFileSync(join(ROOT, 'admin/index.html'), 'utf8'));
+  assert.deepEqual(allowed.trim().split(/\s+/).sort(), ["'self'", 'blob:', 'data:', 'https://api.github.com', new URL(worker).origin].sort());
+});
+
 test('text from outside cannot be a log command or HTML', () => {
   assert.equal(printable('::error::x'), ': :error::x');
   assert.equal(printable('  ::error::x'), '  : :error::x');
