@@ -27,6 +27,7 @@ export const POLICY = {
   'OST-CRL-010': 'warning', // The validator met a value it does not expect, which is a gap in the validator
   'OST-CRL-011': 'warning', // A symbolic link or a special file, only in a local folder
   'OST-CRL-012': 'info', // Older months were left out, as maxMonths asks, or a year Catalog links a name that is no month
+  'OST-NAM-004': 'warning', // Files that start more than one day after the check are not read. The clock of a board can be ahead
   'OST-PQT-015': 'info', // A file names another board template than the Collection, which is right after an update
 };
 const SEVERITIES = ['error', 'warning', 'info'];
@@ -63,9 +64,18 @@ const [MAX_LINES, MAX_TEXT] = [20, 400];
 // OST-CRL-003 and OST-CRL-012 are not here. They name what the check was not asked to read, so all it was asked for can
 // still have been read. OST-CRL-008 with no path or with a folder is about more names than the validator looks at, and none
 // of these is a newest file that it found.
+// OST-NAM-004 names files that start after the check. They are the newest ones by their names and were left out, so it counts
+// also with a listing.
+// With listed false a full listing does not have the document. For a Catalog of the host that is a dead link, and the listing
+// has led to the files without it. tried has the documents of the host whose own read failed. OST-CRL-008 can also name the
+// first of many links that nobody looked at, and there may be File Items among those, so that one counts. A File Item
+// counts too, since it can have come after the listing.
 export const NOT_READ = ['OST-CRL-001', 'OST-CRL-002', 'OST-CRL-008', 'OST-CRL-009', 'OST-CRL-010', 'OST-CRL-011'];
 const BEHIND_MS = 2 * 86_400_000;
-const missed = ({ rule, path, expected, actual }, { thumbnail, listing }) => {
+const triedOf = (findings) => new Set(findings.filter(({ rule, path }) => rule === 'OST-CRL-001' && writerOf(path) === 'host').map(({ path }) => path));
+const missed = ({ rule, path, expected, actual, listed }, { thumbnail, listing, tried }) => {
+  if (rule === 'OST-NAM-004') return true;
+  if (['OST-CRL-001', 'OST-CRL-008'].includes(rule) && listed === false && tried.has(path)) return false;
   if (rule === 'OST-LNK-001') return listing !== true && writerOf(path) === 'board';
   if (rule === 'OST-LNK-005') return !(Date.parse(expected) - Date.parse(actual) <= BEHIND_MS);
   if (rule === 'OST-CRL-008' && writerOf(path) === 'store') return false;
@@ -91,10 +101,11 @@ const keepsMark = ({ rule, path }, writer) => {
 // Whether a check found no data file since a Catalog or the listing that leads to them could not be read, while it says
 // that there is more which it did not look at. That says nothing about the files, so it keeps a mark too. A full listing
 // shows by itself that the months hold no file, and so does a Catalog that was read. Then the host decides nothing.
+// When all files start after the check, nothing that the board wrote in them was read, with a listing too.
 const LEFT_OUT = ['OST-CRL-003', 'OST-CRL-012'];
-const sawNothing = (findings, counts, listing) => listing !== true && counts.data_files === 0
+const sawNothing = (findings, counts, listing) => counts.data_files === 0 && (findings.some(({ rule }) => rule === 'OST-NAM-004') || (listing !== true
   && findings.some(({ rule, path }) => LEFT_OUT.includes(rule) || (rule === 'OST-CRL-008' && path === ''))
-  && findings.some(({ rule, path }) => ['OST-CRL-001', 'OST-CRL-008'].includes(rule) && (path === '' || (HOST.test(path) && path.endsWith('/catalog.json'))));
+  && findings.some(({ rule, path }) => ['OST-CRL-001', 'OST-CRL-008'].includes(rule) && (path === '' || (HOST.test(path) && path.endsWith('/catalog.json'))))));
 
 // How many File Items were read together with their Parquet file. The report does not count these, so there are two ways,
 // and the larger one is taken. In a rare race one counts a pair where there is none. That can only miss or end
@@ -119,11 +130,13 @@ const pairsOf = (findings, counts) => {
 // The report leaves findings out above 1000 of one rule and kind of document, and those count for the entry of that writer.
 // Its kind board is also the one of a finding that is about no document, so such a rule can have no entry of the board.
 export const summaryOf = ({ findings, findings_left_out: more = {}, counts, listing }, RULES, thumbnail) => {
-  // A full listing with no data file. Then only a Catalog of the host names a File Item, and the validator asks for it.
+  // A full listing with no data file, or only with some that start after the check. Then only a Catalog of the host names a
+  // File Item that the validator asks for.
   // Some stores answer 403 for one that its owner deleted, which is no failed read of a document of the board. All other
   // rules stay with the board, such as those on a wrong name or on a File Item that came after the listing.
   const isEmpty = listing === true && findings.some(({ rule }) => rule === 'OST-CRL-009');
   const writerIn = ({ rule, path }) => (isEmpty && ['OST-CRL-001', 'OST-CRL-008'].includes(rule) && path.includes('/day=') ? 'host' : writerOf(path, thumbnail));
+  const tried = triedOf(findings);
   const rules = new Map();
   for (const { rule, severity, path, message } of findings) {
     const writer = writerIn({ rule, path });
@@ -136,7 +149,7 @@ export const summaryOf = ({ findings, findings_left_out: more = {}, counts, list
     for (const [kind, count] of Object.entries(kinds)) (rules.get(`${rule} ${kind}`) ?? [...rules.values()].find((r) => r.rule === rule)).count += count;
   }
   return {
-    rules: [...rules.values()], pairs: pairsOf(findings, counts), complete: counts.data_files > 0 && !findings.some((f) => missed(f, { thumbnail, listing })),
+    rules: [...rules.values()], pairs: pairsOf(findings, counts), complete: counts.data_files > 0 && !findings.some((f) => missed(f, { thumbnail, listing, tried })),
     settled: !sawNothing(findings, counts, listing) && !findings.some((f) => keepsMark(f, writerIn(f))),
   };
 };
