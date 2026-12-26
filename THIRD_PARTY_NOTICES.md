@@ -12,18 +12,18 @@ license.
 | `geojson.org` | [GeoJSON schema](https://github.com/geojson/schema), Copyright (c) 2018 Tim Schaub | [MIT](LICENSES/MIT-geojson-schema.txt) |
 
 The files in `admin/` below are copies of others too. `admin/SHA256SUMS` has the
-SHA-256 of the script, its chunks and the fonts, and the tests and the build fail
+SHA-256 of the script, its chunks, its translations and the fonts, and the tests and the build fail
 when one differs. [docs/cms.md](docs/cms.md) has the hash of the original package.
 
 | Files | Project | Source | License |
 | --- | --- | --- | --- |
-| `sveltia-cms.js`, `chunks/` | [Sveltia CMS](https://github.com/sveltia/sveltia-cms) 5.22.0, Copyright (c) 2026 Kohei Yoshino | <https://registry.npmjs.org/@sveltia/cms/-/cms-5.22.0.tgz> | [MIT](admin/sveltia-cms.LICENSE.txt) |
+| `sveltia-cms.js`, `chunks/`, `locales/` | [Sveltia CMS](https://github.com/sveltia/sveltia-cms) 5.22.0, Copyright (c) 2026 Kohei Yoshino | <https://registry.npmjs.org/@sveltia/cms/-/cms-5.22.0.tgz> | [MIT](admin/sveltia-cms.LICENSE.txt) |
 | `fonts/source-sans-3-*.woff2` | Source Sans 3, Copyright 2010-2022 Adobe, with Reserved Font Name 'Source', Fontsource 5.3.2, Latin | <https://cdn.jsdelivr.net/fontsource/fonts/source-sans-3:vf@5.3.2/latin-wght-normal.woff2> and `latin-wght-italic.woff2` there | [OFL-1.1](admin/fonts/source-sans-3.LICENSE.txt) |
 | `fonts/noto-mono.woff2` | Noto Mono, Fontsource 5.3.1, Latin | <https://cdn.jsdelivr.net/fontsource/fonts/noto-mono@5.3.1/latin-400-normal.woff2> | [OFL-1.1](admin/fonts/noto-mono.LICENSE.txt) |
 | `fonts/material-symbols-outlined.woff2` | Material Symbols Outlined, Copyright 2026 Google LLC, Fontsource 5.3.13, Latin | <https://cdn.jsdelivr.net/fontsource/fonts/material-symbols-outlined:vf@5.3.13/latin-wght-normal.woff2> | [Apache-2.0](admin/fonts/material-symbols-outlined.LICENSE.txt) |
 
 `sveltia-cms.js` was changed in four font addresses only, which now point at
-`fonts/`. The chunks and the fonts are unchanged.
+`fonts/`. The chunks, the translations and the fonts are unchanged.
 
 The script and the chunks of Sveltia CMS hold other projects in minified form. These were
 found in the files by name or by their own notice, with the version from the

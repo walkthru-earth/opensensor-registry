@@ -10,6 +10,7 @@ import { join } from 'node:path';
 import { createServer } from 'node:http';
 import { pathToFileURL } from 'node:url';
 import { after, test } from 'node:test';
+import { runInNewContext } from 'node:vm';
 import { adminErrors, brandErrors } from '../scripts/lib/admin.mjs';
 import YAML from 'yaml';
 import { build } from '../scripts/build.mjs';
@@ -1243,6 +1244,60 @@ test('the page of the form may talk to GitHub and the sign in Worker of base_url
   const { base_url: worker } = YAML.parse(readFileSync(join(ROOT, 'admin/config.yml'), 'utf8')).backend;
   const [, allowed] = /connect-src ([^;"]*)/.exec(readFileSync(join(ROOT, 'admin/index.html'), 'utf8'));
   assert.deepEqual(allowed.trim().split(/\s+/).sort(), ["'self'", 'blob:', 'data:', 'https://api.github.com', new URL(worker).origin].sort());
+});
+
+test('the CMS gets its translations from this site, and no other request changes', { skip: !existsSync(join(ROOT, 'admin')) }, () => {
+  const read = (path) => readFileSync(join(ROOT, 'admin', path), 'utf8');
+  // The address is taken from the CMS itself, so an update of only one of the two files fails here.
+  const cms = read('sveltia-cms.js');
+  const from = [...cms.matchAll(/https:\/\/unpkg\.com\/@sveltia\/cms@([0-9.]+)\/locales(?=`)/g)];
+  assert.equal(from.length, 1);
+  const [[address, version]] = from;
+  const pins = ['locales.js', 'index.html', 'config.yml'].map((path) => /(?:cms@|Sveltia CMS )([0-9]+\.[0-9]+\.[0-9]+)/.exec(read(path))[1]);
+  assert.deepEqual(pins, [version, version, version]);
+
+  const calls = [];
+  const answer = {};
+  const window = { fetch(...args) { calls.push([this, args]); return answer; } };
+  runInNewContext(read('locales.js'), { window });
+  const options = { signal: 'x' };
+  const sent = (...args) => {
+    assert.equal(window.fetch(...args), answer);
+    const [self, passed] = calls.pop();
+    assert.equal(self, window);
+    assert.equal(passed.length, args.length);
+    assert.equal(passed[1], args[1]);
+    return passed[0];
+  };
+  const files = readdirSync(join(ROOT, 'admin/locales'));
+  assert.ok(files.includes('ar.json'));
+  // The names the CMS knows. It never asks for a file with another name.
+  const known = /`(ar,bg,[A-Za-z,-]+)`\.split/.exec(cms)[1].split(',');
+  for (const name of known) assert.equal(sent(`${address}/${name}.json`, options), `locales/${name}.json`);
+  for (const file of files) {
+    assert.ok(known.includes(file.replace(/\.json$/, '')), file);
+    assert.ok(JSON.parse(read(`locales/${file}`)).save, file);
+  }
+  for (const other of [`${address}/ar.json?x`, `${address}/../ar.json`, `${address}/x/ar.json`, `${address}/ar.js`, `x${address}/ar.json`,
+    address.replace(version, '0.0.1') + '/ar.json', `https://unpkg.com/@sveltia/cms@${version}/package.json`, 'https://api.github.com/user',
+    'config.yml', new URL(`${address}/ar.json`), new Request('https://api.github.com/user')]) assert.equal(sent(other, options), other);
+  sent('config.yml');
+
+  // It must run before the CMS, so neither script may wait.
+  const scripts = [...read('index.html').matchAll(/<script\s+([^>]*)>/g)].map(([, attributes]) => attributes);
+  assert.deepEqual(scripts.map((text) => /src="([^"]*)"/.exec(text)[1]), ['locales.js', 'sveltia-cms.js']);
+  for (const text of scripts) assert.doesNotMatch(text, /async|defer|type=/);
+});
+
+test('each field of the form has a label and a hint in Arabic', { skip: !existsSync(join(ROOT, 'admin')) }, () => {
+  const { fields } = YAML.parse(readFileSync(join(ROOT, 'admin/config.yml'), 'utf8')).collections[0];
+  for (const field of fields) {
+    for (const option of ['label', 'hint']) {
+      assert.match(field[`${option}_localized`]?.ar ?? '', /[\u0621-\u064a]/, `${field.name} ${option}`);
+      // Digits are 0 to 9, and there are no vowel marks.
+      assert.doesNotMatch(field[`${option}_localized`].ar, /[\u064b-\u065f\u0660-\u0669\u06f0-\u06f9]/, `${field.name} ${option}`);
+    }
+  }
 });
 
 test('text from outside cannot be a log command or HTML', () => {

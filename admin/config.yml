@@ -40,6 +40,9 @@ media_folder: admin/media
 output:
   omit_empty_optional_fields: true
 
+# A browser set to Arabic gets the Arabic texts below. label_localized and hint_localized exist for fields only,
+# so the slug hint and the pattern messages hold both languages, a sentence for each. The description is English only,
+# since the CMS cuts it after one line.
 collections:
   - name: things
     label: Things
@@ -58,23 +61,30 @@ collections:
       hint: >-
         Your Thing UUID. It is the thing= part of your store path and the id in
         your collection.json.
+        ده الـ UUID بتاع الجهاز، وهتلاقيه بعد thing وعلامة = في عنوان التخزين، وفي id جوه collection.json.
       pattern:
         - '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
-        - Type a UUID, like 123e4567-e89b-12d3-a456-426614174000
+        - Type a UUID, like 123e4567-e89b-12d3-a456-426614174000. اكتب UUID بنفس الشكل ده.
     summary: '{{slug}}'
     fields:
       - name: collection
         label: Collection URL
+        label_localized:
+          ar: عنوان ملف collection.json
         widget: string
         type: url
         maxlength: 1000
         hint: The https:// address of your collection.json.
+        hint_localized:
+          ar: اكتب عنوان ملف collection.json بتاع الجهاز. لازم يبدأ بـ https.
         # Same rule as schema/entry.schema.json. Change both together.
         pattern:
           - '^https://[A-Za-z0-9.-]+(:[0-9]+)?/([^\s?#@\\<>"]+/)?collection\.json$'
-          - 'Use an https:// address that ends in /collection.json, with no ? # or @'
+          - 'Use an https:// address that ends in /collection.json, with no ? # or @ in it. اكتب عنوان https آخره collection.json بعد علامة / ومن غير ? أو # أو @ فيه.'
       - name: contact
         label: Public contact (GitHub username or email)
+        label_localized:
+          ar: وسيلة تواصل علنية (اسم مستخدم GitHub أو إيميل)
         widget: string
         maxlength: 254
         hint: >-
@@ -82,19 +92,29 @@ collections:
           give your own username without the @, the pull request check compares
           it with the author. With an email address, only a maintainer can change
           or remove the entry later.
+        hint_localized:
+          ar: >-
+            دي بتظهر للكل في المستودع وفي سجل git بتاعه. لو داخل بحساب GitHub، اكتب
+            اسم المستخدم بتاعك من غير @ قبله، لأن فحص الـ pull request بيقارنه بصاحب
+            الطلب. لو كتبت إيميل، مسؤولين السجل بس هما اللي يقدروا يعدلوا التسجيل أو
+            يشيلوه بعد كده.
         # Emoji suggestions would be loaded from another host.
         use_emoji_autocomplete: false
         # Same rule as schema/entry.schema.json. Change both together.
         pattern:
           - '^(?:[A-Za-z0-9](?:-?[A-Za-z0-9]){0,38}|[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+)$'
-          - Type a GitHub username without the @, or an email address
+          - Type a GitHub username without the @, or an email address. اكتب اسم مستخدم GitHub من غير @ قبله، أو إيميل.
       - name: notes
         label: Notes
+        label_localized:
+          ar: ملاحظات
         widget: text
         required: false
         maxlength: 280
         hint: Optional, at most 280 characters. This is public.
+        hint_localized:
+          ar: اختياري، 280 حرف بالكتير. الكلام ده بيظهر للكل.
         use_emoji_autocomplete: false
         pattern:
           - '^(?![\s\S]*[^\s@]@[^\s@])[\s\S]*$'
-          - Do not put an email address here
+          - Do not put an email address here. متكتبش إيميل هنا.
