@@ -137,7 +137,7 @@ a:focus-visible, .scroll:focus-visible { outline: 3px solid var(--link); outline
 .links li:last-child a { background: var(--main); border-color: var(--main); color: var(--ink); }
 .scroll { overflow-x: auto; background: var(--card); border: 1px solid var(--line); border-radius: 1rem; }
 table { border-collapse: collapse; width: 100%; }
-th, td { text-align: left; padding: .75rem 1rem; white-space: nowrap; }
+th, td { text-align: start; padding: .75rem 1rem; white-space: nowrap; }
 th { background: var(--head); font-weight: 700; }
 td { border-top: 1px solid var(--line); }
 td:first-child { min-width: 14rem; white-space: normal; overflow-wrap: anywhere; font-weight: 600; }
@@ -146,25 +146,34 @@ td span { display: inline-block; padding: .125rem .75rem; border: 1px solid var(
 .valid { background: #dde79a; border-color: #dde79a; color: var(--ink); }
 .invalid, .unreachable { background: #e79add; border-color: #e79add; color: var(--ink); font-weight: 700; }
 footer { margin-top: 2.5rem; }
-.maker { display: inline-flex; align-items: center; gap: .3rem; margin-left: .3rem; color: #000; font-weight: 700; vertical-align: middle; }
+.maker { display: inline-flex; align-items: center; gap: .3rem; margin-inline-start: .3rem; color: #000; font-weight: 700; vertical-align: middle; }
 @media (prefers-color-scheme: dark) { .maker { color: #fff; } }
 `;
 // The sign in token of admin/ is kept in the browser for this whole origin, so a script on this page could read it.
 // The policy allows no script at all, no other host and only this one style. The font and the pictures are files of this site. All text from outside is escaped too.
 const POLICY = `default-src 'none'; style-src 'sha256-${createHash('sha256').update(STYLE).digest('base64')}'; font-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'`;
-const linkTo = (url, text) => (/^https:\/\//.test(url ?? '') ? `<a href="${escapeHtml(url)}">${escapeHtml(text)}</a>` : escapeHtml(text));
+// Text from outside can run in any direction, so each value stands in a bdi. Ids, cells and dates always run left to right.
+const isolated = (text) => (text ? `<bdi>${escapeHtml(text)}</bdi>` : '');
+const leftToRight = (text) => (text ? `<bdi dir="ltr">${escapeHtml(text)}</bdi>` : '');
+const dayOf = (time) => leftToRight(time?.slice(0, 10));
+const minuteOf = (time) => leftToRight(time?.slice(0, 16).replace('T', ' '));
+// The words of the build itself need no bdi.
+const WORDS = ['valid', 'invalid', 'unreachable', 'unread', 'fixed', 'moving'];
+const wordOf = (text) => (WORDS.includes(text) ? text : isolated(text));
+// html is escaped already.
+const linkTo = (url, html) => (/^https:\/\//.test(url ?? '') ? `<a href="${escapeHtml(url)}">${html}</a>` : html);
 
 // The form needs its sign in. Until the owner says it works, the link goes to the text on how to add a Thing by hand.
 const ADD_BY_HAND = 'https://github.com/walkthru-earth/opensensor-registry/blob/main/CONTRIBUTING.md';
 
 export const renderPage = (index, { form }) => {
   const row = (t) => `<tr>
-<td>${linkTo(t.collection, t.title ?? t.id ?? t.entry)}</td>
-<td><span class="${escapeHtml(t.status)}">${escapeHtml(t.status)}${t.stale ? ', last known data shown' : ''}${isCarried(t, index) ? `, last read ${escapeHtml(t.last_checked.slice(0, 10))}` : ''}</span></td>
-<td>${escapeHtml(t.mobility)}</td>
-<td>${escapeHtml(t.grid_code)}</td>
-<td>${escapeHtml(t.temporal?.[0]?.slice(0, 10))}</td>
-<td>${escapeHtml(t.updated?.slice(0, 16).replace('T', ' '))}</td>
+<td>${linkTo(t.collection, isolated(t.title) || leftToRight(t.id ?? t.entry))}</td>
+<td><span class="${escapeHtml(t.status)}">${wordOf(t.status)}${t.stale ? ', last known data shown' : ''}${isCarried(t, index) ? `, last read ${dayOf(t.last_checked)}` : ''}</span></td>
+<td>${wordOf(t.mobility)}</td>
+<td>${leftToRight(t.grid_code)}</td>
+<td>${dayOf(t.temporal?.[0])}</td>
+<td>${minuteOf(t.updated)}</td>
 </tr>`;
   return `<!DOCTYPE html>
 <html lang="en">
@@ -194,7 +203,7 @@ ${index.things.map(row).join('\n')}
 </tbody>
 </table></div>
 <p>A Thing that fails its check stays in the Catalog for ${GRACE_DAYS} days. Time that ends with a run that had no time to check it does not count.</p>
-<p>Last run ${escapeHtml(index.generated.slice(0, 16).replace('T', ' '))} UTC.</p>
+<p>Last run ${minuteOf(index.generated)} UTC.</p>
 </main>
 <footer>Made by <span class="maker"><img src="brand/walkthru-earth.svg" alt="" width="18" height="22"> walkthru.earth</span></footer>
 </body>

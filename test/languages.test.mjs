@@ -24,7 +24,7 @@ const fill = (text, values = {}) => partsOf(text).map((part, i) => {
 const ENTITIES = { lt: '<', gt: '>', amp: '&', quot: '"', '#39': "'" };
 const blocksOf = (html) => html
   .replace(/<!--[^]*?-->|<style>[^]*?<\/style>/g, '')
-  .replace(/<\/?(?:a|code|strong|span|img|output)\b[^>]*>/g, '')
+  .replace(/<\/?(?:a|bdi|code|strong|span|img|output)\b[^>]*>/g, '')
   .split(/<[^>]*>/)
   .map((text) => text.replace(/&([a-z]+|#39);/g, (_, name) => ENTITIES[name]).replace(/\s+/g, ' ').trim())
   .filter(Boolean);

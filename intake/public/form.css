@@ -36,9 +36,9 @@ output, code { font-family: ui-monospace, monospace; font-size: 0.9375em; overfl
 .check label { margin: 0; }
 #challenge { margin: 1.5rem 0; }
 #manage { margin-top: 2.5rem; }
-#manage button { margin: 0 0.25rem 0.5rem 0; }
+#manage button { margin: 0; margin-block-end: 0.5rem; margin-inline-end: 0.25rem; }
 #message { font-weight: 700; scroll-margin: 1rem; }
 footer { margin-top: 2.5rem; }
-.maker { display: inline-flex; align-items: center; gap: 0.3rem; margin-left: 0.3rem; color: #000; font-weight: 700; vertical-align: middle; }
+.maker { display: inline-flex; align-items: center; gap: 0.3rem; margin-inline-start: 0.3rem; color: #000; font-weight: 700; vertical-align: middle; }
 @media (prefers-color-scheme: dark) { .maker { color: #fff; } }
 [hidden] { display: none; }
