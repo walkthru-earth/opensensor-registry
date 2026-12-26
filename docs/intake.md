@@ -142,6 +142,12 @@ on `main` and with the pull requests of the job. A `waiting` or `refused` row wh
 request was merged becomes `listed`, or `outdated` when the owner has sent other values since,
 and a `refused` one that is open again becomes `review`.
 
+**One case this cannot see.** The owner sends other notes while the job opens a pull request, the
+answer of GitHub or of the Worker is lost, and a maintainer merges before the next run. The row
+becomes `listed` and not `outdated`, and `main` has the older notes. The job reads it like notes
+that a maintainer changed before the merge, since neither the row nor the pull request says for
+sure who wrote them. The owner can remove the Thing and send it again.
+
 `listed` and `refused` show up with the daily run after the decision. The state has no
 reason for `refused`. The person can run the check in the
 [README](../README.md#what-the-check-looks-at).
@@ -224,8 +230,11 @@ that a hostile Collection is never read where something can sign in.
   knows one key on each line, with a plain or quoted value and comments. Any other form makes
   the row wait and changes nothing, and the log says so. A folder in the place of the file does
   the same. This is about the entry only. A waiting row still ends when the check of its
-  Collection fails on two days or its store is silent on 14 days. To let the row go on, write the entry in the simple form. When the merged pull
-  request itself had the other form, remove the entry by hand.
+  Collection fails on two days or its store is silent on 14 days. One row does not end that way.
+  When a pull request of the row was merged and the job cannot read the entry on `main`, or the
+  one that pull request put there, the row stays `waiting`. To let a row go on, write the entry
+  in the simple form. When the merged pull request itself had the other form, remove the entry
+  by hand.
 - When `intake-check` fails, or its result is missing or broken, new Things wait for the next run.
   Removals go on.
 - The jobs hand files over as artifacts, and anyone can read those of a public repository [4].

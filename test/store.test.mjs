@@ -762,6 +762,8 @@ test('each reason for a check that is not complete keeps a mark or does not', ()
     'OST-LNK-001': [], 'OST-LNK-005': [],
   })) assert.deepEqual(all.filter((path) => !settled(rule, path)), keeps, rule);
   assert.equal(settled('OST-LNK-001', 'collection.json'), false);
+  // Only the Collection of the Thing, not every path that ends like it.
+  assert.equal(settled('OST-LNK-001', `${MONTH}/day=23/collection.json`), true);
 });
 
 test('a new invalid takes the place of unreachable', async () => {
@@ -879,9 +881,21 @@ globalThis.fetch = async (...args) => { const answer = await stores(...args); cl
   assert.match(built.stdout, /^valid things\//m);
   assert.match(built.stdout, /^1 Things, 1 linked/m);
   // The end of the run stops the check after two seconds. It fails when no data file was read by then, and passes otherwise.
+  // Here the clock stands still until the check of the store starts, so a busy machine cannot use those seconds up before.
+  const held = `
+import fs from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
+const real = Date.now;
+let [clock, asked, since] = [real(), false, undefined];
+Date.now = () => (since === undefined ? clock : clock + real() - since);
+const stores = globalThis.fetch;
+globalThis.fetch = async (...args) => { const answer = await stores(...args); if (!asked) clock += 598_000; asked = true; return answer; };
+const make = fs.mkdtempSync;
+fs.mkdtempSync = (prefix, ...more) => { if (asked && prefix.endsWith('opensensor-store-')) since ??= real(); return make(prefix, ...more); };
+syncBuiltinESMExports();`;
   for (const [files, wanted] of [[0, 1], [1, 0]]) {
     const cut = code.replace('return { findings', 'await new Promise((done) => { setTimeout(done, options.limits.totalMs); }); return { findings').replace('data_files: 0', `data_files: ${files}`);
-    const { status, stdout, stderr } = repository(cut, late.replace('660_000', '598_000')).run('validate.mjs');
+    const { status, stdout, stderr } = repository(cut, held).run('validate.mjs');
     assert.equal(status, wanted, stderr);
     assert.match(stdout, wanted ? /^unchecked /m : /^valid .*\n {2}warning, the store was not checked in full$/m);
   }
