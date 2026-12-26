@@ -1,0 +1,125 @@
+# Languages
+
+The texts of the network page and of the intake form are in `intake/public/lang/`, one file for
+each language. A new language is one new file and no code. Both pages are in English until
+they read these files.
+
+| File | What |
+| --- | --- |
+| `en.json` | The English texts. All other languages follow it |
+| `ar-EG.json` | Egyptian Arabic |
+| `index.json` | The languages the form may use. `npm run deploy` writes it, and git ignores it |
+
+## Add a language
+
+1. Find the tag of the language, such as `fr`, `sw` or `pt-BR`. The file name is the tag,
+   so `intake/public/lang/fr.json`.
+2. Copy this start and change the tag, the name and the direction. The name is what its
+   speakers call it. `dir` is `ltr` for left to right and `rtl` for right to left.
+
+   ```json
+   {
+     "tag": "fr",
+     "name": "Français",
+     "dir": "ltr",
+     "form": {
+       "send": { "en": "Send", "text": "Envoyer" }
+     }
+   }
+   ```
+3. Add more texts from `en.json`, in the groups `shared`, `network` and `form`. Copy the
+   English into `en` with no change and write yours in `text`.
+4. Leave out what you do not know. That text is then in English. Half a language is fine.
+5. Leave out the group `consent`, or read [The consent text](#the-consent-text) first.
+
+Then open an issue or a pull request, see [Who does what](#who-does-what).
+
+## Write a text
+
+- Write how people speak, short and plain. Address one person.
+- **Keep each `{name}` as it is.** The page puts something in its place, and you may move
+  it to where your language needs it. The table below says what each one is.
+- Keep the numbers, with the digits 0 to 9.
+- Keep technical names in Latin letters, such as STAC, GitHub, Cloudflare and `collection.json`.
+- Write no HTML and no address. The characters `<`, `>`, `&` and `@` are not allowed.
+- A Thing is the device, a sensor is a part of it. Use one word for each and keep to it.
+- Egyptian Arabic uses the words of the e-paper screens, الجهاز for a Thing, الحساس for a
+  sensor, السجل for the registry and الشبكة for the network.
+
+| Placeholder | What the page puts there |
+| --- | --- |
+| `{maker}`, `{publisher}` | The name of who made the page, or who is responsible for the data |
+| `{email}` | The address for a removal |
+| `{licence}` | A link with the text CC BY 4.0 |
+| `{registry_link}` | A link with the text `registry_link` of the same group |
+| `{status}` | The word for the status, such as `status_invalid`. In `status_carried` it can be the whole text `status_stale` |
+| `{date}`, `{time}` | A day like 2026-12-27, or a time like 2026-12-27 14:05 UTC |
+| `{days}` | A number of days, now 30. Write the word for days as it is after 30 |
+| `{id}`, `{example}` | The word `id` as code, and an example of a Thing id |
+| `{path}` | The end of a Collection address, as code |
+| `{at}` | The at sign |
+| `{host}`, `{start}` | A host name, and the first characters of a receipt |
+
+## What is checked
+
+`npm test` and `npm run deploy` read all files. A message names the file and the key.
+
+| Fault | English | Arabic | Other languages |
+| --- | --- | --- | --- |
+| A text is missing | Error, the pages have it | Error | Warning, that text is in English |
+| `en` is not the English text of today | | Error | Warning, that text is in English |
+| The same in the consent text | | Error | Missing is a warning, old is an error |
+| Unknown key, or a key that stands twice | Error | Error | Error |
+| A placeholder or a number was changed | | Error | Error |
+| HTML, an address, or a hidden character that can turn text around | Error | Error | Error |
+| More than twice the length of the English and 40 characters | | Error | Error |
+| Wrong tag or direction, or no name | Error | Error | Error |
+
+The joiners ZWJ and ZWNJ and the marks LRM and RLM are allowed, since some languages need them.
+The tests print how complete each language is. They cannot tell if a text is right. A person must.
+
+## The consent text
+
+The group `consent` says what happens to the data of a person, and the person agrees to it.
+So it is all or nothing.
+
+- It must say exactly what the English says, with nothing softened, added or left out.
+- `version` is the English version, a dash and the tag, such as `2026-12-25-fr`.
+- `approved` is `false` in a new file. **Only the owner of the registry approves it**, after a
+  native speaker who did not write it has read it. Then it becomes `true`.
+- Until then the whole form is in English for that language, never a mix. The network page
+  does not need it and uses the language.
+- After an approval each change needs a new version, `-2` at the end and then `-3`, and a new
+  approval.
+- When the English changes, it gets a new date, and each translation must follow in the same
+  pull request. Take the whole group out of a language nobody can update.
+
+The test `Arabic is not used by the form before a person approves its consent text` changes
+with the approval of the Arabic. The Worker accepts only the English version now, so it must
+learn a new version before that version is in the form.
+
+## Who does what
+
+- **You are not a maintainer.** Open an issue with your texts, or a pull request from your fork.
+  The check `Entries` fails on that pull request, because it allows only files in `things/` from
+  people who are not maintainers. The tests do not run for a fork. Both are on purpose and not your fault.
+- **A maintainer** reads the file, puts it on a branch of this repository and opens the pull
+  request from there, with you as the author of the commit. The tests run then.
+- **A native speaker other than the author** reads the texts before the merge. Name that
+  person in the pull request. A text from a machine needs this even more.
+
+## For developers
+
+- `readLanguages()` in `scripts/lib/languages.mjs` reads and checks all files. It gives a list with
+  English first, and each language has its texts with English where one is missing. `missing` names
+  those, so that a page can mark them as English. It throws when a file is wrong.
+- `formReady` says if the form may use a language, and `formList()` gives the list for `index.json`.
+- `partsOf(text)` splits a text at its placeholders, so that a page can put an element between two
+  pieces of text. Never put a text in HTML without `escapeHtml`.
+- **One folder for both pages.** The Worker serves only `intake/public/`, and the build of the
+  network page can read any folder. So the files are there, and nobody copies anything.
+- `intake/ready.mjs` runs in `npm run deploy`. It checks the files and writes `index.json`.
+- A browser gets a file as it is in git. So the form must take `text` only when `en` is still the
+  English text, and `en.json` for all others.
+- Show an address, an id, a path and a receipt from left to right and apart from the text around it, with
+  `dir="ltr"` on a `bdi` or `code` element. The font for Arabic is in [brand.md](brand.md#the-font-for-arabic).

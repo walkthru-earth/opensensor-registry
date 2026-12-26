@@ -42,6 +42,11 @@ say so in the issue.
 The check needs the Collection online. If it failed because the store was down,
 ask a maintainer to run it again.
 
+## A language
+
+The texts of the network page and of the intake form can be in your language with one file and no
+code. [docs/languages.md](docs/languages.md) says how.
+
 ## Code
 
 ```sh

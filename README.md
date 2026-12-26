@@ -529,5 +529,5 @@ where they are part of a page or an icon here. All rights to them are reserved. 
 or replace them in a copy that is not ours. You may still use the names to say where the
 work comes from, as the license asks. [brand/README.md](brand/README.md) lists the files.
 
-The font Quicksand in `brand/` and `intake/public/brand/` is the work of others and stays under the
-[SIL Open Font License 1.1](brand/quicksand.LICENSE.txt).
+The fonts [Quicksand](brand/quicksand.LICENSE.txt) and [Cairo](brand/cairo.LICENSE.txt) in `brand/` and
+`intake/public/brand/` are the work of others and stay under the SIL Open Font License 1.1.

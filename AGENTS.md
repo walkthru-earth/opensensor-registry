@@ -15,6 +15,7 @@ builds a network Catalog. Read [README.md](README.md) first.
 | `scripts/store-catalog.mjs`, `scripts/store-upload.mjs` | Plan and upload the root, year and month Catalogs of one store, [docs/store-catalogs.md](docs/store-catalogs.md) |
 | `admin/` | The Sveltia CMS form, [docs/cms.md](docs/cms.md) |
 | `brand/` | The logo, icons and font of the page and the form, [docs/brand.md](docs/brand.md). `intake/public/` has copies, so change both |
+| `intake/public/lang/` | The texts of the network page and the intake form, one file for each language, read by `scripts/lib/languages.mjs`, [docs/languages.md](docs/languages.md) |
 | `intake/` | The Cloudflare Worker with the form for people who do not use GitHub, [docs/intake.md](docs/intake.md). TypeScript, with its own lock file |
 | `scripts/intake.mjs`, `scripts/lib/intake.mjs`, `scripts/lib/intake-check.mjs`, `scripts/lib/entry-reader.mjs` | The intake jobs in `daily.yml` |
 | `test/`, `intake/test/` | All tests, `npm test` |
@@ -108,7 +109,7 @@ Rules that hold in every repo.
 - The intake Worker holds no GitHub credential and never fetches a submitted address.
   Its rules in `intake/src/check.ts` follow `schema/entry.schema.json`, and tests compare
   them and `intake/registration.schema.json`. A new consent text needs a new version in
-  that file and in the page.
+  that file, in the page and in each file of `intake/public/lang/`, and the owner approves it.
 - For this flow say "register a Thing". Never say account or sign up, both app stores
   treat that in a special way.
 - An email address may stand only in `contact` of an entry. Never print a contact on

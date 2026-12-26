@@ -112,18 +112,24 @@ test('the look of the form is a copy of brand/, and a deploy stops without it', 
   const root = fileURLToPath(new URL('../../', import.meta.url));
   const scratch = mkdtempSync(join(tmpdir(), 'intake-look-'));
   try {
-    for (const path of ['brand', 'intake/public', 'intake/ready.mjs', 'intake/wrangler.toml']) cpSync(join(root, path), join(scratch, path), { recursive: true });
+    for (const path of ['brand', 'scripts/lib', 'intake/public', 'intake/ready.mjs', 'intake/wrangler.toml']) cpSync(join(root, path), join(scratch, path), { recursive: true });
     const at = (path: string) => join(scratch, 'intake/public', path);
     const errors = () => spawnSync(process.execPath, [join(scratch, 'intake/ready.mjs')], { encoding: 'utf8' });
     assert.deepEqual([errors().status, errors().stderr], [0, '']);
+    // It wrote the list of languages the form may use.
+    assert.deepEqual(JSON.parse(readFileSync(at('lang/index.json'), 'utf8'))[0], { tag: 'en', name: 'English', dir: 'ltr' });
+    rmSync(at('lang/index.json'));
+    writeFileSync(at('lang/fr.json'), '{');
+    writeFileSync(at('lang/notes.txt'), 'x');
     writeFileSync(at('brand/logo.webp'), 'x');
     writeFileSync(at('brand/notes.txt'), 'x');
     rmSync(at('brand/quicksand.woff2'));
     rmSync(at('favicon.ico'));
     const { status, stderr } = errors();
     assert.equal(status, 1);
-    assert.deepEqual(stderr.trim().split('\n').sort(), ['public/brand/logo.webp is not the file in brand/', 'public/brand/notes.txt is not a file of the form',
-      'public/brand/quicksand.woff2 is missing', 'public/favicon.ico is missing']);
+    assert.deepEqual(stderr.trim().split('\n').sort().map((line) => line.replace(/JSON, .*/, 'JSON')), ['public/brand/logo.webp is not the file in brand/', 'public/brand/notes.txt is not a file of the form',
+      'public/brand/quicksand.woff2 is missing', 'public/favicon.ico is missing', 'public/lang/fr.json is not JSON', 'public/lang/notes.txt is not a file of the form']);
+    assert.equal(existsSync(at('lang/index.json')), false);
   } finally {
     rmSync(scratch, { recursive: true });
   }
