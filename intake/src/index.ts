@@ -68,7 +68,8 @@ const readJson = async (request: Request): Promise<unknown> => {
 // Whom the rate limit counts. One IPv4 address counts as one client, and so does one IPv6 /64. The URL parser checks the
 // address and gives each IPv6 address one short form. All requests with no usable address count as one client together.
 const clientOf = (address: string | null) => {
-  if (!address || !/^[\da-f:.]*[:.][\da-f:.]*$/i.test(address)) return 'none';
+  // The longest address has 45 characters. The cap keeps the work small.
+  if (!address || address.length > 45 || !/^[\da-f:.]*[:.][\da-f:.]*$/i.test(address)) return 'none';
   const url = `http://[${address.includes(':') ? address : `::ffff:${address}`}]/`;
   if (!URL.canParse(url)) return 'none';
   const [head, tail] = new URL(url).hostname.slice(1, -1).split('::').map((part) => part.split(':').filter(Boolean));

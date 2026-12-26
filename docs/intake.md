@@ -418,8 +418,9 @@ This is a description of what is built, not legal advice.
   `cf-connecting-ip`, only for the rate limit. It gives the binding `LIMITER` the whole IPv4
   address, or the first 64 bits of an IPv6 address, and Cloudflare counts with that. The Worker
   does not store the address, does not send it to Turnstile and writes no log of requests.
-  Cloudflare turns Workers Logs on for a new Worker [9], and `wrangler.toml` turns it off here. That does not stop Cloudflare itself. It processes the IP address and other traffic
-  data of each visitor to run its network, under its own policy [8].
+  Cloudflare turns Workers Logs on for a new Worker [9], and `wrangler.toml` turns it off here.
+  That does not stop Cloudflare itself. It processes the IP address and other traffic data of
+  each visitor to run its network, under its own policy [8].
 - **Turnstile** uses the IP address, the TLS fingerprint, the browser name and the site to
   tell people from robots. Cloudflare does that for the publisher, and also for itself, to
   make Turnstile better [10].

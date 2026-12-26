@@ -644,6 +644,7 @@ test('too many requests from one address stop before Turnstile and the database'
 test('one IPv4 address or one IPv6 /64 counts as one client, and all with no usable address as one', async () => {
   for (const [address, key] of [
     ['192.0.2.7', '192.0.2.7'], ['192.0.2.8', '192.0.2.8'], ['::ffff:192.0.2.7', '192.0.2.7'], ['::FFFF:C000:207', '192.0.2.7'], ['0:0:0:0:0:ffff:192.0.2.7', '192.0.2.7'],
+    ['0000:0000:0000:0000:0000:ffff:192.168.100.200', '192.168.100.200'], ['2001:db8:1:2:3:ffff:c000:207', '2001:db8:1:2::/64'],
     ['2001:db8:1:2:3:4:5:6', '2001:db8:1:2::/64'], ['2001:0DB8:0001:0002::9', '2001:db8:1:2::/64'], ['2001:db8:1:3::9', '2001:db8:1:3::/64'],
     ['2001:db8::1', '2001:db8:0:0::/64'], ['2001:db8:0:0:1::', '2001:db8:0:0::/64'], ['2001:0:0:1::1', '2001:0:0:1::/64'], ['::1', '0:0:0:0::/64'], ['::', '0:0:0:0::/64'],
     [null, 'none'], ['', 'none'], ['unknown', 'none'], ['1234', 'none'], ['abcd', 'none'], ['1.2', 'none'], ['999.0.2.7', 'none'], ['192.0.2.7, 192.0.2.8', 'none'], ['192.0.2.7:443', 'none'],
@@ -656,6 +657,18 @@ test('one IPv4 address or one IPv6 /64 counts as one client, and all with no usa
     assert.deepEqual(await send(env, request), [429, { error: 'slow' }], String(address));
     assert.deepEqual([limit.keys, asked], [[key], []], String(address));
   }
+});
+
+test('an address of more than 45 characters gets the shared key before any pattern runs', async (t) => {
+  const { env, limit } = setup();
+  const pattern = t.mock.method(RegExp.prototype, 'test');
+  for (const address of ['1'.repeat(45), `${'1:'.repeat(22)}11`]) {
+    const request = own('GET', RECEIPT);
+    request.headers.set('cf-connecting-ip', address);
+    await send(env, request);
+    assert.equal(pattern.mock.calls.some((call) => call.arguments[0] === address), address.length <= 45, `${address.length} characters`);
+  }
+  assert.deepEqual(limit.keys, ['none', 'none']);
 });
 
 test('the IP address goes to the rate limit only', async (t) => {
