@@ -204,9 +204,11 @@ The font licences.
   Apache 2.0, because that is what Google, who makes the symbols, states in the
   README of its repository.
 
-The name, logo, colors and Quicksand font of the form are ours. They are in `config.yml`,
-`index.html` and the folder `brand/`, see [brand.md](brand.md). An update of the CMS does not
-replace them, but look at the sign in page and the form in light and dark mode after it.
+The name, logo and colors of the form are ours. Its font Quicksand is the work of others
+under the [SIL Open Font License 1.1](../brand/quicksand.LICENSE.txt). They are in
+`config.yml`, `index.html` and the folder `brand/`, see [brand.md](brand.md). An update of
+the CMS does not replace them, but look at the sign in page and the form in light and dark
+mode after it.
 
 To check the copy, run `shasum -a 256 -c SHA256SUMS` inside `admin/`.
 

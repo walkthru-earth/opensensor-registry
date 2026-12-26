@@ -5,14 +5,20 @@ The network page and the form in `admin/` are one site and share the files in `b
 `/favicon.ico` too, since browsers ask for that address on their own. The build and the
 tests fail when a file differs from `brand/SHA256SUMS`.
 
+The form in `intake/` is on another host and loads nothing from the site. So
+`intake/public/` has a copy of the files it needs, unchanged, with `favicon.ico` at the top.
+`intake/ready.mjs` lists them. The tests and `npm run deploy` stop when one is missing or
+differs from `brand/`, or when `intake/public/` has any other file. After a change in
+`brand/`, copy the file there too.
+
 | File in `brand/` | Where it shows |
 | --- | --- |
 | `logo.png` | 320 px. The form, on the sign in page, in its header and as its tab icon |
-| `logo.webp` | 128 px. The header of the network page |
-| `favicon.png` | 48 px. The tab icon of the network page, and of the form until it has read its config |
+| `logo.webp` | 128 px. The header of the network page and of the intake form |
+| `favicon.png` | 48 px. The tab icon of the network page and of the intake form, and of the form in `admin/` until it has read its config |
 | `favicon.ico` | 16 and 32 px. For pages with no icon of their own, such as `index.json` |
 | `apple-touch-icon.png` | 180 px with square corners, a phone rounds them |
-| `walkthru-earth.svg` | The mark of the maker, small, in the footer of the network page |
+| `walkthru-earth.svg` | The mark of the maker, small, in the footer of the network page and of the intake form |
 | `quicksand.woff2` | The font, Latin only, with its licence beside it |
 | `README.md` | Says that the open licence of this repository does not cover the names and logos |
 
@@ -34,9 +40,9 @@ tests fail when a file differs from `brand/SHA256SUMS`.
 | Paper | `#F4FAFF` | Cards on light, text on dark |
 | Night | `#121212` | Page on dark |
 | Lime | `#DDE79A` | A Thing that is valid |
-| Orchid | `#E79ADD` | A Thing that is invalid or unreachable |
+| Orchid | `#E79ADD` | A Thing that is invalid or unreachable, and errors on the intake form |
 
-## The form
+## The form in admin
 
 Sveltia CMS has the options `app_title`, `logo` and `theme`, and `admin/config.yml` uses
 only those. `admin/index.html` loads the font. The script is not changed.
