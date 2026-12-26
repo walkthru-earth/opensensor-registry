@@ -9,8 +9,18 @@
     />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="robots" content="noindex" />
-    <title>OpenSensor registry</title>
-    <link rel="icon" href="data:," />
+    <title>OpenSensor.Space registry</title>
+    <!-- The font and the pictures of the network page. The CMS takes the name, logo and colors from config.yml. -->
+    <link rel="icon" type="image/png" href="../brand/favicon.png" />
+    <style>
+      @font-face {
+        font-family: Quicksand;
+        src: url(../brand/quicksand.woff2) format('woff2');
+        /* The CMS asks for 400. The nearest weight given here is 500, the body weight of the brand. */
+        font-weight: 500 700;
+        font-display: swap;
+      }
+    </style>
   </head>
   <body>
     <!-- Sveltia CMS 5.22.0, a local copy. To update it, see docs/cms.md. -->

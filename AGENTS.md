@@ -14,6 +14,7 @@ builds a network Catalog. Read [README.md](README.md) first.
 | `scripts/lib/` | `entry` reads files, `fetch` reads URLs, `collection` checks a Thing, `document` has the checks that run in a thread with a time limit, `facts` takes the shown values out of it, `network` makes the output, `store` runs the validator and has the table of what its rules do here, `spec` loads the pins, `text` escapes, `history` carries the last index over, `ownership` says who may change an entry, `admin` checks the copy of the form |
 | `scripts/store-catalog.mjs`, `scripts/store-upload.mjs` | Plan and upload the root, year and month Catalogs of one store, [docs/store-catalogs.md](docs/store-catalogs.md) |
 | `admin/` | The Sveltia CMS form, [docs/cms.md](docs/cms.md) |
+| `brand/` | The logo, icons and font of the page and the form, [docs/brand.md](docs/brand.md) |
 | `intake/` | The Cloudflare Worker with the form for people who do not use GitHub, [docs/intake.md](docs/intake.md). TypeScript, with its own lock file |
 | `scripts/intake.mjs`, `scripts/lib/intake.mjs`, `scripts/lib/intake-check.mjs`, `scripts/lib/entry-reader.mjs` | The intake jobs in `daily.yml` |
 | `test/`, `intake/test/` | All tests, `npm test` |

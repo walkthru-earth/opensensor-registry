@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import { createServer } from 'node:http';
 import { pathToFileURL } from 'node:url';
 import { after, test } from 'node:test';
-import { adminErrors } from '../scripts/lib/admin.mjs';
+import { adminErrors, brandErrors } from '../scripts/lib/admin.mjs';
 import YAML from 'yaml';
 import { build } from '../scripts/build.mjs';
 import { CHECK_LIMITS, checkThing, checkThings, sizeError, stacErrors } from '../scripts/lib/collection.mjs';
@@ -195,6 +195,8 @@ test('the build links valid Things and marks the others', async () => {
   await make();
   const read = (name) => readFileSync(join(out, name), 'utf8');
   const catalog = JSON.parse(read('catalog.json'));
+  assert.equal(catalog.title, 'OpenSensor.Space network');
+  assert.match(read('index.html'), /<title>OpenSensor\.Space network<\/title>[^]*<h1>OpenSensor\.Space network<\/h1>/);
   const children = catalog.links.filter((l) => l.rel === 'child');
   assert.deepEqual(children.map((l) => [l.href, l.title]).sort(), [[urlOf(FIXED), title], [urlOf(MOVING), 'Cairo bike sensor']]);
   const index = JSON.parse(read('index.json'));
@@ -208,9 +210,9 @@ test('the build links valid Things and marks the others', async () => {
   assert.doesNotMatch(read('index.html'), /<script/);
   assert.doesNotMatch(read('README.md'), /[^\\]<script/);
   assert.equal(read('admin/index.html'), 'cms');
-  const first = readdirSync(out).filter((n) => n !== 'admin').map(read);
+  const first = readdirSync(out).filter((n) => !['admin', 'brand'].includes(n)).map(read);
   await make();
-  assert.deepEqual(readdirSync(out).filter((n) => n !== 'admin').map(read), first);
+  assert.deepEqual(readdirSync(out).filter((n) => !['admin', 'brand'].includes(n)).map(read), first);
 });
 
 test('the cell of the index is the one the File Items name', async () => {
@@ -361,7 +363,7 @@ test('the policy of the page allows its one style, no script and no other host',
   const policy = /Content-Security-Policy" content="([^"]*)"/.exec(html)[1];
   const style = /<style>([^]*?)<\/style>/.exec(html)[1];
   const hash = createHash('sha256').update(style).digest('base64');
-  assert.equal(policy, `default-src 'none'; style-src 'sha256-${hash}'; base-uri 'none'; form-action 'none'`);
+  assert.equal(policy, `default-src 'none'; style-src 'sha256-${hash}'; font-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'`);
 });
 
 // Shapes a document can take after its owner changes it, with no pull request. No schema is trusted to stop them.
@@ -828,7 +830,7 @@ test('a new Thing that was not read is in the index as unread, not in the Catalo
   assert.deepEqual(late.index.things[1], { id: MOVING, entry: `things/${MOVING}.yaml`, collection: urlOf(MOVING), status: 'unread', errors: [], warnings: [],
     last_checked: null, invalid_since: null, unreachable_since: null, store_checked: null, unread_ms: 0, stale: false,
     store_mark: null, store_waiting_since: null, ...none });
-  assert.match(renderPage(late.index, {}), /<td class="unread">unread<\/td>/);
+  assert.match(renderPage(late.index, {}), /<td><span class="unread">unread<\/span><\/td>/);
   // A second run without time changes nothing, and it is still first.
   const again = await runOf([FIXED, MOVING], day(2), late.text, noTime);
   assert.deepEqual(again.index.things, late.index.things);
@@ -1119,6 +1121,41 @@ test('the copy of the form is the one SHA256SUMS names', { skip: !existsSync(joi
   for (const path of readdirSync(admin, { recursive: true, withFileTypes: true }).filter((e) => e.isFile()).map((e) => join(e.parentPath, e.name).slice(admin.length + 1))) {
     assert.ok(readFileSync(join(out, 'admin', path)).equals(readFileSync(join(admin, path))), path);
   }
+});
+
+test('the logo, icons and font are on the site and come from it', { skip: !existsSync(join(ROOT, 'admin')) }, async () => {
+  assert.deepEqual(brandErrors(join(ROOT, 'brand')), []);
+  const copy = join(scratch, 'brand');
+  cpSync(join(ROOT, 'brand'), copy, { recursive: true });
+  writeFileSync(join(copy, 'logo.png'), 'x');
+  rmSync(join(copy, 'favicon.ico'));
+  assert.deepEqual(brandErrors(copy), ['brand/logo.png is not the file SHA256SUMS names', 'brand/favicon.ico is in SHA256SUMS and missing']);
+  // The build stops on it too, and writes no site.
+  const refused = join(scratch, 'refused-brand');
+  await assert.rejects(build({ things: folder(), out: refused, admin: join(scratch, 'none'), brand: copy, now: day(0) }), /brand\/logo\.png is not the file/);
+  assert.equal(existsSync(refused), false);
+
+  const out = join(scratch, 'with-brand');
+  await build({ things: folder(), out, admin: join(ROOT, 'admin'), now: day(0) });
+  const read = (path) => readFileSync(join(out, path));
+  // Each address that a page names is a file of the site, of the type its name says.
+  const starts = { png: '89504e470d0a1a0a', ico: '00000100', webp: '52494646', woff2: '774f4632', svg: Buffer.from('<svg ').toString('hex') };
+  const config = YAML.parse(read('admin/config.yml').toString());
+  const used = ['/favicon.ico', config.logo.src];
+  for (const [page, base] of [['index.html', '/'], ['admin/index.html', '/admin/']]) {
+    const html = read(page).toString();
+    const named = [...html.matchAll(/<(?:img|link)[^>]* (?:src|href)="([^"]*)"|url\(([^)]*)\)/g)].map((m) => m[1] ?? m[2]);
+    assert.ok(named.some((path) => path.endsWith('brand/favicon.png')) && named.some((path) => path.endsWith('brand/quicksand.woff2')), page);
+    for (const path of named) {
+      assert.doesNotMatch(path, /^[a-z]+:|^\/\//i);
+      used.push(new URL(path, `https://site.example${base}`).pathname);
+    }
+  }
+  for (const path of used) assert.ok(read(path).toString('hex').startsWith(starts[path.split('.').at(-1)]), path);
+  assert.doesNotMatch(read('brand/walkthru-earth.svg').toString().replace('xmlns="http://www.w3.org/2000/svg"', ''), /<script|href|url\(|:\/\/| on[a-z]+=/i);
+  // The names the CMS 5.22.0 knows. It ignores any other, and the form would lose its look with no error here.
+  assert.deepEqual([Object.keys(config.logo), Object.keys(config.theme), Object.keys(config.theme.colors), Object.keys(config.theme.fonts)],
+    [['src'], ['colors', 'fonts', 'border_radius'], ['accent', 'neutral'], ['body']]);
 });
 
 test('the form and the schema have the same patterns', { skip: !existsSync(join(ROOT, 'admin')) }, () => {

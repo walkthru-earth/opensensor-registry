@@ -204,6 +204,10 @@ The font licences.
   Apache 2.0, because that is what Google, who makes the symbols, states in the
   README of its repository.
 
+The name, logo, colors and Quicksand font of the form are ours. They are in `config.yml`,
+`index.html` and the folder `brand/`, see [brand.md](brand.md). An update of the CMS does not
+replace them, but look at the sign in page and the form in light and dark mode after it.
+
 To check the copy, run `shasum -a 256 -c SHA256SUMS` inside `admin/`.
 
 ### Update the CMS
@@ -285,11 +289,11 @@ throwaway copy with the `test-repo` backend, in English and German.
 ```sh
 bash -euo pipefail <<'CHECK'
 T=$(mktemp -d)
-cp -R admin "$T/admin"
+cp -R admin brand "$T/"
 python3 - "$T/admin/config.yml" <<'TESTCONFIG'
 import sys
 text = open(sys.argv[1]).read()
-a, b = text.index('backend:'), text.index('publish_mode:')
+a, b = text.index('backend:'), text.index('# The look')
 open(sys.argv[1], 'w').write(text[:a] + 'backend:\n  name: test-repo\n\n' + text[b:])
 TESTCONFIG
 python3 -m http.server 8801 --bind 127.0.0.1 --directory . >/dev/null 2>&1 & A=$!
