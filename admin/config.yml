@@ -10,8 +10,8 @@ backend:
   # The repository is public, so do not ask for access to private repositories.
   auth_scope: public_repo
   auth_methods: [oauth]
-  # Placeholder for the URL of the sign in Worker. See the owner setup in docs/cms.md.
-  base_url: https://replace-me.invalid
+  # The sign in Worker. See the owner setup in docs/cms.md.
+  base_url: https://sveltia-cms-auth.walkthru-earth.workers.dev
 
 # The look, docs/brand.md. The files are in brand/ and index.html loads the font.
 app_title: OpenSensor.Space registry

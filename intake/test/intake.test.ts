@@ -100,7 +100,8 @@ test('the page runs no script of its own in the HTML and allows no host but Turn
 
 test('a deploy stops while a placeholder is left', () => {
   const { status, stderr } = spawnSync(process.execPath, [fileURLToPath(new URL('../ready.mjs', import.meta.url))], { encoding: 'utf8' });
-  const left = /\[\[|replace-me/.test(read('../public/index.html') + read('../wrangler.toml'));
+  // A table of TOML starts with [[ too, so only the capital letters of a placeholder count.
+  const left = /\[\[[A-Z ]+\]\]|replace-me/.test(read('../public/index.html') + read('../wrangler.toml'));
   assert.equal(status, left ? 1 : 0);
   if (left) assert.match(stderr, /still has/);
 });
@@ -555,9 +556,9 @@ test('the owner sees that a failed check gets a second look, until a good check,
   assert.deepEqual((await send(env, own('DELETE', RECEIPT)))[1], { ...waiting, state: 'removing' });
 });
 
-test('the page says when a Thing waits for a second look', async () => {
-  const told = async (answer: object) => {
-    const page: any = openForm('', { fetch: async () => Response.json(answer) });
+test('the page says when a Thing waits for a second look, and when there were too many requests', async () => {
+  const told = async (answer: object, status = 200) => {
+    const page: any = openForm('', { fetch: async () => Response.json(answer, { status }) });
     page('own-thing').value = THING;
     page('own-receipt').value = RECEIPT;
     page('manage').on.submit({ preventDefault: () => {} });
@@ -566,6 +567,7 @@ test('the page says when a Thing waits for a second look', async () => {
   };
   assert.match(await told({ state: 'waiting', second_look: true }), /failed\. It is checked again on another day/);
   assert.match(await told({ state: 'waiting' }), /^Received\. The daily job/);
+  assert.match(await told({ error: 'slow' }, 429), /^Too many requests from your network\. Wait a minute/);
 });
 
 test('the owner follows the state and removes the Thing with the receipt', async () => {
@@ -625,4 +627,80 @@ test('no secret, token, receipt or email reaches a response, the job or a log, a
   assert.deepEqual(statuses, [202, 409, 400, 403, 503, 503, 401, 200, 503, 404, 200, 202]);
   for (const canary of [SECRET, TOKEN, EMAIL, RECEIPT]) assert.ok(!seen.join('\n').includes(canary), `${canary} leaked`);
   assert.equal(seen.filter((s) => s.includes('intake failed')).length, 3);
+});
+
+test('too many requests from one address stop before Turnstile and the database', async () => {
+  const { env, asked, limit } = setup();
+  const { calls, fetcher } = net();
+  limit.success = false;
+  for (const request of [post(good), own('GET', RECEIPT), own('DELETE', RECEIPT)]) {
+    request.headers.set('cf-connecting-ip', '192.0.2.7');
+    assert.deepEqual(await send(env, request, fetcher), [429, { error: 'slow' }]);
+  }
+  assert.deepEqual(limit.keys, ['192.0.2.7', '192.0.2.7', '192.0.2.7']);
+  assert.deepEqual([asked, calls], [[], []]);
+});
+
+test('one IPv4 address or one IPv6 /64 counts as one client, and all with no usable address as one', async () => {
+  for (const [address, key] of [
+    ['192.0.2.7', '192.0.2.7'], ['192.0.2.8', '192.0.2.8'], ['::ffff:192.0.2.7', '192.0.2.7'], ['::FFFF:C000:207', '192.0.2.7'], ['0:0:0:0:0:ffff:192.0.2.7', '192.0.2.7'],
+    ['0000:0000:0000:0000:0000:ffff:192.168.100.200', '192.168.100.200'], ['2001:db8:1:2:3:ffff:c000:207', '2001:db8:1:2::/64'],
+    ['2001:db8:1:2:3:4:5:6', '2001:db8:1:2::/64'], ['2001:0DB8:0001:0002::9', '2001:db8:1:2::/64'], ['2001:db8:1:3::9', '2001:db8:1:3::/64'],
+    ['2001:db8::1', '2001:db8:0:0::/64'], ['2001:db8:0:0:1::', '2001:db8:0:0::/64'], ['2001:0:0:1::1', '2001:0:0:1::/64'], ['::1', '0:0:0:0::/64'], ['::', '0:0:0:0::/64'],
+    [null, 'none'], ['', 'none'], ['unknown', 'none'], ['1234', 'none'], ['abcd', 'none'], ['1.2', 'none'], ['999.0.2.7', 'none'], ['192.0.2.7, 192.0.2.8', 'none'], ['192.0.2.7:443', 'none'],
+    ['2001:db8:::1', 'none'], ['2001:db8:1:2:3:4:5:6:7', 'none'], ['[2001:db8::1]', 'none'], ['fe80::1%en0', 'none'], ['::1]/x[', 'none'], [':', 'none'], ['.', 'none'], ['x'.repeat(5000), 'none'],
+  ] as [string | null, string][]) {
+    const { env, asked, limit } = setup();
+    limit.success = false;
+    const request = own('GET', RECEIPT);
+    if (address !== null) request.headers.set('cf-connecting-ip', address);
+    assert.deepEqual(await send(env, request), [429, { error: 'slow' }], String(address));
+    assert.deepEqual([limit.keys, asked], [[key], []], String(address));
+  }
+});
+
+test('an address of more than 45 characters gets the shared key before any pattern runs', async (t) => {
+  const { env, limit } = setup();
+  const pattern = t.mock.method(RegExp.prototype, 'test');
+  for (const address of ['1'.repeat(45), `${'1:'.repeat(22)}11`]) {
+    const request = own('GET', RECEIPT);
+    request.headers.set('cf-connecting-ip', address);
+    await send(env, request);
+    assert.equal(pattern.mock.calls.some((call) => call.arguments[0] === address), address.length <= 45, `${address.length} characters`);
+  }
+  assert.deepEqual(limit.keys, ['none', 'none']);
+});
+
+test('the IP address goes to the rate limit only', async (t) => {
+  const seen: string[] = [];
+  for (const name of ['log', 'info', 'warn', 'error', 'debug'] as const) t.mock.method(console, name, (...a: unknown[]) => { seen.push(inspect(a)); });
+  const { db, env, limit } = setup();
+  const { calls, fetcher } = net();
+  const from = (request: Request) => { request.headers.set('cf-connecting-ip', '192.0.2.7'); return request; };
+  const broken = { ...env, DB: { prepare: () => { throw new Error('x'); } } } as Env;
+  for (const [request, e] of [[post(good), env], [own('GET', RECEIPT), env], [own('GET', RECEIPT), broken]] as [Request, Env][]) seen.push(inspect(await send(e, from(request), fetcher)));
+  seen.push(inspect(calls, { depth: null }), JSON.stringify(db.prepare('SELECT * FROM registration').all()));
+  assert.deepEqual(limit.keys, Array(3).fill('192.0.2.7'));
+  assert.ok(seen.join().includes('intake failed') && seen.join().includes(THING));
+  assert.ok(!seen.join().includes('192.0.2'));
+});
+
+test('wrangler.toml has the binding that the Worker asks, with the limit that the docs name', () => {
+  const [, block] = /^\[\[ratelimits\]\]\n((?:[^\n[]+\n)+)/m.exec(read('../wrangler.toml'))!;
+  assert.match(block, /^name = "LIMITER"$/m);
+  const [, limit, period] = /^simple = \{ limit = (\d+), period = (\d+) \}$/m.exec(block)!;
+  assert.ok(read('../../docs/intake.md').replace(/\s+/g, ' ').includes(`the binding \`LIMITER\` in \`wrangler.toml\`, ${limit} requests in ${period} seconds for each client`));
+});
+
+test('the rate limit leaves out the daily job', async () => {
+  const { env, limit } = setup();
+  limit.success = false;
+  assert.equal((await send(env, job(await sign(NOW))))[0], 200);
+  assert.deepEqual(limit.keys, []);
+});
+
+test('without the rate limit the form does not run', async () => {
+  const { env, asked } = setup();
+  assert.equal((await send({ ...env, LIMITER: undefined } as any, post(good)))[0], 503);
+  assert.deepEqual(asked, []);
 });

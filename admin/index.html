@@ -2,10 +2,10 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <!-- The page may load from this site and talk to GitHub. Nothing else. See docs/cms.md. -->
+    <!-- The page may load from this site and talk to GitHub and the sign in Worker. Nothing else. See docs/cms.md. -->
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' blob: data: https://avatars.githubusercontent.com; media-src blob:; frame-src blob:; manifest-src blob:; connect-src 'self' blob: data: https://api.github.com; object-src 'none'; base-uri 'self'; form-action 'none'"
+      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' blob: data: https://avatars.githubusercontent.com; media-src blob:; frame-src blob:; manifest-src blob:; connect-src 'self' blob: data: https://api.github.com https://sveltia-cms-auth.walkthru-earth.workers.dev; object-src 'none'; base-uri 'self'; form-action 'none'"
     />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="robots" content="noindex" />

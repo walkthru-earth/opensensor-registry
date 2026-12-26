@@ -9,9 +9,9 @@ It works on the repository `walkthru-earth/opensensor-registry`, branch `main`.
 Facts below were checked on
 2026-12-25. Numbers like [3] point to the list under Sources.
 
-Sign in needs the owner setup below. Until it is done, `base_url` in
-`admin/config.yml` is `https://replace-me.invalid` and the network page does not link
-here.
+Sign in needs the owner setup below. That is the Worker that `base_url` in
+`admin/config.yml` names, the OAuth app and its two secrets in the Worker. The network page links
+here only when `FORM_SIGN_IN` is `true`. Set it after the test by hand.
 
 ## Add a Thing (for contributors)
 
@@ -369,7 +369,8 @@ Allowed, and needed.
 | Its own origin | The page, script, chunks, fonts and config |
 | `api.github.com` | Reading and writing the repository and fork after sign in |
 | `avatars.githubusercontent.com` | The picture of the signed in person |
-| The sign in Worker and `github.com` | The sign in popup, a separate window |
+| The sign in Worker, the origin of `base_url` | Renewing a sign in, a `POST` from the page to `<base_url>/auth` |
+| The sign in Worker and `github.com` | The sign in popup, a separate window. It needs no entry in the policy |
 
 The CMS tries these, or can, and they stay off.
 
@@ -388,7 +389,8 @@ The CMS tries these, or can, and they stay off.
 
 The console shows errors for the blocked calls. That is expected.
 
-If the Worker ever has to renew tokens, add its origin to `connect-src`.
+The origin of `base_url` in `admin/config.yml` must stand in `connect-src`. Change both together. A
+test compares them.
 
 ## Limits and risks
 
@@ -418,7 +420,8 @@ If the Worker ever has to renew tokens, add its origin to `connect-src`.
 | Form rules, same setup, before the move to a local copy | A bad URL and an email in notes are refused, an upper case UUID is saved lower case |
 | Contact field on the local copy with the `test-repo` backend | `@yharby` is refused, `owner@example.org` is saved |
 | GitHub sign in, fork, pull request, review board, and the hosts used after sign in | **Not tested** |
-| Both Workers and token renewal | **Not tested**, read from docs and source only |
+| Sign in popup and renewal with a made up token, 2026-12-26, in Chrome, with the code of [10] on a local server in the place of the sign in Worker | The popup hands its message back. The `POST` to `/auth` passes the policy and shows the error of the stand in. Without the origin in `connect-src` the browser blocks it |
+| A renewal that GitHub accepts, and both Workers with real accounts | **Not tested** |
 
 ## Sources
 
