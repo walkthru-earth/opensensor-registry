@@ -64,8 +64,8 @@ const guides = (place) => ['catalog.json', 'README.md', 'AGENTS.md'].map((name) 
 // The validator with a web store in the place of the network. It runs in this process, which is fast.
 const readsOf = async (web, limits = {}) => {
   const asked = [];
-  const { maxFiles, graceMs, ...given } = STORE_LIMITS;
-  const report = await real.validate(URL_OF_THING, { maxFiles, limits: { ...given, ...limits, waitMs: 1 }, fetcher: webFetcher({ ...web, asked }) });
+  const { maxFiles, maxMonths, graceMs, ...given } = STORE_LIMITS;
+  const report = await real.validate(URL_OF_THING, { maxFiles, maxMonths, limits: { ...given, ...limits, waitMs: 1 }, fetcher: webFetcher({ ...web, asked }) });
   return { asked, report, ...verdictOf(summaryOf(report, real.RULES, './thumbnail.png')) };
 };
 const ids = (lines) => lines.map((line) => line.split(' ')[0]).filter((word) => word.startsWith('OST-')).sort();
@@ -419,7 +419,7 @@ test('the process of a store check has the limits of the README, an empty folder
   const seen = join(folder(), 'seen');
   const validator = standIn(`const { readdirSync, writeFileSync } = await import('node:fs'); writeFileSync(${JSON.stringify(seen)}, JSON.stringify(readdirSync('.'))); ${EMPTY}`);
   const [{ input, cwd, timeout, killSignal, env }] = await watched(t, () => checkStore(URL_OF_THING, { ...spec, validator }, { thumbnail: './a.png' }));
-  assert.deepEqual(input, { thumbnail: './a.png', options: { maxFiles: 24, limits: { totalMs: 60_000, totalBytes: 67_108_864, concurrency: 4, listNames: 20_000 } } });
+  assert.deepEqual(input, { thumbnail: './a.png', options: { maxFiles: 24, maxMonths: 3, limits: { totalMs: 60_000, totalBytes: 67_108_864, concurrency: 4, listNames: 20_000 } } });
   assert.deepEqual([timeout, killSignal, env], [90_000, 'SIGKILL', { PATH: process.env.PATH }]);
   // The last read starts just before the limit and can take requestMs.
   assert.ok(STORE_LIMITS.graceMs >= real.LIMITS.requestMs + 5000);

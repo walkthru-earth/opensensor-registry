@@ -20,11 +20,13 @@ export const POLICY = {
   'OST-LNK-002': 'warning', // The month Catalog does not link a File Item. The host has not written it since the upload
   'OST-LNK-004': 'warning', // The root Catalog does not link a Thing. The host writes the root
   'OST-CRL-001': 'unreachable', // A read failed, such as by an HTTP 403, 429 or 500. Some stores say 403 for a deleted file
-  'OST-CRL-002': 'warning', // A limit of ours stopped the run. A good store that grows can meet it
+  'OST-CRL-002': 'warning', // A limit of ours stopped the run. A good store that answers slowly can meet it
+  'OST-CRL-003': 'info', // Older files were left out, as maxFiles asks
   'OST-CRL-008': 'warning', // Something is beyond a limit of the validator, which says nothing bad about it
   'OST-CRL-009': 'warning', // No data file was found. A new Thing, or no Catalog and no listing yet
   'OST-CRL-010': 'warning', // The validator met a value it does not expect, which is a gap in the validator
   'OST-CRL-011': 'warning', // A symbolic link or a special file, only in a local folder
+  'OST-CRL-012': 'info', // Older months were left out, as maxMonths asks
   'OST-PQT-015': 'info', // A file names another board template than the Collection, which is right after an update
 };
 const SEVERITIES = ['error', 'warning', 'info'];
@@ -35,32 +37,38 @@ const SEVERITIES = ['error', 'warning', 'info'];
 //   host        the root, year and month Catalogs with their README.md and AGENTS.md, and items.parquet
 //   thumbnail   the picture that the Collection names, which the host draws. The owner writes that name, so only a plain
 //               image name in the folder of the Thing counts, which can never be the path of another document
-//   store       no document, such as the listing or the whole run
+//   store       no document, such as the listing, the whole run or a folder that is no part of the layout
 const HOST = /^(catalog\.json|items\.parquet|year=\d{4}\/(month=\d{2}\/)?(catalog\.json|README\.md|AGENTS\.md))$/;
 const PICTURE_LENGTH = 200;
 const PICTURE = /^\.\/[A-Za-z0-9_-][A-Za-z0-9._-]*\.(png|jpg|jpeg|webp)$/;
 const WRITERS = ['board', 'host', 'thumbnail', 'store'];
 export const writerOf = (path, thumbnail) => {
-  if (path === '' || path.startsWith('https://')) return 'store';
+  if (path === '' || path.endsWith('/') || path.startsWith('https://')) return 'store';
   if (HOST.test(path)) return 'host';
   return typeof thumbnail === 'string' && PICTURE.test(thumbnail) && thumbnail === `./${path}` ? 'thumbnail' : 'board';
 };
 
 // The validator starts no read after totalMs, and one that runs then ends within its own 20 seconds. So only a check
-// that hangs is still there after graceMs and is killed. A listing of more than listNames names is given up after about
-// 20 seconds, and the links of the Catalogs then lead to the newest files.
-export const STORE_LIMITS = { maxFiles: 24, totalMs: 60_000, graceMs: 30_000, totalBytes: 64 * 1024 * 1024, concurrency: 4, listNames: 20_000 };
+// that hangs is still there after graceMs and is killed. A listing of more than listNames names in one month is given up,
+// and the links of the Catalogs then lead to the newest files.
+// maxMonths has to reach the newest maxFiles files. A board that writes every 15 minutes has 24 of them in 6 hours, so
+// they lie in at most two months. The third is for a month that has only a few, such as after a board was off. Each month
+// costs about 4 reads more, also when its files are not needed, so the number is small.
+export const STORE_LIMITS = { maxFiles: 24, maxMonths: 3, totalMs: 60_000, graceMs: 30_000, totalBytes: 64 * 1024 * 1024, concurrency: 4, listNames: 20_000 };
 const [MAX_LINES, MAX_TEXT] = [20, 400];
 
 // The rules that say something was not read. OST-LNK-005 says without a listing how far the Catalogs are behind. The host
 // writes once a day, so more than two days mean that the newest files were not seen. Without a listing the validator asks
 // only for the newest File Items, so one that is gone was not checked, nor was its Parquet file.
+// OST-CRL-003 and OST-CRL-012 are not here. They name what the check was not asked to read, so all it was asked for can
+// still have been read. OST-CRL-008 with no path or with a folder is about more names than the validator looks at, and none
+// of these is a newest file that it found.
 export const NOT_READ = ['OST-CRL-001', 'OST-CRL-002', 'OST-CRL-008', 'OST-CRL-009', 'OST-CRL-010', 'OST-CRL-011'];
 const BEHIND_MS = 2 * 86_400_000;
 const missed = ({ rule, path, expected, actual }, { thumbnail, listing }) => {
   if (rule === 'OST-LNK-001') return listing !== true && writerOf(path) === 'board';
   if (rule === 'OST-LNK-005') return !(Date.parse(expected) - Date.parse(actual) <= BEHIND_MS);
-  if (rule === 'OST-CRL-008' && path === '') return false;
+  if (rule === 'OST-CRL-008' && writerOf(path) === 'store') return false;
   return NOT_READ.includes(rule) && writerOf(path, thumbnail) !== 'thumbnail';
 };
 
@@ -74,12 +82,17 @@ const missed = ({ rule, path, expected, actual }, { thumbnail, listing }) => {
 //   OST-CRL-011        only in a local folder, like 001
 // OST-CRL-009 says that there is no data, OST-LNK-001 on any other document that a Catalog of the host links what is
 // gone, and OST-LNK-005 that the host is behind. None of them is about something the board wrote wrongly.
-const keepsMark = ({ rule, path }, thumbnail) => {
+const keepsMark = ({ rule, path }, writer) => {
   if (rule === 'OST-CRL-002') return true;
   if (rule === 'OST-LNK-001') return path === 'collection.json';
-  const writer = writerOf(path, thumbnail);
   return rule === 'OST-CRL-010' ? ['board', 'store'].includes(writer) : writer === 'board' && ['OST-CRL-001', 'OST-CRL-008', 'OST-CRL-011'].includes(rule);
 };
+
+// Whether a check read no data file and says that there is more which it did not look at. That is no Thing without data,
+// so it says nothing about the files and keeps a mark too.
+const LEFT_OUT = ['OST-CRL-003', 'OST-CRL-012'];
+const sawNothing = (findings, counts) => counts.data_files === 0
+  && findings.some(({ rule, path }) => LEFT_OUT.includes(rule) || (rule === 'OST-CRL-008' && path === ''));
 
 // How many File Items were read together with their Parquet file. The report counts the Parquet files that were read, so
 // those with no File Item that was read are taken off.
@@ -93,20 +106,27 @@ const pairsOf = (findings, counts) => {
 };
 
 // A report of the validator in a few entries, one for each rule and writer, with how often and the first place.
-// The report leaves findings out above 1000 of one rule, and those count for the first entry of the rule.
+// The report leaves findings out above 1000 of one rule and kind of document, and those count for the entry of that writer.
+// Its kind board is also the one of a finding that is about no document, so such a rule can have no entry of the board.
 export const summaryOf = ({ findings, findings_left_out: more = {}, counts, listing }, RULES, thumbnail) => {
+  // A full listing with no data file. Then only a Catalog of the host names a File Item, and the validator asks for it.
+  // Some stores answer 403 for one that its owner deleted, which is no failed read of a document of the board.
+  const isEmpty = listing === true && findings.some(({ rule }) => rule === 'OST-CRL-009');
+  const writerIn = (path) => (isEmpty && path.includes('/day=') ? 'host' : writerOf(path, thumbnail));
   const rules = new Map();
   for (const { rule, severity, path, message } of findings) {
-    const writer = writerOf(path, thumbnail);
+    const writer = writerIn(path);
     const key = `${rule} ${writer}`;
     const known = rules.get(key);
     if (known) known.count += 1;
     else rules.set(key, { rule, writer, severity, title: RULES.get(rule)?.title, count: 1, path, message });
   }
-  for (const [rule, count] of Object.entries(more)) [...rules.values()].find((r) => r.rule === rule).count += count;
+  for (const [rule, kinds] of Object.entries(more)) {
+    for (const [kind, count] of Object.entries(kinds)) (rules.get(`${rule} ${kind}`) ?? [...rules.values()].find((r) => r.rule === rule)).count += count;
+  }
   return {
     rules: [...rules.values()], pairs: pairsOf(findings, counts), complete: counts.data_files > 0 && !findings.some((f) => missed(f, { thumbnail, listing })),
-    settled: !findings.some((f) => keepsMark(f, thumbnail)),
+    settled: !sawNothing(findings, counts) && !findings.some((f) => keepsMark(f, writerIn(f.path))),
   };
 };
 
@@ -120,7 +140,8 @@ const levelOf = ({ rule, severity, writer }, pairs) => {
 // complete says that the newest files were found and read, whatever is wrong with them. The others are for the mark of a
 // Thing, see carry in history.mjs.
 //   read      a File Item was read together with its Parquet file
-//   settled   the check ran to its end and read all that it asked for of what the board wrote
+//   settled   the check ran to its end and read all that it asked for of what the board wrote. What it was not asked to
+//             read, such as older months, does not count, unless it found no data file at all
 //   missed    the run had no time for the check, or could not start it
 //   reported  the validator gave a report
 export const verdictOf = ({ rules, pairs, complete, settled }) => {
@@ -149,7 +170,7 @@ export const notChecked = (why, missed = false) => ({
 // Runs the validator in a process of its own, with no variable of this one but PATH and a working folder of its own. So a
 // throw, a hang or a document that fills the memory ends that process only. It never throws.
 export const checkStore = async (target, spec, { deadline = Infinity, limits = {}, thumbnail } = {}) => {
-  const { graceMs, maxFiles, ...given } = { ...STORE_LIMITS, ...limits };
+  const { graceMs, maxFiles, maxMonths, ...given } = { ...STORE_LIMITS, ...limits };
   const totalMs = Math.min(given.totalMs, Math.ceil(deadline - Date.now()));
   if (totalMs <= 0) return notChecked('the time for this run was used up', true);
   // The end of the run comes before the end of the time that one Thing has.
@@ -161,7 +182,7 @@ export const checkStore = async (target, spec, { deadline = Infinity, limits = {
     folder = mkdtempSync(join(tmpdir(), 'opensensor-store-'));
     // The only value from a document. Any name that is not short and plain is left out, since writerOf would not take it.
     const picture = typeof thumbnail === 'string' && thumbnail.length <= PICTURE_LENGTH && PICTURE.test(thumbnail) ? thumbnail : undefined;
-    const input = JSON.stringify({ thumbnail: picture, options: { maxFiles, limits: { ...given, totalMs } } });
+    const input = JSON.stringify({ thumbnail: picture, options: { maxFiles, maxMonths, limits: { ...given, totalMs } } });
     const { error, stdout } = await new Promise((done) => {
       execFile(process.execPath, ['--max-old-space-size=512', fileURLToPath(import.meta.url), spec.validator, target, input], {
         cwd: folder, timeout: totalMs + graceMs, killSignal: 'SIGKILL', maxBuffer: 1024 * 1024, env: { PATH: process.env.PATH },

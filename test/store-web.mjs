@@ -2,7 +2,9 @@
 //   root      the folder that https://data.example.org/walkthru-earth/opensensor-space/dev/ shows
 //   busy      the HTTP status of a path that cannot be read now, or of every path with the key *
 //   missing   the HTTP status of a missing object, 403 for a store that lets nobody list it
-//   listing   false when nobody may list it, or the number of names of an old and very long listing
+//   listing   false when nobody may list it
+//   more      { folder, count }, so many names of a folder of the Thing that only the listing has
+//   delay     how long each answer takes, in ms
 //   asked     a list that gets each path that is read
 import { existsSync, lstatSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
@@ -11,24 +13,36 @@ const BUCKET = 'https://data.example.org/walkthru-earth';
 const PREFIX = 'opensensor-space/dev/';
 export const BASE = `${BUCKET}/${PREFIX}`;
 
-export const webFetcher = ({ root, busy = {}, missing = 404, listing = true, asked = [] }) => {
+const PAGE = 1000;
+export const webFetcher = ({ root, busy = {}, missing = 404, listing = true, more, delay = 0, asked = [] }) => {
+  // The names of a listing in pieces, so that a very long one is never built in full.
+  const namesOf = (prefix) => {
+    const thing = prefix.slice(PREFIX.length).split('/')[0];
+    const names = readdirSync(join(root, thing), { recursive: true }).filter((name) => lstatSync(join(root, thing, name)).isFile()).map((name) => `${PREFIX}${thing}/${name}`);
+    return { names: names.filter((name) => name.startsWith(prefix)).sort(), extra: more && `${PREFIX}${thing}/${more.folder}/` };
+  };
   const page = (query) => {
     const prefix = query.get('prefix');
-    const entry = (key, size) => `<Contents><Key>${key}</Key><Size>${size}</Size></Contents>`;
-    if (typeof listing === 'number') {
-      const from = Number(query.get('continuation-token') ?? 0);
-      const names = Array.from({ length: Math.min(1000, listing - from) }, (_, n) => entry(`${prefix}year=2020/month=01/day=01/data_0000_${from + n}.json`, 1));
-      const more = from + 1000 < listing;
-      return `<ListBucketResult><IsTruncated>${more}</IsTruncated>${more ? `<NextContinuationToken>${from + 1000}</NextContinuationToken>` : ''}${names.join('')}</ListBucketResult>`;
+    const { names, extra } = namesOf(prefix);
+    const count = extra?.startsWith(prefix) ? more.count : 0;
+    const size = (key) => lstatSync(join(root, key.slice(PREFIX.length))).size;
+    const entry = (key, bytes) => `<Contents><Key>${key}</Key><Size>${bytes}</Size></Contents>`;
+    if (query.has('delimiter')) {
+      const inside = [...names, ...(count > 0 ? [`${extra}x`] : [])].map((name) => name.slice(prefix.length));
+      const folders = new Set(inside.filter((name) => name.includes('/')).map((name) => name.split('/')[0]));
+      return `<ListBucketResult><IsTruncated>false</IsTruncated>${inside.filter((name) => !name.includes('/')).map((name) => entry(prefix + name, size(prefix + name))).join('')}${[...folders].map((name) => `<CommonPrefixes><Prefix>${prefix}${name}/</Prefix></CommonPrefixes>`).join('')}</ListBucketResult>`;
     }
-    const at = join(root, prefix.slice(PREFIX.length));
-    const names = readdirSync(at, { recursive: true }).filter((name) => lstatSync(join(at, name)).isFile());
-    return `<ListBucketResult><IsTruncated>false</IsTruncated>${names.map((name) => entry(prefix + name, lstatSync(join(at, name)).size)).join('')}</ListBucketResult>`;
+    const from = Number(query.get('continuation-token') ?? 0);
+    const to = Math.min(from + PAGE, names.length + count);
+    const lines = Array.from({ length: to - from }, (_, n) => (from + n < count ? entry(`${extra}data_0000_${from + n + 1}.json`, 1) : entry(names[from + n - count], size(names[from + n - count]))));
+    const isCut = to < names.length + count;
+    return `<ListBucketResult><IsTruncated>${isCut}</IsTruncated>${isCut ? `<NextContinuationToken>${to}</NextContinuationToken>` : ''}${lines.join('')}</ListBucketResult>`;
   };
   return async (url, { headers = {} } = {}) => {
     const isListing = url.startsWith(`${BUCKET}?`);
     const path = isListing ? 'listing' : url.slice(BASE.length);
     asked.push(path);
+    if (delay > 0) await new Promise((done) => { setTimeout(done, delay); });
     const status = busy[path.replace(/^thing=[^/]*\//, '')] ?? busy['*'];
     if (status) return new Response('busy', { status });
     if (isListing) return listing === false ? new Response('no', { status: 403 }) : new Response(page(new URL(url).searchParams));
