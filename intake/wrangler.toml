@@ -8,9 +8,9 @@ preview_urls = false
 
 [vars]
 # The host name of this Worker, without https://. Also the audience of the GitHub token.
-HOSTNAME = "replace-me.invalid"
+HOSTNAME = "opensensor-intake.walkthru-earth.workers.dev"
 # gh api repos/walkthru-earth/opensensor-registry --jq .id
-REPOSITORY_ID = "replace-me"
+REPOSITORY_ID = "1511599126"
 WORKFLOW_REF = "walkthru-earth/opensensor-registry/.github/workflows/daily.yml@refs/heads/main"
 # The environments of the jobs intake-publish and intake-read. The second one may only read the rows.
 ENVIRONMENT = "intake"
@@ -23,7 +23,15 @@ directory = "public"
 [[d1_databases]]
 binding = "DB"
 database_name = "opensensor-intake"
-database_id = "replace-me"
+database_id = "35a3c780-0078-4aa4-8c47-4c6aac58902b"
+
+# 20 requests in 10 seconds for each client, counted in each Cloudflare location on its own. One IPv4 address or one
+# IPv6 /64 counts as one client.
+# The namespace is any number no other Worker of the account uses.
+[[ratelimits]]
+name = "LIMITER"
+namespace_id = "1001"
+simple = { limit = 20, period = 10 }
 
 # No request log. A log line could hold an address.
 [observability]

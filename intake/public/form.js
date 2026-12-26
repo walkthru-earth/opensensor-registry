@@ -19,6 +19,7 @@ const ERRORS = {
   'not found': 'No registration has this Thing id and receipt. If you asked for removal, your registration is deleted.',
   registered: 'This Thing was registered with another receipt. Use that receipt. If you do not have it, ask a maintainer at the address above.',
   in_review: 'We have this Thing already, in review, listed or being removed, and nothing was changed. Look at its state below.',
+  slow: 'Too many requests from your network. Wait a minute, then try again.',
   full: 'Too many Things are waiting. Please send it again in a day or two.',
 };
 const FIELDS = {
