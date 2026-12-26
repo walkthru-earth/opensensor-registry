@@ -509,7 +509,9 @@ Sources.
 
 ## License
 
-Code and entries are [CC-BY-4.0](LICENSE), with attribution to Walkthru.Earth. The
+Code and entries are [CC-BY-4.0](LICENSE), with attribution to Walkthru.Earth. That
+license does not cover the names and logos of OpenSensor.Space and Walkthru.Earth, see
+[Names and logos](#names-and-logos). The
 data of each Thing has the license its Collection names. The npm packages keep
 their own, [yaml](https://github.com/eemeli/yaml) is ISC and
 [ajv](https://github.com/ajv-validator/ajv) is MIT. The schemas in `schema/vendor/`
@@ -518,3 +520,14 @@ are copies of others, see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 The split into entry files, a check for pull requests and a scheduled build follows
 the [Portolan registry](https://github.com/portolan-sdi/portolan-registry). No code
 was taken from it.
+
+### Names and logos
+
+The names and logos of OpenSensor.Space and Walkthru.Earth are not covered by the open
+license of this repository. That means the peacock, the arrow and the wordmark, also
+where they are part of a page or an icon here. All rights to them are reserved. Remove
+or replace them in a copy that is not ours. You may still use the names to say where the
+work comes from, as the license asks. [brand/README.md](brand/README.md) lists the files.
+
+The font Quicksand in `brand/` is the work of others and stays under the
+[SIL Open Font License 1.1](brand/quicksand.LICENSE.txt).

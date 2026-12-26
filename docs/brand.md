@@ -14,6 +14,7 @@ tests fail when a file differs from `brand/SHA256SUMS`.
 | `apple-touch-icon.png` | 180 px with square corners, a phone rounds them |
 | `walkthru-earth.svg` | The mark of the maker, small, in the footer of the network page |
 | `quicksand.woff2` | The font, Latin only, with its licence beside it |
+| `README.md` | Says that the open licence of this repository does not cover the names and logos |
 
 ## Rules
 

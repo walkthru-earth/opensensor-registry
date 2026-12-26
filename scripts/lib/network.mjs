@@ -4,7 +4,7 @@ import { checkedFacts, short } from './facts.mjs';
 import { GRACE_DAYS, HISTORY_BYTES, carry } from './history.mjs';
 import { escapeHtml } from './text.mjs';
 
-const TITLE = 'OpenSensor network';
+const TITLE = 'OpenSensor.Space network';
 const DESCRIPTION = 'Things of different owners that share open sensor data. Each child is the Thing Collection in the '
   + 'object store of its owner, and this Catalog holds no data itself.';
 const byTitle = (a, b) => (a.title < b.title ? -1 : Number(a.title > b.title)) || (a.id < b.id ? -1 : 1);

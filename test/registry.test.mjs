@@ -195,6 +195,8 @@ test('the build links valid Things and marks the others', async () => {
   await make();
   const read = (name) => readFileSync(join(out, name), 'utf8');
   const catalog = JSON.parse(read('catalog.json'));
+  assert.equal(catalog.title, 'OpenSensor.Space network');
+  assert.match(read('index.html'), /<title>OpenSensor\.Space network<\/title>[^]*<h1>OpenSensor\.Space network<\/h1>/);
   const children = catalog.links.filter((l) => l.rel === 'child');
   assert.deepEqual(children.map((l) => [l.href, l.title]).sort(), [[urlOf(FIXED), title], [urlOf(MOVING), 'Cairo bike sensor']]);
   const index = JSON.parse(read('index.json'));
@@ -1128,6 +1130,10 @@ test('the logo, icons and font are on the site and come from it', { skip: !exist
   writeFileSync(join(copy, 'logo.png'), 'x');
   rmSync(join(copy, 'favicon.ico'));
   assert.deepEqual(brandErrors(copy), ['brand/logo.png is not the file SHA256SUMS names', 'brand/favicon.ico is in SHA256SUMS and missing']);
+  // The build stops on it too, and writes no site.
+  const refused = join(scratch, 'refused-brand');
+  await assert.rejects(build({ things: folder(), out: refused, admin: join(scratch, 'none'), brand: copy, now: day(0) }), /brand\/logo\.png is not the file/);
+  assert.equal(existsSync(refused), false);
 
   const out = join(scratch, 'with-brand');
   await build({ things: folder(), out, admin: join(ROOT, 'admin'), now: day(0) });

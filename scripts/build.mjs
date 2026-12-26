@@ -21,9 +21,9 @@ import { complain, printable, say } from './lib/text.mjs';
 // The font and the pictures that the page and the form both use.
 const BRAND = join(ROOT, 'brand');
 
-export const build = async ({ things, out, admin, now, site, form = false, options }) => {
+export const build = async ({ things, out, admin, brand = BRAND, now, site, form = false, options }) => {
   const hasAdmin = existsSync(admin);
-  const changed = [...brandErrors(BRAND), ...(hasAdmin ? adminErrors(admin) : [])];
+  const changed = [...brandErrors(brand), ...(hasAdmin ? adminErrors(admin) : [])];
   if (changed.length > 0) throw new Error(changed.join(', '));
   const spec = await loadSpec();
   await selfTest(spec);
@@ -46,9 +46,9 @@ export const build = async ({ things, out, admin, now, site, form = false, optio
     'index.html': renderPage(index, { form: form && hasAdmin }),
   })) writeFileSync(join(out, name), text);
   const copy = (from, name) => cpSync(from, join(out, name), { recursive: true, filter: (path) => basename(path) !== '.DS_Store' });
-  copy(BRAND, 'brand');
+  copy(brand, 'brand');
   // Browsers ask for this address on their own, also when they show a JSON file.
-  copy(join(BRAND, 'favicon.ico'), 'favicon.ico');
+  copy(join(brand, 'favicon.ico'), 'favicon.ico');
   if (hasAdmin) copy(admin, 'admin');
   return index;
 };
