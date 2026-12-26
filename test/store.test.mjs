@@ -425,6 +425,10 @@ test('one File Item that was read with its data file is enough, however many lin
   // A data file that has no File Item and gives no answer takes nothing off a good pair.
   const alone = await readsOf({ root: manyMonths([2], without(`${fileOf(month, 0)}.json`)), busy: { [`${fileOf(month, 0)}.parquet`]: 403 } });
   assert.deepEqual([alone.status, alone.read], ['valid', true]);
+  // Nor does a File Item that gives no answer together with its data file. That file is in no count, so only the other one is taken off.
+  const [f0, f1] = [0, 1].map((n) => fileOf(month, n));
+  const two = await readsOf({ root: manyMonths([3], without(`${f0}.json`)), busy: Object.fromEntries([`${f0}.parquet`, `${f1}.json`, `${f1}.parquet`].map((path) => [path, 403])) });
+  assert.deepEqual([two.status, two.read], ['valid', true]);
 });
 
 test('files in months to come that hide the newest ones are after the Collection was updated, which marks the Thing', async () => {
@@ -925,6 +929,8 @@ test('a check that found no data file since it could not read what leads to them
   for (const rule of ['OST-CRL-003', 'OST-CRL-008', 'OST-CRL-012']) {
     assert.deepEqual([settled(rule, [unread]), settled(rule, [unread], { counts: { items: 1, data_files: 1 } }), settled(rule, [unread], { listing: true })], [false, true, true], rule);
   }
+  // A Catalog that is beyond a limit of the validator was not read in full, so it counts like one that could not be read.
+  assert.equal(settled('OST-CRL-012', [finding('OST-CRL-008', { path: `${MONTH}/catalog.json` })]), false);
   // A listing that fails counts too. A guide of a Catalog leads to nothing, and a folder that is no part of the layout is no sign of older files.
   assert.equal(settled('OST-CRL-012', [finding('OST-CRL-001', { path: '' })]), false);
   assert.equal(settled('OST-CRL-012', [finding('OST-CRL-001', { path: `${MONTH}/README.md` })]), true);
