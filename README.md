@@ -118,6 +118,7 @@ That limit is ours, so it never marks a Thing.
 - The time counts as ours when it ends before the store had all of its 3 tries. A store that
   had them and gave no good answer is `unreachable`.
 - Each run starts with the Things that were read longest ago, and those never read come first.
+  One that was read but whose store had no time counts from its turn before that.
   Among Things last read at the same time the order is another one in each run.
 - In a pull request an entry that was not read in time is `unread` and fails the check. Run the
   check again, or change fewer entries in one pull request.
@@ -190,9 +191,8 @@ some stores answer 403 for a file that its owner deleted. The table in
   Catalog, since that takes 30 days.
 - The check runs in a process of its own. It starts no read after 60 seconds or 64 MiB, and
   a process that still runs after 90 seconds is stopped.
-- A limit, a crash or a report that cannot be read is no fault of the store. The Thing keeps
-  what its Collection gave, with a warning that the store was not checked. `store_checked`
-  in `index.json` says when it last was.
+- A limit, a crash or a report that cannot be read never marks a Thing. It is a warning that
+  the store was not checked, or not in full. `store_checked` in `index.json` says when it last was.
 - Both commands first run the validator once on a small good store from its own tests. When
   that fails they stop before they read any Thing.
 - In the worst case one Thing takes 234 seconds. That is 64 for three tries to read the
@@ -201,6 +201,55 @@ some stores answer 403 for a file that its owner deleted. The table in
   Thing, as measured on two, about 320 fit.
 - A store whose turn comes after the 10 minutes is not checked in that run, which is a
   warning too.
+
+A check that did not end does not clear a mark either.
+
+- `store_mark` in `index.json` holds the mark that a check of the store set. The Thing keeps its
+  status, its errors and its dates until a check runs to its end, reads all that it asks for of
+  what the board wrote, and finds it good. `warnings` say what the last run did.
+- What the host writes never keeps a mark, and neither does a Thing that has no data file. This
+  is another question than `store_checked`, which also needs the newest data files.
+- The mark `unreachable` of a store says only that its data could not be read. So it also ends
+  when a check reads a File Item with its Parquet file.
+- A Collection that fails in between, or a run with no time for the Thing, does not take the mark
+  away. A changed address does, and so does a last `index.json` that could not be read.
+- A mark from the Collection alone ends with a good read of the Collection, also when the store
+  was not checked.
+
+| Reason why a check is not complete | Keeps a mark |
+| --- | --- |
+| `OST-CRL-001`, `OST-CRL-008` or `OST-CRL-011` on a document of the board | Yes, it was not read, or not in full |
+| The same on a document of the host, the thumbnail or a listing | No, the board did not write it |
+| `OST-CRL-002`, a crash or no time | Yes, the check did not run to its end |
+| `OST-CRL-009`, no data file | No, there is nothing wrong to see |
+| `OST-CRL-010`, a gap in the validator | Yes, since what the board wrote was not checked in full. Not on a document of the host |
+| `OST-LNK-001`, a Catalog links a File Item that is gone | No, the stale document is the one of the host |
+| `OST-LNK-005`, the Catalogs are behind | No, the host is late |
+
+The 30 days and the order follow the same line.
+
+- When the run had no time for the check, or could not start it, the time does not count to the
+  30 days, and the Thing waits. The next run reads it before those that had their turn after
+  it, see `store_waiting_since`. What a check could not read before the end of the run stopped it
+  marks nothing.
+- When the check started and reached its own limits or failed, the time counts for a Thing that is
+  already marked. So a marked Thing gets a good check or leaves the Catalog after 30 days.
+- When the validator gave no report on any store in a run, on two or more, the fault is more
+  likely ours. Then the time of these checks does not count. With one store nobody can tell.
+- The self test shows that the validator starts and works on a local folder. It does not show
+  that reads over the network work.
+- A marked Thing whose store takes longer than the 60 seconds keeps its mark also when it was
+  mended, until the validator needs less time for it.
+
+In a pull request and in the intake.
+
+- An entry is `unchecked` and fails when the end of the run came before a data file of its store
+  was read, or when the check could not start. Run the check again, or change fewer entries in
+  one pull request.
+- A store that was checked in part passes with its warning, such as a large one, one without a
+  listing or a new one with no data.
+- The intake looks at the Collection only. Its `valid` says nothing about the store, and the pull
+  request it opens gets the check of the store.
 
 Run the same check yourself with Node.js 22 or newer and git.
 
@@ -231,19 +280,22 @@ stale.
 | --- | --- |
 | `id`, `entry`, `collection` | The UUID, the file here and the address of the Collection |
 | `invalid_since`, `unreachable_since` | When it first failed that way. Both are kept until it is valid again or its address changes |
-| `unread_ms` | How much of the time since the first failure does not count to the 30 days, in milliseconds, since the runs had no time to read the Thing. It is added at the next read that fails, and is 0 while the Thing does not fail |
+| `unread_ms` | How much of the time since the first failure does not count to the 30 days, in milliseconds, since the runs had no time to read the Thing or to check its marked store. It is added at the next read, and is 0 while the Thing does not fail |
 | `stale` | `true` when it fails and is still linked with its last known data |
 | `status` | `valid`, `invalid` when a rule is broken, `unreachable` when the store gave no good answer, `unread` when no run had the time to read it and no usable earlier result is known, which is no fault of the Thing |
 | `errors` | What is wrong, at most 5 lines. `npm run validate` shows more |
 | `last_checked` | When the Thing was last read. Equal to `generated` when this run read it. An older date means that this run had no time for it, and all fields of the Thing are from that date. `null` while it is `unread` |
 | `warnings` | What the check of the store found that does not mark the Thing, at most 5 lines |
 | `store_checked` | When the newest files of the store were last all found and read, whatever was wrong with them, or `null`. A new address starts again |
+| `store_mark` | The `status` and `errors` that a check of the store set, until a later check clears them, or `null` |
+| `store_waiting_since` | Since when the store waits for its check, when the last read of the Thing left no time for it. Otherwise `null` |
 | `title`, `mobility`, `bbox`, `temporal`, `updated` | As in the Collection, with the title cut at 200 characters. `temporal` is start and end, and the end is `null` while it runs |
 | `grid_code` | `H3-` and the cell of a fixed Thing. The Collection does not name the cell, so it comes from the bbox, and only when the bbox is exactly that of one cell. Otherwise `null` |
 
 A Thing that stops passing stays in `catalog.json` for 30 days, counted from its
 first failed run. For that time it is `stale`, with its last known title and place.
-Time in which the runs did not read the Thing does not count, and `unread_ms` holds it.
+Time that ends with a run that had no time for the Thing does not count, and `unread_ms`
+holds it. Days with no run at all do count, once a later run reads the Thing.
 Then it leaves `catalog.json` until it passes again, and stays in `index.json` with
 its errors. This holds for `invalid` and `unreachable` alike. An owner gets time to
 fix a small mistake, and a Collection that stays wrong does not mislead readers for

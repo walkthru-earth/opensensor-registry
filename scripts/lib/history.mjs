@@ -46,20 +46,24 @@ const lastOf = ({ id, url }, history, now) => {
   return { status: old.status, read };
 };
 
-// When the Thing of an entry was last read, in ms, or 0. A run starts with the lowest, see checkThings.
+// When the Thing of an entry was last read, in ms, or 0. A run starts with the lowest, see checkThings. One whose store
+// still waits for its check comes just before those that had their turn when the wait began.
 export const lastRead = ({ id, entry }, history, now) => {
   const last = lastOf({ id, url: entry?.collection }, history, now);
-  return last ? Date.parse(last.read) : 0;
+  if (!last) return 0;
+  const waiting = pastTime(history.things.get(id).store_waiting_since, last.read);
+  return waiting ? Date.parse(waiting) - 1 : Date.parse(last.read);
 };
 
 const knownOf = (old) => Object.fromEntries(KNOWN.map((key) => [key, old[key] ?? null]));
 
-// How much of the time since first, the first failure, had only runs that did not read the Thing, in ms. The last index
-// knows it up to its own last read. When its run did not read the Thing, the time from that read to that run is added.
+// How much of the time since first, the first failure, does not count to the 30 days, in ms. The last index knows it up
+// to its own last read. When its run did not read the Thing, the time from that read to that run is added. When this run
+// missed the check of a store that has a mark, all the time from that read to now is.
 // An unread run asks as of the last read, before that index was made, so it adds nothing and the entry stays as it is.
-const unreadSince = (first, old, history, now) => {
+const unreadSince = (first, old, history, now, missed) => {
   const read = Date.parse(pastTime(old.last_checked, now) ?? now);
-  const generated = Date.parse(pastTime(history.generated, now) ?? new Date(read).toISOString());
+  const generated = Date.parse(missed ? now : pastTime(history.generated, now) ?? new Date(read).toISOString());
   const before = Number.isSafeInteger(old.unread_ms) && old.unread_ms >= 0 && old.unread_ms <= read - first ? old.unread_ms : 0;
   return before + Math.max(0, generated - Math.max(read, first));
 };
@@ -67,7 +71,7 @@ const unreadSince = (first, old, history, now) => {
 // A failing Thing keeps invalid_since, unreachable_since and unread_ms until it is valid again or has another address, so
 // a store that goes back and forth between both does not restart the count. store_checked is when the newest files of its
 // store were last all read, or null, so a store that is never checked shows.
-const stateOf = ({ id, url, status, storeChecked }, history, now) => {
+const stateOf = ({ id, url, status, storeChecked, store }, history, now) => {
   const old = history.things.get(id);
   // Another address is another document, so what the old one said no longer counts.
   const same = Boolean(url) && old?.collection === url;
@@ -78,26 +82,53 @@ const stateOf = ({ id, url, status, storeChecked }, history, now) => {
   for (const key of ['invalid_since', 'unreachable_since']) since[key] = same ? pastTime(old[key], now) : null;
   since[`${status}_since`] ??= now;
   const first = Math.min(...[since.invalid_since, since.unreachable_since].filter(Boolean).map((t) => Date.parse(t)));
-  if (same) since.unread_ms = unreadSince(first, old, history, now);
+  if (same) since.unread_ms = unreadSince(first, old, history, now, store?.missed);
   const stale = same && typeof old.title === 'string' && old.title !== '' && Date.parse(now) - first - since.unread_ms < GRACE_DAYS * DAY_MS;
   return { ...since, stale, known: stale ? knownOf(old) : undefined };
 };
 
 const textsOf = (texts) => (Array.isArray(texts) ? texts : []).slice(0, 5).filter((t) => typeof t === 'string').map((t) => t.slice(0, 1500));
 
+// The mark that a check of the store set, or null. It is apart from status and errors, since a Collection that fails in
+// between replaces those. A mark without its date, or on a valid Thing, is not one of this build.
+const markOf = (old, now) => {
+  const { status, errors } = old?.store_mark ?? {};
+  if (!['invalid', 'unreachable'].includes(status) || old.status === 'valid' || !pastTime(old[`${status}_since`], now)) return null;
+  return { status, errors: textsOf(errors) };
+};
+
+// The mark after this run. A check that ran to its end and read all it asked for of what the board wrote clears it.
+// What the host wrote and a Thing with no data keep no mark. The mark unreachable says only that no data could be read, so
+// it ends too when a File Item was read with its Parquet file. It never takes the place of invalid, which would then end
+// too early.
+const nextMark = (mark, { status, errors = [], store }) => {
+  if (!store) return mark;
+  if (status === 'unreachable' && mark?.status === 'invalid') return mark;
+  if (status !== 'valid') return { status, errors };
+  return store.settled || (store.read && mark?.status === 'unreachable') ? null : mark;
+};
+
 // What the new index says about a Thing, apart from its facts. known has the last known facts when they are to be shown,
 // and they still need checkedFacts.
 // A Thing that this run did not read in time keeps what the last index said. Its state is worked out as of the time it
 // was last read, so its 30 days stand still. With no usable entry it is unread, and last_checked is null.
 export const carry = (result, history, now) => {
-  const { status, errors = [], warnings = [] } = result;
-  if (status !== 'unread') return { status, errors, warnings, last_checked: now, ...stateOf(result, history, now) };
+  const { id, url, warnings = [] } = result;
+  const old = url && history.things.get(id)?.collection === url ? history.things.get(id) : undefined;
   const last = lastOf(result, history, now);
-  if (!last) return { status, errors: [], warnings: [], last_checked: null, ...stateOf(result, history, now) };
-  const old = history.things.get(result.id);
+  if (result.status !== 'unread') {
+    const mark = nextMark(markOf(old, now), result);
+    // The Collection is good, but the store still has its mark.
+    const { status, errors = [] } = result.status === 'valid' && mark ? mark : result;
+    // Since when the store waits for a check. It is the last time the Thing had its turn, or now for a new one.
+    const waiting = result.store?.missed ? pastTime(old?.store_waiting_since, now) ?? last?.read ?? now : null;
+    return { status, errors, warnings, last_checked: now, ...stateOf({ ...result, status }, history, now), store_mark: mark, store_waiting_since: waiting };
+  }
+  if (!last) return { status: 'unread', errors: [], warnings: [], last_checked: null, ...stateOf(result, history, now), store_mark: null, store_waiting_since: null };
   const state = stateOf({ ...result, status: last.status }, history, last.read);
   return {
     status: last.status, errors: textsOf(old.errors), warnings: textsOf(old.warnings), last_checked: last.read,
-    ...state, known: last.status === 'valid' ? knownOf(old) : state.known,
+    ...state, store_mark: markOf(old, last.read), store_waiting_since: pastTime(old.store_waiting_since, last.read),
+    known: last.status === 'valid' ? knownOf(old) : state.known,
   };
 };

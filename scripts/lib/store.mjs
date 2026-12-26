@@ -37,6 +37,7 @@ const SEVERITIES = ['error', 'warning', 'info'];
 //               image name in the folder of the Thing counts, which can never be the path of another document
 //   store       no document, such as the listing or the whole run
 const HOST = /^(catalog\.json|items\.parquet|year=\d{4}\/(month=\d{2}\/)?(catalog\.json|README\.md|AGENTS\.md))$/;
+const PICTURE_LENGTH = 200;
 const PICTURE = /^\.\/[A-Za-z0-9_-][A-Za-z0-9._-]*\.(png|jpg|jpeg|webp)$/;
 const WRITERS = ['board', 'host', 'thumbnail', 'store'];
 export const writerOf = (path, thumbnail) => {
@@ -63,6 +64,21 @@ const missed = ({ rule, path, expected, actual }, { thumbnail, listing }) => {
   return NOT_READ.includes(rule) && writerOf(path, thumbnail) !== 'thumbnail';
 };
 
+// Whether a finding keeps a mark that is already there. A mark ends when a check ran to its end and all that the board
+// wrote and the check asked for was read and is good. So these keep it, and no other rule does.
+//   OST-CRL-002        the check did not run to its end
+//   OST-CRL-001, 008   a document of the board was not read, or not in full. One of the host, the picture or a listing is
+//                      not from the board
+//   OST-CRL-010        a check of what the board wrote stopped halfway, also one over all files, which has no path
+//   OST-CRL-011        only in a local folder, like 001
+// OST-CRL-009 says that there is no data, OST-LNK-001 that a Catalog of the host links what is gone, and OST-LNK-005 that
+// the host is behind. None of them is about something the board wrote wrongly.
+const keepsMark = ({ rule, path }, thumbnail) => {
+  if (rule === 'OST-CRL-002') return true;
+  const writer = writerOf(path, thumbnail);
+  return rule === 'OST-CRL-010' ? ['board', 'store'].includes(writer) : writer === 'board' && ['OST-CRL-001', 'OST-CRL-008', 'OST-CRL-011'].includes(rule);
+};
+
 // How many File Items were read together with their Parquet file. The report counts the Parquet files that were read, so
 // those with no File Item that was read are taken off.
 const NO_ITEM = { json: ['OST-CRL-001', 'OST-CRL-008', 'OST-DOC-001'], parquet: ['OST-PAR-002', 'OST-PAR-003'] };
@@ -86,7 +102,10 @@ export const summaryOf = ({ findings, findings_left_out: more = {}, counts, list
     else rules.set(key, { rule, writer, severity, title: RULES.get(rule)?.title, count: 1, path, message });
   }
   for (const [rule, count] of Object.entries(more)) [...rules.values()].find((r) => r.rule === rule).count += count;
-  return { rules: [...rules.values()], pairs: pairsOf(findings, counts), complete: counts.data_files > 0 && !findings.some((f) => missed(f, { thumbnail, listing })) };
+  return {
+    rules: [...rules.values()], pairs: pairsOf(findings, counts), complete: counts.data_files > 0 && !findings.some((f) => missed(f, { thumbnail, listing })),
+    settled: !findings.some((f) => keepsMark(f, thumbnail)),
+  };
 };
 
 const levelOf = ({ rule, severity, writer }, pairs) => {
@@ -96,8 +115,13 @@ const levelOf = ({ rule, severity, writer }, pairs) => {
   return writer !== 'board' && ['error', 'unreachable'].includes(level) ? 'warning' : level;
 };
 
-// complete says that the newest files were found and read, whatever is wrong with them.
-export const verdictOf = ({ rules, pairs, complete }) => {
+// complete says that the newest files were found and read, whatever is wrong with them. The others are for the mark of a
+// Thing, see carry in history.mjs.
+//   read      a File Item was read together with its Parquet file
+//   settled   the check ran to its end and read all that it asked for of what the board wrote
+//   missed    the run had no time for the check, or could not start it
+//   reported  the validator gave a report
+export const verdictOf = ({ rules, pairs, complete, settled }) => {
   if (typeof complete !== 'boolean') throw new Error('the report does not say whether it is complete');
   const levels = rules.map((r) => ({ ...r, level: levelOf(r, pairs) }));
   const lines = (level) => levels.filter((f) => f.level === level)
@@ -108,35 +132,54 @@ export const verdictOf = ({ rules, pairs, complete }) => {
     errors: [...broken, ...unread].slice(0, MAX_LINES),
     // First, so that a cut never takes it away.
     warnings: [...(complete ? [] : ['the store was not checked in full']), ...lines('warning')].slice(0, MAX_LINES),
-    complete,
+    complete, read: pairs > 0, settled: settled === true, missed: false, reported: true,
   };
 };
 
-// Our own time or a fault on our side. It says nothing about the store, so the Thing keeps what its Collection gave.
-export const notChecked = (why) => ({ status: 'valid', errors: [], warnings: [`the store was not checked, ${why}`.slice(0, MAX_TEXT)], complete: false });
+// The check gave no result. It never marks a Thing, and it never clears a mark, see carry in history.mjs. missed says
+// that the run had no time for the check or could not start it. No document can cause that, since checkStore bounds what
+// the process gets. A check that started and then failed or ran out of the time for one Thing is not missed.
+const NOTHING = { complete: false, read: false, settled: false, missed: false, reported: false };
+export const notChecked = (why, missed = false) => ({
+  ...NOTHING, status: 'valid', errors: [], warnings: [`the store was not checked, ${why}`.slice(0, MAX_TEXT)], missed,
+});
 
 // Runs the validator in a process of its own, with no variable of this one but PATH and a working folder of its own. So a
 // throw, a hang or a document that fills the memory ends that process only. It never throws.
 export const checkStore = async (target, spec, { deadline = Infinity, limits = {}, thumbnail } = {}) => {
   const { graceMs, maxFiles, ...given } = { ...STORE_LIMITS, ...limits };
   const totalMs = Math.min(given.totalMs, Math.ceil(deadline - Date.now()));
-  if (totalMs <= 0) return notChecked('the time for this run was used up');
+  if (totalMs <= 0) return notChecked('the time for this run was used up', true);
+  // The end of the run comes before the end of the time that one Thing has.
+  const cut = totalMs < given.totalMs;
+  const start = Date.now();
   let folder;
+  let started = false;
   try {
     folder = mkdtempSync(join(tmpdir(), 'opensensor-store-'));
-    const input = JSON.stringify({ thumbnail, options: { maxFiles, limits: { ...given, totalMs } } });
+    // The only value from a document. Any name that is not short and plain is left out, since writerOf would not take it.
+    const picture = typeof thumbnail === 'string' && thumbnail.length <= PICTURE_LENGTH && PICTURE.test(thumbnail) ? thumbnail : undefined;
+    const input = JSON.stringify({ thumbnail: picture, options: { maxFiles, limits: { ...given, totalMs } } });
     const { error, stdout } = await new Promise((done) => {
       execFile(process.execPath, ['--max-old-space-size=512', fileURLToPath(import.meta.url), spec.validator, target, input], {
         cwd: folder, timeout: totalMs + graceMs, killSignal: 'SIGKILL', maxBuffer: 1024 * 1024, env: { PATH: process.env.PATH },
       }, (e, out) => done({ error: e, stdout: out }));
     });
-    if (error) return notChecked(`the validator stopped with ${error.code ?? error.signal}`);
+    started = !error?.syscall?.startsWith('spawn');
+    if (error) return notChecked(`the validator stopped with ${error.code ?? error.signal}`, !started || (cut && error.killed === true));
     const { report, unread, thrown } = JSON.parse(stdout);
     if (thrown !== undefined) return notChecked(`the validator failed, ${thrown}`);
-    if (unread !== undefined) return { status: 'unreachable', errors: [`the store could not be read, ${unread}`.slice(0, MAX_TEXT)], warnings: [], complete: false };
-    return verdictOf(report);
+    // Whether the end of the run stopped it. Any other limit comes sooner.
+    const late = cut && Date.now() - start >= totalMs;
+    if (unread !== undefined && late) return notChecked('the time for this run was used up', true);
+    if (unread !== undefined) return { ...NOTHING, status: 'unreachable', errors: [`the store could not be read, ${unread}`.slice(0, MAX_TEXT)], warnings: [], reported: true };
+    const verdict = verdictOf(report);
+    // What it could not read by the end of the run says nothing.
+    const stopped = late && report.rules.some(({ rule }) => rule === 'OST-CRL-002');
+    if (!stopped || verdict.status === 'invalid') return verdict;
+    return { ...verdict, status: 'valid', errors: [], warnings: [...verdict.warnings, ...verdict.errors].slice(0, MAX_LINES), missed: true };
   } catch (e) {
-    return notChecked(`the validator gave no usable report, ${e.name}`);
+    return notChecked(`the validator gave no usable report, ${e.name}`, !started);
   } finally {
     if (folder) rmSync(folder, { recursive: true, force: true });
   }
