@@ -22,19 +22,16 @@ another host, and the first entry holds that UUID. Before you merge a new entry
 3. Read the notes of the check. One appears when the address is not in the store the
    Collection names. Ask the author why, a custom domain is a good answer.
 4. With an email contact nobody was compared with the author. Ask when in doubt.
-5. With `contact_private` the entry names nobody. Only a maintainer or the bot of the
-   intake may open that pull request. Look at the commits too, since anyone with
-   write access can push to its branch, and merge only what the intake or you wrote.
-6. With `guest` nobody gave a contact, and the notes are the text of a stranger. The same rules
-   hold as in 5. Nobody can be asked, so close it when the host leaves a doubt.
+5. With `guest` nobody gave a contact, and the notes are the text of a stranger. Only a maintainer or
+   the bot of this registry may open that pull request. Look at the commits too, since anyone with
+   write access can push to its branch, and merge only what the bot or you wrote. Nobody can be
+   asked, so close it when the host leaves a doubt.
 
 ### Remove a Thing
 
 - Your GitHub username is the contact. Open a pull request that deletes the file.
 - You sent it without a GitHub account and gave no contact. Write to the address on the page where you sent it,
   see [docs/guest.md](docs/guest.md#the-entry-on-main).
-- You registered with the intake form. Use your receipt there. Without it, see
-  [docs/intake.md](docs/intake.md#remove-without-a-receipt).
 - The entry has `guest`, the contact is an email address, or you are someone else with a reason, such as
   the person who lives where the Thing stands. Open an issue with the form **Remove a
   Thing**. A maintainer checks it and opens the pull request that deletes the file.
@@ -48,9 +45,9 @@ ask a maintainer to run it again.
 
 ## A language
 
-The texts of the network page and of the intake form can be in your language with one file and no
-code. The file gives the network page a folder of its own, such as `/ar-EG/`. The form uses a
-language only when its consent text is approved. [docs/languages.md](docs/languages.md) says how.
+The texts of the network page and of the page for guests can be in your language with one file and no
+code. The file gives the network page a folder of its own, such as `/ar-EG/`.
+[docs/languages.md](docs/languages.md) says how.
 
 ## Code
 

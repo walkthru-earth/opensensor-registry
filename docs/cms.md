@@ -62,7 +62,7 @@ It asks for the Thing UUID, the Collection address and notes, and for no contact
 1. The start page has **Sign In with GitHub** and under it **Continue without an account**.
 2. The second one opens the form in the same tab. A line at the top says that nothing is sent yet.
 3. The guest fills in the form and chooses **Save**.
-4. The same tab opens the page of the intake Worker, with the bot check and the **Send** button. The
+4. The same tab opens the page of the Worker in `intake/`, see [guest.md](guest.md), with the bot check and the **Send** button. The
    Worker opens the pull request.
 
 Back on that page shows the form again with the values in it. The arrow of the form leads to the start page.
@@ -122,7 +122,7 @@ A contribution is a normal pull request from a fork [2].
 6. Merge. Closing without merging puts the entry back to Draft for the
    contributor [2].
 
-A maintainer edits an entry with `contact_private: true` or `guest: true` as a file on GitHub,
+A maintainer edits an entry with `guest: true` as a file on GitHub,
 not in the form, because on the `test-repo` backend the form refused to save it
 without a `contact`, and once one was typed it kept both fields, which the check
 refuses.
@@ -550,10 +550,11 @@ test compares them.
 | Contact field on the local copy with the `test-repo` backend | `@yharby` is refused, `owner@example.org` is saved |
 | The form without an account, 2026-12-27, headless Chrome at 1280 and 390 px in English and Arabic, and in German and dark mode at 1280 px, with a stand in for the Worker page | Bad values are refused. Save opens the address in the same tab with the values unchanged. Back shows them again. A made up sign in in the browser storage stays as it was. An address of another Thing is refused. With the event stopped by hand the message and its link work |
 | The way of a guest in Firefox 162 at 1280 px, in English, Arabic and German | As in Chrome. Refused values and the message were not tried |
-| The same in Safari, on a phone, with a screen reader, and with the real Worker page | **Not tested** |
+| A guest request with the real Worker page, 2026-12-27, from an Android phone in Chrome | It opened pull request 39 as the bot, and its checks started by themselves. `Entries` refused it, since the example has no data file. It was closed without merging |
+| The merge of an entry of a guest, and the same way in Safari and with a screen reader | **Not tested** |
 | GitHub sign in, fork, pull request, review board, and the hosts used after sign in | **Not tested** |
 | Sign in popup and renewal with a made up token, 2026-12-26, in Chrome, with the code of [10] on a local server in the place of the sign in Worker | The popup hands its message back. The `POST` to `/auth` passes the policy and shows the error of the stand in. Without the origin in `connect-src` the browser blocks it |
-| A renewal that GitHub accepts, and both Workers with real accounts | **Not tested** |
+| A renewal that GitHub accepts, and the sign in Worker with a real account | **Not tested** |
 
 ## Sources
 
