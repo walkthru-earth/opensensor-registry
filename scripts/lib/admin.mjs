@@ -4,9 +4,10 @@ import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 
-// These four are ours, and a hash beside them proves nothing, since one pull request could change both. What protects
+// These are ours, and a hash beside them proves nothing, since one pull request could change both. What protects
 // them, and the sign in address in config.yml, is CODEOWNERS and the check that refuses paths outside things/.
-const OWN = new Set(['SHA256SUMS', 'config.yml', 'index.html', 'locales.js']);
+const OWN = new Set(['SHA256SUMS', 'config.yml', 'index.html', 'locales.js',
+  'guest.html', 'guest.yml', 'guest.js', 'guest-entry.js', 'guest-start.js', 'guest-texts.js']);
 
 export const adminErrors = (folder) => copyErrors(folder, 'admin', OWN);
 export const brandErrors = (folder) => copyErrors(folder, 'brand', new Set(['SHA256SUMS']));
@@ -29,4 +30,13 @@ const copyErrors = (folder, name, own) => {
     wanted.delete(path);
   }
   return [...errors, ...[...wanted.keys()].map((path) => `${name}/${path} is in SHA256SUMS and missing`)];
+};
+
+// The start page with the link to the form without an account. admin/index.html itself never has it, so without the switch
+// the signed in form is the same file as here.
+export const withGuestLink = (html) => {
+  const end = '  </body>';
+  const parts = html.split(end);
+  if (parts.length !== 2) throw new Error('admin/index.html must have one end of the body');
+  return parts.join(`    <script src="guest-texts.js"></script>\n    <script src="guest-start.js"></script>\n${end}`);
 };

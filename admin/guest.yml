@@ -1,0 +1,87 @@
+# yaml-language-server: $schema=https://unpkg.com/@sveltia/cms@5.22.0/schema/sveltia-cms.json
+# The form without an account, for guest.html. See docs/cms.md before changing it.
+# The look and the fields that both forms have must be the same as in config.yml. Only the address has a stricter rule
+# here. A test compares them.
+
+# No server and no sign in. guest.js keeps all of it in the memory of the page.
+backend:
+  name: test-repo
+
+# The look, docs/brand.md. The files are in brand/ and guest.html loads the font.
+app_title: OpenSensor.Space registry
+logo:
+  src: /brand/logo.png
+theme:
+  colors:
+    accent: '#9ADDE7'
+    # See config.yml.
+    neutral: '#73737F'
+  fonts:
+    body: Quicksand
+  border_radius: 16
+
+# No AI panel. It would send the entry to an outside service.
+editor:
+  assistant: false
+  # A preview of three short fields says nothing new.
+  preview: false
+
+# The form has no uploads. Sveltia CMS still wants a media folder.
+media_folder: admin/media
+
+# The pattern messages hold both languages, see config.yml.
+collections:
+  - name: things
+    label: Things
+    label_singular: Thing
+    folder: things
+    create: true
+    delete: false
+    extension: yaml
+    format: yaml
+    # The Thing UUID is a field here, since the Slug panel is closed on a phone.
+    slug: '{{fields.thing}}'
+    summary: '{{slug}}'
+    fields:
+      - name: thing
+        label: Thing UUID
+        label_localized:
+          ar: كود الجهاز UUID
+        widget: string
+        maxlength: 36
+        hint: The thing= part of your store path and the id in your collection.json.
+        hint_localized:
+          ar: هتلاقيه بعد thing وعلامة = في عنوان التخزين، وفي id جوه collection.json.
+        use_emoji_autocomplete: false
+        # Same rule as the slug in config.yml. Change both together.
+        pattern:
+          - '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
+          - Type a UUID, like 123e4567-e89b-12d3-a456-426614174000. اكتب UUID بنفس الشكل ده.
+      - name: collection
+        label: Collection URL
+        label_localized:
+          ar: عنوان ملف collection.json
+        widget: string
+        type: url
+        maxlength: 1000
+        hint: The https:// address of your collection.json. It ends in thing=, your Thing UUID in lower case and /collection.json.
+        hint_localized:
+          ar: اكتب عنوان ملف collection.json بتاع الجهاز. لازم يبدأ بـ https، وفي آخره thing وعلامة = وكود الجهاز بحروف صغيرة وبعدهم اسم الملف.
+        # The rule of schema/entry.schema.json, and the end that the Worker asks for. guest.js compares the two UUIDs.
+        pattern:
+          - '^https://[A-Za-z0-9.-]+(:[0-9]+)?/([^\s?#@\\<>"]+/)?thing=[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/collection\.json$'
+          - 'Use an https:// address that ends in /thing=, the UUID in lower case and /collection.json, with no ? # or @ in it. اكتب عنوان https آخره thing وعلامة = وكود الجهاز بحروف صغيرة وبعدهم collection.json، ومن غير ? أو # أو @ فيه.'
+      - name: notes
+        label: Notes
+        label_localized:
+          ar: ملاحظات
+        widget: text
+        required: false
+        maxlength: 280
+        hint: Optional, at most 280 characters. This is public.
+        hint_localized:
+          ar: اختياري، 280 حرف بالكتير. الكلام ده بيظهر للكل.
+        use_emoji_autocomplete: false
+        pattern:
+          - '^(?![\s\S]*[^\s@]@[^\s@])[\s\S]*$'
+          - Do not put an email address here. متكتبش إيميل هنا.
