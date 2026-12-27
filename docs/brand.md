@@ -21,7 +21,7 @@ differs from `brand/`, or when `intake/public/` has any other file, except the
 | `apple-touch-icon.png` | 180 px with square corners, a phone rounds them |
 | `walkthru-earth.svg` | The mark of the maker, small, in the footer of the network page and of the intake form |
 | `quicksand.woff2` | The font of the brand, Latin only, with its licence beside it |
-| `cairo.woff2` | The font for Arabic, weights 200 to 1000, with its licence beside it. The network pages and the form in `admin/` use it |
+| `cairo.woff2` | The font for Arabic, weights 200 to 1000, with its licence beside it. The network pages, the intake form and the form in `admin/` use it |
 | `README.md` | Says that the open licence of this repository does not cover the names and logos |
 
 ## Rules

@@ -9,13 +9,15 @@ import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
 import Ajv from 'ajv/dist/2020.js';
 import { inspect } from 'node:util';
-import { runInNewContext } from 'node:vm';
-import { check, COLLECTION, CONSENT, EMAIL_IN_NOTES, LIMITS } from '../src/check.ts';
+import { check, COLLECTION, EMAIL_IN_NOTES, LIMITS } from '../src/check.ts';
 import { CONSENTS } from '../src/consent.ts';
 import { MAX_WAITING } from '../src/config.ts';
 import { handle, type Env } from '../src/index.ts';
+import { openPage, settle } from './page.ts';
 import { HOST, jwk, net, noKeys, PASS, REF, SECRET, setup, sign } from './support.ts';
 
+const CONSENT = '2026-12-25';
+const ARABIC = '2026-12-25-ar-EG';
 const NOW = 1_800_000_000;
 const TOKEN = 'visitor-token-canary';
 const EMAIL = 'person.canary@example.org';
@@ -67,6 +69,9 @@ for (const [what, field, change] of [
   ['a short receipt', 'receipt', { receipt: '123' }],
   ['no consent', 'consent', { consent: true }],
   ['an old consent text', 'consent', { consent: '2025-01' }],
+  ['a consent text nobody approved', 'consent', { consent: '2026-12-25-fr' }],
+  ['a key of every object as consent', 'consent', { consent: 'constructor' }],
+  ['a list as consent', 'consent', { consent: [CONSENT] }],
   ['no token', 'token', { token: '' }],
   ['a long token', 'token', { token: 'x'.repeat(2049) }],
   ['an extra field', 'body', { state: 'listed' }],
@@ -119,7 +124,7 @@ test('the look of the form is a copy of brand/, and a deploy stops without it', 
     const errors = () => spawnSync(process.execPath, [join(scratch, 'intake/ready.mjs')], { encoding: 'utf8' });
     assert.deepEqual([errors().status, errors().stderr], [0, '']);
     // It wrote the list of languages the form may use.
-    assert.deepEqual(JSON.parse(readFileSync(at('lang/index.json'), 'utf8'))[0], { tag: 'en', name: 'English', dir: 'ltr' });
+    assert.deepEqual(JSON.parse(readFileSync(at('lang/index.json'), 'utf8')), [{ tag: 'en', name: 'English', dir: 'ltr' }, { tag: 'ar-EG', name: 'العربية', dir: 'rtl' }]);
     rmSync(at('lang/index.json'));
     // A language with a text that is missing is no reason to stop, and the deploy names the text.
     writeFileSync(at('lang/tlh.json'), JSON.stringify({ tag: 'tlh', name: 'Klingon', dir: 'ltr' }));
@@ -149,9 +154,13 @@ test('the page takes its look from its own host, and its policy lets it', () => 
   const policy = /Content-Security-Policy: (.*)/.exec(read('../public/_headers'))![1].split('; ');
   for (const rule of ["default-src 'none'", "style-src 'self'", "font-src 'self'", "img-src 'self'", "connect-src 'self'"]) assert.ok(policy.includes(rule), rule);
   const named = [...`${page}${css}`.matchAll(/<(?:img|link)[^>]* (?:src|href)="([^"]*)"|url\(([^)]*)\)/g)].map((m) => m[1] ?? m[2]);
-  assert.deepEqual(named.sort(), ['brand/apple-touch-icon.png', 'brand/favicon.png', 'brand/logo.webp', 'brand/quicksand.woff2', 'brand/walkthru-earth.svg', 'form.css']);
+  assert.deepEqual(named.sort(), ['brand/apple-touch-icon.png', 'brand/cairo.woff2', 'brand/favicon.png', 'brand/logo.webp', 'brand/quicksand.woff2', 'brand/walkthru-earth.svg', 'form.css']);
   for (const path of named) assert.ok(existsSync(new URL(`../public/${path}`, import.meta.url)), path);
   assert.doesNotMatch(css, /@import|https?:|\/\//);
+  assert.match(css, /^body \{ font: [^;]* Quicksand, Cairo, system-ui, sans-serif;/m);
+  // Cairo has the range of docs/brand.md, so a page with no Arabic does not load it.
+  const range = (text: string) => text.match(/U\+[0-9A-F-]+/g);
+  assert.deepEqual(range(/font-family: Cairo;.*/.exec(css)![0]), range(/```text\n(U\+20[^`]*)```/.exec(read('../../docs/brand.md'))![1]));
 });
 
 test('ids, addresses and receipts run left to right in the form, and notes follow their own text', () => {
@@ -161,7 +170,7 @@ test('ids, addresses and receipts run left to right in the form, and notes follo
   assert.match(tag('notes'), / dir="auto"/);
   const codes = page.match(/<code[^>]*>/g)!;
   assert.ok(codes.length > 0);
-  for (const code of codes) assert.equal(code, '<code dir="ltr">');
+  for (const code of codes) assert.match(code, /^<code dir="ltr"/);
 });
 
 test('the Worker keeps no log', () => {
@@ -169,19 +178,8 @@ test('the Worker keeps no log', () => {
   assert.doesNotMatch(read('../wrangler.toml'), /enabled = true|logpush|tail_consumers/);
 });
 
-// Runs the real form.js with the few parts of a browser it needs at the start.
-const openForm = (hash: string, more: object = {}) => {
-  const parts = new Map<string, any>();
-  const part = (id: string) => {
-    if (!parts.has(id)) parts.set(id, { value: '', dataset: {}, on: {}, addEventListener(name: string, run: unknown) { this.on[name] = run; }, scrollIntoView: () => {}, setAttribute: () => {}, removeAttribute(name: string) { delete this[name]; } });
-    return parts.get(id);
-  };
-  const page = { document: { getElementById: part, querySelectorAll: () => [] }, location: { hash, pathname: '/' }, history: { replaceState: () => {} }, window: { addEventListener: () => {} }, URL, URLSearchParams, crypto, btoa, ...more };
-  runInNewContext(read('../public/form.js'), page);
-  return part;
-};
 test('only an https address in the link of an app becomes a link in the form', () => {
-  const open = (address: string) => openForm(`#collection=${encodeURIComponent(address)}`)('look');
+  const open = (address: string) => openPage({ hash: `#collection=${encodeURIComponent(address)}` }).at('look');
   assert.deepEqual([open(good.collection).hidden, open(good.collection).href], [false, good.collection]);
   for (const address of ['javascript:alert(1)', 'http://data.example.org/collection.json', 'data:text/html,x', '//data.example.org/', ' ', 'https://']) {
     assert.deepEqual([open(address).hidden, open(address).href], [true, undefined], address);
@@ -290,9 +288,10 @@ const HASH = createHash('sha256').update(RECEIPT).digest('hex');
 const hashed = ({ receipt: _, ...rest } = good, receipt_hash: unknown = HASH) => ({ ...rest, receipt_hash });
 
 test('the schema of a registration accepts what the Worker accepts', () => {
-  for (const body of [good, { ...good, notes: 'On the roof' }, { ...good, notes: null }, hashed()]) {
+  for (const body of [good, { ...good, consent: ARABIC }, { ...good, notes: 'On the roof' }, { ...good, notes: null }, hashed()]) {
     assert.deepEqual([check(body).ok, schema(body)], [true, true]);
   }
+  assert.deepEqual(JSON.parse(read('../registration.schema.json')).properties.consent.enum, Object.keys(CONSENTS));
   assert.deepEqual(JSON.parse(read('../registration.schema.json')).properties.collection.pattern, JSON.parse(read('../../schema/entry.schema.json')).properties.collection.pattern);
 });
 
@@ -364,6 +363,18 @@ test('only the hash of the receipt is stored', async () => {
   await send(env, post(good));
   const row = JSON.stringify(db.prepare('SELECT * FROM registration').get());
   assert.ok(!row.includes(RECEIPT) && !row.includes(TOKEN));
+});
+
+test('the version that was sent is the one that is stored, and an unknown one reaches nothing', async () => {
+  const { db, env, asked } = setup();
+  const stored = () => (db.prepare('SELECT consent FROM registration').get() as any)?.consent;
+  assert.deepEqual(await send(env, post({ ...good, consent: '2026-12-25-fr' })), [400, { error: 'input', fields: ['consent'] }]);
+  assert.deepEqual(asked, []);
+  // A repeat stores the text the person read last.
+  for (const consent of [ARABIC, CONSENT, ARABIC]) {
+    assert.equal((await send(env, post({ ...good, consent })))[0], 202);
+    assert.equal(stored(), consent);
+  }
 });
 
 test('a refused Thing can be sent again', async () => {
@@ -616,12 +627,12 @@ test('the owner sees that a failed check gets a second look, until a good check,
 
 test('the page says when a Thing waits for a second look, and when there were too many requests', async () => {
   const told = async (answer: object, status = 200) => {
-    const page: any = openForm('', { fetch: async () => Response.json(answer, { status }) });
-    page('own-thing').value = THING;
-    page('own-receipt').value = RECEIPT;
-    page('manage').on.submit({ preventDefault: () => {} });
-    await new Promise((done) => { setImmediate(done); });
-    return page('message').textContent;
+    const { at } = openPage({ api: () => Response.json(answer, { status }) });
+    at('own-thing').value = THING;
+    at('own-receipt').value = RECEIPT;
+    at('manage').on.submit({ preventDefault: () => {} });
+    await settle();
+    return at('message').textContent;
   };
   assert.match(await told({ state: 'waiting', second_look: true }), /failed\. It is checked again on another day/);
   assert.match(await told({ state: 'waiting' }), /^Received\. The daily job/);

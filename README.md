@@ -26,8 +26,9 @@ notes: Optional short text for the reviewers
 request for you, see [docs/cms.md](docs/cms.md). The network page links to it once
 its sign in is set up.
 
-**With the intake form, without GitHub.** It asks only for an email address, and keeps it
-private. A daily job turns it into a pull request, see [docs/intake.md](docs/intake.md).
+**With the intake form, without GitHub.** It is in English and Egyptian Arabic.
+It asks only for an email address, and keeps it private. A daily job turns it into a pull
+request, see [docs/intake.md](docs/intake.md).
 
 | Field | Required | Meaning |
 | --- | --- | --- |

@@ -32,7 +32,7 @@ header and the Turnstile token.
 | `collection` | The https address. It ends in `/thing=<uuid>/collection.json`, with no user, `?` or `#`, at most 1000 characters |
 | `contact` | One email address, at most 254 characters. **Private** |
 | `notes` | Optional, one line, at most 280 characters, no email address. **Public** |
-| `consent` | The version of the text the person accepted, now `2026-12-25` |
+| `consent` | The version of the text the person read and accepted, `2026-12-25` for English and `2026-12-25-ar-EG` for Egyptian Arabic. The Worker stores the one that was sent. It accepts only those in [consent.ts](../intake/src/consent.ts) |
 | `receipt` | The secret text, see [The receipt](#the-receipt). The form uses it when it makes the receipt itself |
 | `receipt_hash` | **Instead of `receipt`**, for a client that keeps the secret. SHA-256 of the receipt text, as 64 lower case hex characters |
 | `token` | The Turnstile token |
@@ -191,7 +191,15 @@ are on the same page. The client learns nothing about the registration.
 
 For both.
 
-- The fragment has `thing`, `collection` and `receipt_hash`, and nothing else. Encode each
+- **The language.** Add `lang` with the language that the app shows, as a tag like `ar` or `ar-EG`. It is
+  optional. Without it the form follows the browser, and with one it does not have it is in English.
+  A reload starts with the language of the browser again, since the page keeps nothing of the link.
+  The person can change it on the page, see [languages.md](languages.md#how-the-form-chooses).
+
+  ```text
+  https://<intake host>/#thing=<uuid>&collection=<address>&lang=ar
+  ```
+- The fragment has `thing`, `collection`, `receipt_hash` and `lang`, and nothing else. Encode each
   value for a URL. **Never put a receipt, notes or an email address in it.** A browser does
   not send the fragment to a server, and the page takes it out of the address bar.
 - A client that does not read the Collection itself can still open the form. The intake
@@ -480,7 +488,8 @@ after "Set up the repository" in the README.
   the text of the page read by someone who knows the privacy law that applies.
 - [ ] 8. `npx wrangler secret put TURNSTILE_SECRET` and paste the secret key. It goes in no
   file. If the Worker does not exist yet, the command offers to make it.
-- [ ] 9. `npm run deploy`. It stops while a placeholder is left or a file of the
+- [ ] 9. `npm run deploy`, and never `wrangler deploy` alone, since only this one writes
+  `public/lang/index.json`, the list of languages of the form. It stops while a placeholder is left or a file of the
   look is not the one in `brand/`, see [brand.md](brand.md), or a language file is wrong,
   see [languages.md](languages.md). Commit the changed files.
 

@@ -118,9 +118,14 @@ Rules that hold in every repo.
   removal, when the Thing is refused or when the row ends.
 - The intake Worker holds no GitHub credential and never fetches a submitted address.
   Its rules in `intake/src/check.ts` follow `schema/entry.schema.json`, and tests compare
-  them and `intake/registration.schema.json`. A new consent text needs a new version in
-  that file, in the page and in each file of `intake/public/lang/`. The
-  owner approves it, and only then its SHA-256 goes in `intake/src/consent.ts`, the one list.
+  them and `intake/registration.schema.json`. A consent text is in one file of
+  `intake/public/lang/`, and the English one in `intake/public/index.html` too. Each language has a version of its own,
+  and a changed text needs a new one. The owner approves it, or the manager agent the owner gave
+  this to, see [docs/languages.md](docs/languages.md#the-consent-text). Only then the version and its SHA-256 go in
+  `intake/src/consent.ts`, the one list. The Worker accepts each version in that list and stores
+  the one that was sent. The schema names the same versions.
+- The form changes its language in place and sends the version of the consent text on screen. A text of a
+  language file reaches the page as a text node only, and the choice is not stored.
 - For this flow say "register a Thing". Never say account or sign up, both app stores
   treat that in a special way.
 - An email address may stand only in `contact` of an entry. Never print a contact on

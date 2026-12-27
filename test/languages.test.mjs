@@ -56,7 +56,7 @@ test('the English texts are those of the intake form', () => {
   const html = read('intake/public/index.html');
   assert.equal(/data-version="([^"]+)"/.exec(html)[1], c.version);
   assert.deepEqual(blocksOf(html), [
-    f.page_title, en.shared.header, f.title, f.intro, fill(f.no_script, { registry_link: f.registry_link }), f.from_app, f.bad_link,
+    f.page_title, en.shared.header, en.shared.language, f.title, f.intro, fill(f.no_script, { registry_link: f.registry_link }), f.from_app, f.bad_link,
     f.thing, fill(f.thing_hint, { id: 'id', example: '123e4567-e89b-12d3-a456-426614174000' }),
     f.collection, fill(f.collection_hint, { path: PATH, at: '@' }), f.look_link,
     f.contact, f.contact_hint, f.notes, f.notes_hint, f.receipt_title, f.receipt_text, f.receipt_copy,
@@ -67,20 +67,13 @@ test('the English texts are those of the intake form', () => {
 
 test('the English messages are those of form.js', () => {
   const f = en.form;
+  // The table of the real script. What follows it needs a browser.
   const script = read('intake/public/form.js');
-  // The tables of the real script. What follows them needs a browser.
-  const tables = script.slice(script.indexOf('const STATES'), script.indexOf('// The part after #'));
-  const { STATES, SECOND_LOOK, ERRORS, FIELDS } = runInNewContext(`${tables}\n({ STATES, SECOND_LOOK, ERRORS, FIELDS })`);
-  const values = { path: '/thing=<the Thing id above>/collection.json', at: '@', host: 'challenges.cloudflare.com', start: 'osr_' };
-  const group = (start) => Object.fromEntries(Object.entries(f).filter(([key]) => key.startsWith(start)).map(([key, text]) => [key.slice(start.length), fill(text, values)]));
-  const named = (table) => Object.fromEntries(Object.entries(table).map(([key, text]) => [key.replaceAll(' ', '_'), text]));
-  assert.deepEqual({ ...named(STATES), second_look: SECOND_LOOK }, group('state_'));
-  assert.deepEqual(named(FIELDS), group('wrong_'));
-  const { other, no_answer: silent, ...errors } = group('error_');
-  assert.deepEqual(named(ERRORS), errors);
-  // All other sentences of the script.
-  const rest = [...script.replace(tables, '').matchAll(/'([A-Z][^'\n]*\.)'/g)].map((m) => m[1]);
-  assert.deepEqual(rest.sort(), [other, silent, ...Object.values(group('say_'))].sort());
+  const table = script.slice(script.indexOf('const MESSAGES'), script.indexOf('// The part after #'));
+  const messages = runInNewContext(`${table}\nMESSAGES`);
+  assert.deepEqual({ ...messages }, Object.fromEntries(Object.entries(f).filter(([key]) => /^(?:state|error|wrong|say)_/.test(key))));
+  // No sentence stands outside of the table.
+  assert.doesNotMatch(script.replace(table, ''), /'[A-Z][^'\n]*\.'/);
 });
 
 test('every text is one a page uses', () => {
@@ -102,8 +95,8 @@ test('how complete each language is', (t) => {
   assert.deepEqual([en.missing, ar.missing], [[], []]);
 });
 
-test('Arabic is not used by the form before its version is in the list', () => {
-  assert.deepEqual([ar.dir, ar.consent.version, ar.formReady, Object.hasOwn(CONSENTS, ar.consent.version)], ['rtl', '2026-12-25-ar-EG', false, false]);
+test('the form uses Arabic, since its version is in the list with the hash of its text', () => {
+  assert.deepEqual([ar.dir, ar.consent.version, ar.formReady, CONSENTS[ar.consent.version]], ['rtl', '2026-12-25-ar-EG', true, ar.consentHash]);
   assert.deepEqual([en.formReady, CONSENTS[en.consent.version]], [true, en.consentHash]);
   assert.deepEqual(formList(languages).map(({ tag }) => tag), languages.filter((l) => Object.hasOwn(CONSENTS, l.consent.version)).map(({ tag }) => tag));
   // The hash is over the version and the texts a person sees, sorted by key.

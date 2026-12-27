@@ -45,7 +45,8 @@ ask a maintainer to run it again.
 ## A language
 
 The texts of the network page and of the intake form can be in your language with one file and no
-code. The file gives the network page a folder of its own, such as `/ar-EG/`. [docs/languages.md](docs/languages.md) says how.
+code. The file gives the network page a folder of its own, such as `/ar-EG/`. The form uses a
+language only when its consent text is approved. [docs/languages.md](docs/languages.md) says how.
 
 ## Code
 
