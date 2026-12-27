@@ -157,6 +157,7 @@ test('the page takes its look from its own host, and its policy lets it', () => 
   assert.deepEqual(named.sort(), ['brand/apple-touch-icon.png', 'brand/cairo.woff2', 'brand/favicon.png', 'brand/logo.webp', 'brand/quicksand.woff2', 'brand/walkthru-earth.svg', 'form.css']);
   for (const path of named) assert.ok(existsSync(new URL(`../public/${path}`, import.meta.url)), path);
   assert.doesNotMatch(css, /@import|https?:|\/\//);
+  assert.match(css, /^body \{ font: [^;]* Quicksand, Cairo, system-ui, sans-serif;/m);
   // Cairo has the range of docs/brand.md, so a page with no Arabic does not load it.
   const range = (text: string) => text.match(/U\+[0-9A-F-]+/g);
   assert.deepEqual(range(/font-family: Cairo;.*/.exec(css)![0]), range(/```text\n(U\+20[^`]*)```/.exec(read('../../docs/brand.md'))![1]));

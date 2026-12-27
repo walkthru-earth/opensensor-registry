@@ -193,6 +193,7 @@ For both.
 
 - **The language.** Add `lang` with the language that the app shows, as a tag like `ar` or `ar-EG`. It is
   optional. Without it the form follows the browser, and with one it does not have it is in English.
+  A reload starts with the language of the browser again, since the page keeps nothing of the link.
   The person can change it on the page, see [languages.md](languages.md#how-the-form-chooses).
 
   ```text
@@ -487,7 +488,8 @@ after "Set up the repository" in the README.
   the text of the page read by someone who knows the privacy law that applies.
 - [ ] 8. `npx wrangler secret put TURNSTILE_SECRET` and paste the secret key. It goes in no
   file. If the Worker does not exist yet, the command offers to make it.
-- [ ] 9. `npm run deploy`. It stops while a placeholder is left or a file of the
+- [ ] 9. `npm run deploy`, and never `wrangler deploy` alone, since only this one writes
+  `public/lang/index.json`, the list of languages of the form. It stops while a placeholder is left or a file of the
   look is not the one in `brand/`, see [brand.md](brand.md), or a language file is wrong,
   see [languages.md](languages.md). Commit the changed files.
 

@@ -93,6 +93,13 @@ export const openPage = ({ hash = '', languages = ['en'], files = {}, api = () =
   const widgets: any[] = [];
   const removed: unknown[] = [];
   const loads: (() => void)[] = [];
+  // The time limit of each file, and a way to reach it at once.
+  const limits: { ms: number; end: () => void }[] = [];
+  const timeout = (ms: number) => {
+    const control = new AbortController();
+    limits.push({ ms, end: () => control.abort() });
+    return control.signal;
+  };
   const html = root.all.find((e) => e.name === 'html')!;
   const window = {
     addEventListener: (_: string, run: () => void) => { loads.push(run); },
@@ -105,15 +112,16 @@ export const openPage = ({ hash = '', languages = ['en'], files = {}, api = () =
       querySelectorAll: (what: string) => root.all.filter((e) => (what === 'button' ? e.name === 'button' : 'data-text' in e.attributes)),
     },
     location: { hash, pathname: '/' }, history: { replaceState: (_: unknown, __: unknown, path: string) => { addresses.push(path); } },
-    navigator: { languages }, window, URL, URLSearchParams, crypto, btoa, AbortSignal,
+    navigator: { languages }, window, URL, URLSearchParams, crypto, btoa, AbortSignal: { timeout },
     fetch: async (path: string, options: any) => {
       addresses.push(path);
       if (path.startsWith('/v1/')) { sent.push(options); const answer = api(options); return answer instanceof Response ? answer : Response.json(answer); }
-      const file = await (typeof files[path] === 'function' ? files[path]() : files[path]);
+      const ended = new Promise((_, fail) => { options?.signal?.addEventListener('abort', () => fail(new Error('too late'))); });
+      const file: any = await Promise.race([typeof files[path] === 'function' ? files[path]() : files[path], ended]);
       return file === undefined ? new Response('', { status: 404 }) : new Response(file);
     },
   });
   for (const run of loads) run();
   const choose = (tag: string) => { at('language').value = tag; at('language').on.change(); };
-  return { at, html, root, addresses, sent, widgets, removed, choose, title: () => root.all.find((e) => e.name === 'title')!.textContent };
+  return { at, html, root, addresses, sent, widgets, removed, limits, choose, title: () => root.all.find((e) => e.name === 'title')!.textContent };
 };

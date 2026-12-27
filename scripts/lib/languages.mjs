@@ -174,7 +174,7 @@ const readTranslation = (tag, doc, english, approved) => {
 
 // All languages, English first. Throws with one line for each fault. `formReady` says if the intake form may use a
 // language. When it is false, the whole form is in English. `missing` names the texts that are in English. `consentHash`
-// is what the owner puts in the list of approved texts.
+// goes in the list of approved texts once the owner, or the manager agent the owner gave this to, approves the text.
 export const readLanguages = (folder = LANGUAGES, approved = CONSENTS) => {
   const { doc: english, double } = parse(folder, 'en.json');
   const { errors: wrong, consentHash } = readEnglish(english, approved);

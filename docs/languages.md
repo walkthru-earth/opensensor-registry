@@ -1,8 +1,9 @@
 # Languages
 
 The texts of the network page and of the intake form are in `intake/public/lang/`, one file for
-each language. A new language is one new file and no code. The form shows each language
-whose consent text is approved, see [the form](#how-the-form-chooses).
+each language. A new language is one new file and no code. The network page comes in
+each of them. The form shows each language whose consent text is approved, see
+[how the form chooses](#how-the-form-chooses).
 
 | File | What |
 | --- | --- |
@@ -94,7 +95,7 @@ So it is all or nothing.
 - `version` is the English version, a dash and the tag, such as `2026-12-25-fr`.
 - **The file cannot approve itself.** The list in `intake/src/consent.ts` names each approved version
   with the SHA-256 of the whole block, the version and all its texts. The owner of the registry approves a
-  text, and a maintainer then adds that line. `npm test` prints the SHA-256.
+  text, or the manager agent the owner gave this to, an AI. A maintainer then adds that line. `npm test` prints the SHA-256.
 - A version that is not in the list is not approved. Until it is there, the whole form is in English for that
   language, never a mix. The network page does not need it and uses the language.
 - A version that is in the list with another text is an error. So each change after an approval needs a new
@@ -126,6 +127,7 @@ an issue or a pull request.
 3. English.
 
 The whole tag counts first and then the language alone. So `ar` and `ar-SA` find `ar-EG`, and `pt-BR` finds `pt`.
+`ar_EG` is read like `ar-EG`, since some phones write tags so.
 The person can change it in the menu at the top. Nothing is stored, so the next visit starts the same way
 again. A change keeps what was typed and the receipt. It clears the tick of the consent, since the person has not
 read that text in the new language. When a file does not load, the language on screen stays.

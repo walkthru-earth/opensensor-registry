@@ -111,7 +111,9 @@ const say = (key, pull) => {
 };
 const showWrong = () => {
   for (const name of FIELDS) {
-    if (wrong.includes(name)) putMessage(at(`${name}-error`), `wrong_${name}`);
+    // With the box ticked, the Worker does not know the consent text of this page, so the page is too old.
+    const old = name === 'consent' && at(name).checked;
+    if (wrong.includes(name)) putMessage(at(`${name}-error`), old ? 'wrong_receipt' : `wrong_${name}`);
     else at(`${name}-error`).textContent = '';
     if (!UNSEEN.includes(name)) at(name).setAttribute('aria-invalid', String(wrong.includes(name)));
   }
@@ -255,7 +257,9 @@ const choose = async ({ tag, dir }, byPerson) => {
 
 // The whole tag first, then the language alone. So ar and ar-SA find ar-EG, and pt-BR finds pt.
 const find = (list, wanted) => {
-  const [full, short] = [wanted.toLowerCase(), wanted.toLowerCase().split('-')[0]];
+  // Some phones write ar_EG.
+  const full = wanted.toLowerCase().replaceAll('_', '-');
+  const [short] = full.split('-');
   const by = (test) => list.find(({ tag }) => test(tag.toLowerCase()));
   return by((tag) => tag === full) ?? by((tag) => tag === short) ?? by((tag) => tag.split('-')[0] === short);
 };

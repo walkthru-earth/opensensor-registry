@@ -49,6 +49,8 @@ for (const [what, hash, browser, tag] of [
   ['a browser with no known language', '', ['fr', 'arz'], 'en'],
   ['a browser that names none', '', [], 'en'],
   ['the link before the browser', '#lang=ar', ['en'], 'ar-EG'],
+  ['a tag as some phones write it', '#lang=ar_EG', ['en'], 'ar-EG'],
+  ['another region as some phones write it', '', ['ar_SA'], 'ar-EG'],
   ['the whole tag in the link', '#lang=AR-eg', ['en'], 'ar-EG'],
   ['English in the link', '#lang=en', ['ar'], 'en'],
   ['an unknown language in the link', '#lang=fr', ['ar'], 'en'],
@@ -215,6 +217,34 @@ test('a file that does not load keeps the language on screen, and the person is 
     const page = await open({ languages: ['ar'], files: { ...FILES, '/lang/index.json': list } });
     assert.deepEqual([page.at('languages').hidden, page.html.attributes.lang, page.addresses], [true, 'en', ['/', '/lang/index.json']]);
   }
+});
+
+test('a file that takes more than 10 seconds is given up', async () => {
+  const page = await open({ files: { ...FILES, '/lang/ar-EG.json': new Promise(() => {}) } });
+  page.choose('ar-EG');
+  await settle();
+  assert.deepEqual(page.limits.map(({ ms }) => ms), [10_000, 10_000]);
+  assert.equal(page.at('language').value, 'ar-EG');
+  page.limits[1].end();
+  await settle();
+  assert.deepEqual([page.html.attributes.lang, page.at('language').value, page.at('language-error').textContent], ['en', 'en', en.form.error_other]);
+});
+
+test('a consent version that the Worker refuses asks for a new page, and not for a tick that is there', async () => {
+  const page = await open({ languages: ['ar'], api: () => Response.json({ error: 'input', fields: ['consent'] }, { status: 400 }) });
+  fillIn(page);
+  await submit(page);
+  assert.equal(page.sent.length, 1);
+  assert.equal(page.at('consent-error').textContent, ar.form.wrong_receipt);
+  // Another language clears the tick, so then the tick is what is missing.
+  page.choose('en');
+  await settle();
+  assert.equal(page.at('consent-error').textContent, en.form.wrong_consent);
+});
+
+test('a browser does not bring back an old tick or an old choice after a reload', () => {
+  const page = openPage();
+  for (const id of ['consent', 'language']) assert.equal(page.at(id).attributes.autocomplete, 'off', id);
 });
 
 test('an older answer never replaces a newer choice', async () => {
