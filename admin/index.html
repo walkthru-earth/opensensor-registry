@@ -57,5 +57,20 @@
     ></script>
     <!-- After the CMS. It names the file after the Thing, fills in the contact and starts the CMS. -->
     <script src="form.js"></script>
+    <!-- The browser reads this after the scripts. form.js marks the page when it ran, so then this never shows. -->
+    <style>
+      #not-loaded {
+        padding: 24px;
+        font: 500 18px/1.6 Quicksand, sans-serif;
+        text-align: center;
+      }
+      html[data-started] #not-loaded {
+        display: none;
+      }
+    </style>
+    <div id="not-loaded">
+      <p>The form did not load. Load the page again.</p>
+      <p lang="ar" dir="rtl">النموذج محملش. حمل الصفحة تاني.</p>
+    </div>
   </body>
 </html>

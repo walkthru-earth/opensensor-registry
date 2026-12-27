@@ -74,7 +74,7 @@ collections:
         hint: The https:// address of your collection.json. It ends in thing=, your Thing UUID in lower case and /collection.json.
         hint_localized:
           ar: اكتب عنوان ملف collection.json بتاع الجهاز. لازم يبدأ بـ https، وفي آخره thing وعلامة = وكود الجهاز بحروف صغيرة وبعدهم اسم الملف.
-        # The form refuses an address that is in the list, for a Thing with an entry.
+        # For a Thing in the list that the index of the site does not have yet, such as a draft. See form.js.
         unique: true
         # The rule of schema/entry.schema.json, and the end that every check asks for. The UUID of the Thing comes from it.
         pattern:

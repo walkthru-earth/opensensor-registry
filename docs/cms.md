@@ -195,7 +195,8 @@ The sign in message must then carry `refreshToken` next to `token` [8].
 
 ## Test by hand after setup
 
-None of this has been run. Use a second GitHub account that has no access to the
+None of this has been run with a second account. The first test with a real sign in is under
+[What was checked](#what-was-checked). Use a second GitHub account that has no access to the
 repository [3]. Use a private browser window.
 
 | Step | Expect |
@@ -277,14 +278,15 @@ Each entry has an address that ends in `/thing=<uuid>/collection.json`, the chec
 | Part | What it does | Without it |
 | --- | --- | --- |
 | `thing_uuid` in `form.js` | Gives `config.yml` the UUID at the end of the address as the file name | The CMS makes the file name from the whole address |
-| `fillIn` in `form.js` | Puts `?contact=<username>` in the address of the form, and the CMS takes first values from there. It reads only the username from the sign in that the CMS keeps in the browser storage | People type their username. The CMS has a tag for it, but only for hidden fields |
+| `fillIn` in `form.js` | Puts `?contact=<username>` in the address of the form, and the CMS takes first values from there. It takes the place of a contact in a link. It reads only the username from the sign in that the CMS keeps in the browser storage | People type their username. The CMS has a tag for it, but only for hidden fields |
+| `isListed` in `form.js` | Refuses a new entry for a Thing that is in `index.json` of this site, whatever its address. It reads that file once for each page. When it cannot, the save goes on | The CMS adds `-1` to the file name |
 | `validate` in `form.js` | Refuses an address of another Thing in a saved entry, since the CMS keeps the file name | It saves, and only the check of the pull request refuses it |
-| `CMS_MANUAL_INIT` in `index.html` | The CMS waits for `form.js` to start it, so there is no form when that file did not load | A wrong file name, as in the first row |
-| `unique` in `config.yml` | Refuses an address that is in the list | The CMS adds `-1` to the file name |
+| `CMS_MANUAL_INIT` in `index.html` | The CMS waits for `form.js` to start it, so there is no form when that file did not load. A static text in two languages says so | A wrong file name, as in the first row |
+| `unique` in `config.yml` | Refuses an address that is in the list of the CMS, for a draft or an entry that `index.json` does not have yet | The CMS adds `-1` to the file name |
 | `allow_incomplete_drafts: false` | A draft must have a good address too | A draft with no address gets a random file name |
 
-Two people can still send the same Thing, and a Thing in the list can come again with another address. The CMS then adds
-`-1` to a name it knows. The check of the pull request refuses each file name that is not a UUID, and says so.
+Two people can still send the same Thing at the same time. A draft that the CMS knows can come again with another address, and
+the CMS then adds `-1` to its name. The check of the pull request refuses each file name that is not a UUID, and says so.
 
 ### Languages
 
@@ -298,7 +300,7 @@ The buttons and messages of the CMS are formal Arabic, as its authors wrote them
 texts in `config.yml` are Egyptian Arabic. The labels and hints of the fields have a text for
 each language, in `label_localized` and `hint_localized`. The CMS has no such option for the
 messages of the patterns, so these hold both languages, English
-first. The one message of `form.js` is in that file. The name and the description of the collection are in English only. The CMS shows the
+first. The messages of `form.js` are in that file, and the text for a form that did not load is in `index.html`. The name and the description of the collection are in English only. The CMS shows the
 description on one line and cuts the rest.
 
 Arabic letters are drawn in Cairo and all others in Quicksand. The CMS takes one font name, so
@@ -571,6 +573,7 @@ test compares them.
 | The merge of an entry of a guest, and the same way in Safari and with a screen reader | **Not tested** |
 | `form.js` on the `test-repo` backend, 2026-12-27, headless Chrome at 1280 and 390 px in English and Arabic, with a made up username | The form shows the address, the contact and the notes. The file has only those. An address with no UUID, with upper case or with a character missing, and a Thing that is in the list do not save. Both entries of `things/` open and save, and so does a new one three times, with the same names. A changed UUID is refused |
 | `form.js` with the GitHub backend and a stand in for the GitHub API in the same browser, in English at 1280 px, with write access and with a fork | The username is in the contact. Each save commits one file `things/<uuid>.yaml` to one branch. Send for Review gives one pull request |
+| The same stand in, with write access, and a stand in for the sign in Worker | A sign in on the address of the form fills in the contact. A contact in a copied link, or of the person before, is replaced, and one typed by hand stays. In both languages and widths, a Thing in `index.json` with another address does not save, and the text for a form that did not load shows only without `form.js` |
 | The form before `form.js`, 2026-12-27, the owner with a real GitHub sign in on the live page in a desktop browser | The draft was saved, and Send for Review opened pull request 42 from a branch `cms/things/<uuid>` of this repository, first as a draft and then ready for review. Its one file held only the collection, contact and notes. The checks started by themselves. `Entries` refused it, since the example has no data file. It was closed without merging |
 | The form with `form.js` and a real sign in, the way through a fork, saving again after 8 hours, and the hosts used after sign in | **Not tested** |
 | Sign in popup and renewal with a made up token, 2026-12-26, in Chrome, with the code of [10] on a local server in the place of the sign in Worker | The popup hands its message back. The `POST` to `/auth` passes the policy and shows the error of the stand in. Without the origin in `connect-src` the browser blocks it |

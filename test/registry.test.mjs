@@ -1373,7 +1373,12 @@ test('the form and the schema have the same patterns', { skip: !existsSync(join(
 
 test('the page of the form may talk to GitHub and the sign in Worker of base_url, and to no other host', { skip: !existsSync(join(ROOT, 'admin')) }, () => {
   const { base_url: worker } = YAML.parse(readFileSync(join(ROOT, 'admin/config.yml'), 'utf8')).backend;
-  const [, allowed] = /connect-src ([^;"]*)/.exec(readFileSync(join(ROOT, 'admin/index.html'), 'utf8'));
+  const [, policy] = /http-equiv="Content-Security-Policy"\s+content="([^"]*)"/.exec(readFileSync(join(ROOT, 'admin/index.html'), 'utf8'));
+  // All of it, so each change of the policy is a change here too.
+  assert.deepEqual(policy.split('; '), ["default-src 'self'", "script-src 'self'", "style-src 'self' 'unsafe-inline'", "font-src 'self'",
+    "img-src 'self' blob: data: https://avatars.githubusercontent.com", 'media-src blob:', 'frame-src blob:', 'manifest-src blob:',
+    "connect-src 'self' blob: data: https://api.github.com https://sveltia-cms-auth.walkthru-earth.workers.dev", "object-src 'none'", "base-uri 'self'", "form-action 'none'"]);
+  const [, allowed] = /connect-src ([^;"]*)/.exec(policy);
   assert.deepEqual(allowed.trim().split(/\s+/).sort(), ["'self'", 'blob:', 'data:', 'https://api.github.com', new URL(worker).origin].sort());
 });
 
