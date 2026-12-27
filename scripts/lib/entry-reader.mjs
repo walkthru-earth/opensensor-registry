@@ -39,14 +39,16 @@ export const readSimpleEntry = (text) => {
   for (const line of text.replaceAll('\r\n', '\n').split('\n')) {
     if (HIDDEN.test(line)) return undefined;
     if (/^ *(#.*)?$/.test(line)) continue;
-    const [, key, rest] = /^(collection|contact|contact_private|notes): +(\S.*?) *$/.exec(line) ?? [];
+    const [, key, rest] = /^(collection|contact|contact_private|guest|notes): +(\S.*?) *$/.exec(line) ?? [];
     if (!key || Object.hasOwn(found, key)) return undefined;
-    if (key === 'contact_private') found[key] = /^true(?: +#.*)?$/.test(rest) || undefined;
+    if (key === 'contact_private' || key === 'guest') found[key] = /^true(?: +#.*)?$/.test(rest) || undefined;
     else found[key] = valueOf(rest);
     if (found[key] === undefined) return undefined;
   }
   if (!isAddress(found.collection) || (found.notes !== undefined && !isNotes(found.notes))) return undefined;
   const hidden = found.contact_private === true;
-  if (hidden === (found.contact !== undefined) || (!hidden && !isContact(found.contact))) return undefined;
+  // Exactly one of the three. An entry with guest is not one of the intake with receipts, so hidden is false for it.
+  if ([found.contact, found.contact_private, found.guest].filter((value) => value !== undefined).length !== 1) return undefined;
+  if (found.contact !== undefined && !isContact(found.contact)) return undefined;
   return { collection: found.collection, notes: found.notes, hidden };
 };

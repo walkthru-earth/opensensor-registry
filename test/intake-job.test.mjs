@@ -1402,7 +1402,8 @@ test('the reader of the job and the parser of the entry check never disagree, an
     '&a b', '*a', '| ', '>-', '[a]', '{a: b}', '@a', '`a`', '%a', '#a', '# a', 'yes', 'true', 'True', 'null', '~', '1', '1e3', '0x1f', '1_0', '1 2', '2026-12-25', '2026-12-25 10:00:00', 'NaN', '.nan', '.inf', '12:30', 'a, b', 'a]', '\u00e9', '\t a', 'a\tb', 'a\t# x', '', '""', "''", 'a@b', '=', '<<', '...', '---', '\ufeffa', 'a\u2028b'];
   const texts = [
     ...values.flatMap((value) => [`collection: ${address}\n${id}\nnotes: ${value}\n`, `notes:  ${value}  \ncollection: "${address}"\n${id}`]),
-    ...values.map((value) => `collection: ${value}\n${id}\n`), ...values.map((value) => `collection: ${address}\ncontact: ${value}\n`), ...values.map((value) => `collection: ${address}\ncontact_private: ${value}\n`),
+    ...values.map((value) => `collection: ${value}\n${id}\n`), ...values.map((value) => `collection: ${address}\ncontact: ${value}\n`), ...values.map((value) => `collection: ${address}\ncontact_private: ${value}\n`), ...values.map((value) => `collection: ${address}\nguest: ${value}\n`),
+    `collection: ${address}\nguest: true\nnotes: "On the roof"\n`, `collection: ${address}\nguest: true\nguest: true\n`, `collection: ${address}\nguest: true\ncontact: octocat\n`, `collection: ${address}\nguest: true\n${id}\n`,
     `collection: ${address}\n`, `collection: ${address}\n${id}\ncontact: octocat\n`, `collection: ${address}\n${id}\n${id}\n`, `collection: ${address}\n${id}\nnotes: a\n  b\n`,
     `collection: ${address}\n${id}\nx: 1\n`, ` collection: ${address}\n ${id}\n`, `---\ncollection: ${address}\n${id}\n`, `collection: ${address}\n${id}\n---\n`, `"collection": ${address}\n${id}\n`, `collection : ${address}\n${id}\n`, `collection:${address}\n${id}\n`,
     `\ufeffcollection: ${address}\n${id}\n`, `collection: ${address}\r${id}\r`, `collection: ${address}\n${id}\n# ${'x'.repeat(4096)}\n`, `collection: ${address}\n${id}\n  # x\n\n`,
@@ -1416,6 +1417,7 @@ test('the reader of the job and the parser of the entry check never disagree, an
     assert.deepEqual([mine, errors], [{ collection: theirs?.collection, notes: theirs?.notes, hidden: theirs?.contact_private === true }, []], text);
   }
   assert.ok(read > 30, String(read));
+  assert.deepEqual(readSimpleEntry(`collection: ${address}\nguest: true\n`), { collection: address, notes: undefined, hidden: false });
   for (const text of texts.slice(-15, -1)) assert.equal(readSimpleEntry(text), undefined, text);
   for (const notes of [undefined, 'On the roof', '\\ "x" \'y\' # z: 1', '\\ud83d', '\\\\x', '\u{1f6f0} caf\u00e9', '- a']) {
     assert.deepEqual(readSimpleEntry(entryText({ collection: address, notes })), { collection: address, notes, hidden: true });
@@ -1675,4 +1677,30 @@ test('each question and each report to the Worker is sent again once after a 401
   const worker = workerClient({ url: 'https://intake.example', oidc: async () => 'x', fetcher: async () => { calls += 1; return new Response('no', { status: 401 }); }, waitMs: 0 });
   for (let n = 0; n < 20; n += 1) await assert.rejects(worker.report(row, 'listed', 1), /401/);
   assert.equal(calls, 25);
+});
+
+test('an entry of a guest never belongs to a row of the intake, and its pull request stays', async (t) => {
+  const OTHER_ID = idOf(2);
+  const w = world(t);
+  w.good(FIXED);
+  await w.register(FIXED);
+  await w.run();
+  w.github.merge(1);
+  await w.run();
+  assert.equal(w.state(FIXED), 'listed');
+  // The same address, but the entry of a guest now stands on main. The receipt removes only what it listed.
+  const entry = `collection: "${urlOf(FIXED)}"\nguest: true\n`;
+  w.github.branches.get('main').set(fileOf(FIXED), entry);
+  await w.run();
+  assert.equal(w.state(FIXED), 'replaced');
+  await w.own('DELETE', FIXED);
+  await w.run();
+  assert.deepEqual([w.state(FIXED), w.github.open().length, w.github.branches.get('main').get(fileOf(FIXED))], ['replaced', 0, entry]);
+  // The daily job closes a left over pull request of its own only.
+  w.github.branches.set(`guest/add-${OTHER_ID}`, new Map([[fileOf(OTHER_ID), entry]]));
+  const pull = { ...w.github.pulls[0], number: 2, state: 'open', merged_at: null, title: `Add Thing ${OTHER_ID}`, head: { ...w.github.pulls[0].head, ref: `guest/add-${OTHER_ID}` } };
+  w.github.pulls.push(pull);
+  await w.run();
+  assert.equal(pull.state, 'open');
+  assert.ok(w.github.branches.has(`guest/add-${OTHER_ID}`));
 });
