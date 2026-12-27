@@ -207,7 +207,8 @@ some stores answer 403 for a file that its owner deleted. The table in
   that was read shows only as the warning `OST-CRL-008`. It sets no mark, and it keeps an old one.
 - A year or month Catalog can be left over in a folder with such a date after its files were
   deleted. When a full listing shows no data file and no File Item there, the folder does not count.
-  Its Catalogs are checked like any other, so a dead link in one is a warning. The folder still
+  Its Catalogs are checked like any other, so a dead link in one is a warning. A wrong name there,
+  or a template link that does not fit the newest file, can mark the Thing. The folder still
   counts without a listing, when it is beyond the first 10 such folders or 20 such Catalogs, when
   its listing fails or is too long, and when a File Item that its Catalog links could not be read.
 - When a full listing does not have a year or month Catalog that is still linked, and its read fails,
@@ -220,7 +221,8 @@ some stores answer 403 for a file that its owner deleted. The table in
   looks like a File Item that could not be read. It keeps a mark until the host drops the link.
   When no File Item was read together with its Parquet file, it can also make the Thing
   `unreachable`. When the listing shows no data file at all, such a link counts for nothing. A link
-  to a File Item that starts more than one day after the check sets no mark and keeps none by itself.
+  to a File Item that starts more than one day after the check sets no mark and keeps none by itself,
+  when `OST-NAM-004` names its folder.
 - A check during an upload can mark a Thing for one day, which never removes it from the
   Catalog, since that takes 30 days.
 - The check runs in a process of its own. It starts no read after 60 seconds or 64 MiB, and
@@ -243,7 +245,8 @@ A check that did not end does not clear a mark either.
   what the board wrote, and finds it good. `warnings` say what the last run did.
 - What the host writes never keeps a mark, and neither does a Thing that has no data file. The
   table below has the two exceptions, a Catalog that could not be read and files that start after
-  the check. This is another question than `store_checked`, which also needs the newest data files.
+  the check. Many left over Catalogs can also use up the time, which keeps a mark.
+  This is another question than `store_checked`, which also needs the newest data files.
 - The mark `unreachable` of a store says only that its data could not be read. So it also ends
   when a check reads a File Item with its Parquet file.
 - On a store without a listing a mark can also end on a day when a year or month Catalog could
@@ -258,7 +261,7 @@ A check that did not end does not clear a mark either.
 | --- | --- |
 | `OST-CRL-001`, `OST-CRL-008` or `OST-CRL-011` on a document of the board | Yes, it was not read, or not in full |
 | The same on a document of the host, the thumbnail or a listing | No, the board did not write it |
-| `OST-CRL-001` or `OST-CRL-008` on a File Item that starts after the check and that a full listing does not have | No, only a left over Catalog of the host names it. The line on `OST-NAM-004` comes first |
+| `OST-CRL-001` or `OST-CRL-008` on a File Item that starts after the check and that a full listing does not have, when `OST-NAM-004` names its folder | No, only a left over Catalog of the host names it. The line on `OST-NAM-004` comes first |
 | `OST-CRL-002`, a crash or no time | Yes, the check did not run to its end |
 | `OST-CRL-008` on a folder that is no part of the layout, or on too many names or years | No, none of the newest files is there. The next but one line comes first |
 | `OST-CRL-003` or `OST-CRL-012`, older files or months were left out | No, the check was not asked to read them |
@@ -282,8 +285,9 @@ The 30 days and the order follow the same line.
   likely ours. Then the time of these checks does not count. With one store nobody can tell.
 - The self test shows that the validator starts and works on a local folder. It does not show
   that reads over the network work.
-- A marked Thing whose store is so slow that the newest three months take longer than the 60
-  seconds keeps its mark also when it was mended. The age of a store is no reason for that.
+- A marked Thing whose store is so slow that the newest three months, with any left over Catalogs,
+  take longer than the 60 seconds keeps its mark also when it was mended. The age of a store is no
+  reason for that.
 
 In a pull request and in the intake.
 
