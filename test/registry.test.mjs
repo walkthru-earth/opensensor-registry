@@ -6,7 +6,7 @@ import { createHash } from 'node:crypto';
 import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
 import { createServer } from 'node:http';
 import { pathToFileURL } from 'node:url';
 import { after, test } from 'node:test';
@@ -21,7 +21,8 @@ import { factsOf, short } from '../scripts/lib/facts.mjs';
 import { fetchDocument } from '../scripts/lib/fetch.mjs';
 import { GRACE_DAYS, carry, lastRead, loadHistory, siteOf } from '../scripts/lib/history.mjs';
 import { authorOf, ownershipErrors, pathErrors } from '../scripts/lib/ownership.mjs';
-import { buildCatalog, buildIndex, indexText, renderPage } from '../scripts/lib/network.mjs';
+import { LANGUAGES, readLanguages } from '../scripts/lib/languages.mjs';
+import { buildCatalog, buildIndex, indexText, renderPages, renderReadme } from '../scripts/lib/network.mjs';
 import { ROOT, loadSpec } from '../scripts/lib/spec.mjs';
 import { escapeHtml, printable } from '../scripts/lib/text.mjs';
 import { HOST_FILE, upload } from '../scripts/store-upload.mjs';
@@ -30,6 +31,9 @@ import { checkOnce, inTurns } from './quick.mjs';
 const FIXED = '3f2b9c1e-6a7d-4e58-9b1c-2d4f6a8e0c13';
 const MOVING = '7c1e4b9a-3d52-4f86-a0b7-e9d2c5f81a46';
 const spec = await loadSpec();
+// The page at the top of the site, which is in English.
+const languages = readLanguages();
+const renderPage = (index, options) => renderPages(index, languages, options)['index.html'];
 const example = (id) => readFileSync(join(spec.folder, 'examples', `thing=${id}`, 'collection.json'));
 const urlOf = (id) => `https://store.example/net/thing=${id}/collection.json`;
 const yamlOf = (id) => `collection: ${urlOf(id)}\ncontact: octocat\n`;
@@ -211,9 +215,18 @@ test('the build links valid Things and marks the others', async () => {
   assert.doesNotMatch(read('index.html'), /<script/);
   assert.doesNotMatch(read('README.md'), /[^\\]<script/);
   assert.equal(read('admin/index.html'), 'cms');
-  const first = readdirSync(out).filter((n) => !['admin', 'brand'].includes(n)).map(read);
+  // Every file the build writes itself, in the folders of the languages too.
+  const written = () => readdirSync(out, { recursive: true, withFileTypes: true }).filter((e) => e.isFile()).map((e) => relative(out, join(e.parentPath, e.name)))
+    .filter((n) => !/^(admin|brand)\//.test(n)).sort();
+  assert.deepEqual(written(), ['AGENTS.md', 'README.md', ...languages.slice(1).map((l) => `${l.tag}/index.html`), 'catalog.json', 'favicon.ico', 'index.html', 'index.json'].sort());
+  const first = written().map(read);
+  // The sign in is not said to work, so no page links to the form.
+  for (const path of written().filter((n) => n.endsWith('.html'))) assert.doesNotMatch(read(path), /admin\//, path);
+  // What an earlier build left behind goes.
+  mkdirSync(join(out, 'fr'));
+  writeFileSync(join(out, 'fr/index.html'), 'old');
   await make();
-  assert.deepEqual(readdirSync(out).filter((n) => !['admin', 'brand'].includes(n)).map(read), first);
+  assert.deepEqual(written().map(read), first);
 });
 
 test('the cell of the index is the one the File Items name', async () => {
@@ -341,22 +354,25 @@ const HOSTILE = ['<script>alert(1)</script>', '"><img src=x onerror=alert(1)>', 
 test('hostile text cannot leave its place on the page', () => {
   const thing = (change) => ({ id: FIXED, entry: `things/${FIXED}.yaml`, collection: urlOf(FIXED), status: 'valid', title: 'T', mobility: 'fixed',
     grid_code: null, temporal: ['2026-01-01T00:00:00Z', null], updated: '2026-01-01T00:00:00Z', stale: false, errors: [], ...change });
-  const page = (change) => renderPage({ generated: day(0), things: [thing(change)] }, { form: true });
-  const tags = (html) => html.match(/<[a-z!/][^>]*>/gi).map((t) => t.replace(/href="[^"]*"/, 'href')).join('');
-  assert.doesNotMatch(tags(page({})), /<script|style=| on[a-z]+=/i);
-  for (const key of ['title', 'mobility', 'grid_code', 'status', 'updated']) {
-    // A value that is not known has a bdi of its own, so harmless text is what to compare with.
-    const plain = tags(page({ [key]: 'x' })).replace(/class="[^"]*"/g, '');
-    for (const text of HOSTILE) assert.equal(tags(page({ [key]: text })).replace(/class="[^"]*"/g, ''), plain, `${key} ${text}`);
+  for (const path of Object.keys(renderPages({ things: [] }, languages, {}))) {
+    const page = (change) => renderPages({ generated: day(0), things: [thing(change)] }, languages, { form: true, site: SITE })[path];
+    const tags = (html) => html.match(/<[a-z!/][^>]*>/gi).map((t) => t.replace(/href="[^"]*"/, 'href')).join('');
+    assert.doesNotMatch(tags(page({})), /<script|style=| on[a-z]+=/i);
+    for (const key of ['title', 'mobility', 'grid_code', 'status', 'updated']) {
+      // A value that is not known has a bdi of its own, so harmless text is what to compare with.
+      const plain = tags(page({ [key]: 'x' })).replace(/class="[^"]*"/g, '');
+      for (const text of HOSTILE) assert.equal(tags(page({ [key]: text })).replace(/class="[^"]*"/g, ''), plain, `${key} ${text}`);
+    }
+    for (const text of HOSTILE) {
+      // An address that is not https is shown as text.
+      assert.doesNotMatch(page({ collection: text }), /<td><a /);
+    }
+    assert.ok(page({ collection: 'https://a.example/"><script>&' }).includes('<a href="https://a.example/&quot;&gt;&lt;script&gt;&amp;">'));
+    assert.match(page({ title: '&lt;b&gt;' }), /&amp;lt;b&amp;gt;/);
+    assert.doesNotMatch(page({ collection: 'http://a.example/collection.json' }), /<td><a /);
+    // What the page does not show stays off it.
+    assert.doesNotMatch(page({ notes: 'NOTES-TEXT', contact: 'me@example.org', errors: ['ERROR-TEXT'] }), /NOTES-TEXT|example\.org|ERROR-TEXT/);
   }
-  for (const text of HOSTILE) {
-    // An address that is not https is shown as text.
-    assert.doesNotMatch(page({ collection: text }), /<td><a /);
-  }
-  assert.match(page({ title: '&lt;b&gt;' }), /&amp;lt;b&amp;gt;/);
-  assert.doesNotMatch(page({ collection: 'http://a.example/collection.json' }), /<td><a /);
-  // What the page does not show stays off it.
-  assert.doesNotMatch(page({ notes: 'NOTES-TEXT', contact: 'me@example.org', errors: ['ERROR-TEXT'] }), /NOTES-TEXT|example\.org|ERROR-TEXT/);
 });
 
 // Embeddings, overrides and isolates, which reach past the end of a text.
@@ -382,19 +398,19 @@ test('no file of the site has an override of a title, also not one of an earlier
   const ids = TITLES.map((_, n) => `00000000-0000-4000-8000-00000000000${n}`);
   const things = folder(Object.fromEntries(ids.map((id) => [`${id}.yaml`, yamlOf(id)])));
   const out = join(scratch, 'direction');
-  const files = ['index.json', 'catalog.json', 'README.md', 'index.html'];
+  const files = ['index.json', 'catalog.json', 'README.md', 'index.html', 'ar-EG/index.html'];
   const old = (n) => ({ id: ids[n], collection: urlOf(ids[n]), title: TITLES[n][0], mobility: 'fixed', bbox: [1, 2, 3, 4], grid_code: null, temporal: [day(0), null], updated: day(0), last_checked: day(0) });
   // The titles come from an earlier index, once of failing Things and once of valid ones that this run has no time for.
   for (const [state, extra] of [[{ status: 'unreachable', unreachable_since: day(0) }, {}], [{ status: 'valid' }, { budgetMs: 0 }]]) {
     const last = JSON.stringify({ generated: day(0), things: ids.map((_, n) => ({ ...old(n), ...state })) });
     const index = await build({ things, out, admin: join(scratch, 'none'), now: day(1), site: SITE, options: fast({ [`${SITE}/index.json`]: last }, extra) });
     assert.deepEqual(index.things.map((t) => t.title), TITLES.map(([, shown]) => shown));
-    const [json, catalog, readme, html] = files.map((name) => readFileSync(join(out, name), 'utf8'));
-    for (const text of [json, catalog, readme, html]) assert.doesNotMatch(text, BIDI);
+    const [json, catalog, readme, ...pages] = files.map((name) => readFileSync(join(out, name), 'utf8'));
+    for (const text of [json, catalog, readme, ...pages]) assert.doesNotMatch(text, BIDI);
     assert.deepEqual(JSON.parse(catalog).links.filter((l) => l.rel === 'child').map((l) => l.title).sort(), TITLES.map(([, shown]) => shown).sort());
     for (const [, shown] of TITLES) {
       assert.ok(readme.includes(`[${shown}](`), shown);
-      assert.ok(html.includes(`"><bdi>${shown}</bdi></a></td>`), shown);
+      for (const html of pages) assert.ok(html.includes(`"><bdi>${shown}</bdi></a></td>`), shown);
     }
   }
   // One with nothing left is not linked.
@@ -413,7 +429,7 @@ test('the page keeps each value apart from the direction of the text around it',
   assert.equal(cells({ title: null, id: null, collection: null })[0], `<bdi dir="ltr">things/${FIXED}.yaml</bdi>`);
   assert.deepEqual(cells({ status: 'new', mobility: 'flying', last_checked: null }).slice(1, 3), ['<span class="new"><bdi>new</bdi></span>', '<bdi>flying</bdi>']);
   assert.deepEqual(cells({ mobility: null, grid_code: null, temporal: null, updated: null }).slice(2), ['', '', '', '']);
-  assert.match(renderPage({ generated: day(1), things: [] }, {}), /Last run <bdi dir="ltr">2026-01-02 00:00<\/bdi> UTC/);
+  assert.match(renderPage({ generated: day(1), things: [] }, {}), /Last run <bdi dir="ltr">2026-01-02 00:00 UTC<\/bdi>/);
 });
 
 test('no style names the left or the right side', () => {
@@ -428,12 +444,14 @@ test('no style names the left or the right side', () => {
   }
 });
 
-test('the policy of the page allows its one style, no script and no other host', () => {
-  const html = renderPage({ generated: day(0), things: [] }, { form: true });
-  const policy = /Content-Security-Policy" content="([^"]*)"/.exec(html)[1];
-  const style = /<style>([^]*?)<\/style>/.exec(html)[1];
-  const hash = createHash('sha256').update(style).digest('base64');
-  assert.equal(policy, `default-src 'none'; style-src 'sha256-${hash}'; font-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'`);
+test('the policy of each page allows its one style, no script and no other host', () => {
+  for (const html of Object.values(renderPages({ generated: day(0), things: [] }, languages, { form: true, site: SITE }))) {
+    const policy = /Content-Security-Policy" content="([^"]*)"/.exec(html)[1];
+    const style = /<style>([^]*?)<\/style>/.exec(html)[1];
+    const hash = createHash('sha256').update(style).digest('base64');
+    assert.equal(policy, `default-src 'none'; style-src 'sha256-${hash}'; font-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'`);
+    assert.doesNotMatch(html, /<script|<iframe|http-equiv="refresh"| on[a-z]+=| style=/i);
+  }
 });
 
 // Shapes a document can take after its owner changes it, with no pull request. No schema is trusted to stop them.
@@ -959,6 +977,95 @@ test('a last index with other values cannot give a status, a date or an old addr
   assert.deepEqual([thing.errors.map((e) => e.length), thing.warnings], [[300, 300, 300], []]);
 });
 
+// The links of a page, as addresses, when the site is at SITE.
+const linksOf = (html, path) => [...html.matchAll(/<a href="([^"]*)"/g)].map((m) => new URL(m[1], `${SITE}/${path}`).href);
+
+test('each page links the same files and the other languages from its own folder', () => {
+  const pages = renderPages({ generated: day(0), things: [] }, languages, { form: true, site: SITE });
+  assert.deepEqual(Object.keys(pages), languages.map(({ tag }) => (tag === 'en' ? 'index.html' : `${tag}/index.html`)));
+  const homes = languages.map(({ tag }) => (tag === 'en' ? `${SITE}/` : `${SITE}/${tag}/`));
+  for (const [n, [path, html]] of Object.entries(pages).entries()) {
+    const { tag, dir } = languages[n];
+    assert.ok(html.includes(`<html lang="${tag}" dir="${dir}">`));
+    // The form is last, since the style makes the last one the main button.
+    assert.deepEqual(linksOf(html, path), [...homes.filter((_, i) => i !== n), `${SITE}/catalog.json`, `${SITE}/index.json`,
+      'https://browser.portolan-sdi.org/#/external/net.example/reg/catalog.json', `${SITE}/admin/`]);
+    for (const other of languages) assert.equal(html.includes(`" lang="${other.tag}" dir="${other.dir}" hreflang="${other.tag}">${other.name}</a>`), other.tag !== tag);
+    assert.deepEqual([...html.matchAll(/<link rel="alternate" hreflang="([^"]*)" href="([^"]*)">/g)].map((m) => [m[1], m[2]]),
+      [...languages.map((l, i) => [l.tag, homes[i]]), ['x-default', `${SITE}/`]]);
+  }
+  // Without the address of the site a page does not guess it.
+  for (const html of Object.values(renderPages({ generated: day(0), things: [] }, languages, { form: true }))) assert.doesNotMatch(html, /rel="alternate"|portolan|https:/);
+});
+
+test('one new language file makes a page, with its missing texts marked as English', async () => {
+  const at = join(scratch, 'three-languages');
+  cpSync(LANGUAGES, at, { recursive: true });
+  const en = languages[0];
+  const own = ['status_valid', 'status_carried', 'status_unreachable', 'head_cell', 'last_run'];
+  const pair = (group, key) => [key, { en: en[group][key], text: `Nuqneh ${en[group][key]}` }];
+  writeFileSync(join(at, 'tlh.json'), JSON.stringify({ tag: 'tlh', name: "Klingon's", dir: 'ltr', shared: { ...Object.fromEntries([pair('shared', 'made_by')]), language: { en: en.shared.language, text: '"Hol" title="x' } }, network: Object.fromEntries(own.map((key) => pair('network', key))) }));
+  const three = readLanguages(at);
+  const out = join(scratch, 'three');
+  await build({ things: folder(), out, admin: join(scratch, 'none'), languages: at, now: day(0), site: SITE, form: true, options: fast({}) });
+  const html = readFileSync(join(out, 'tlh/index.html'), 'utf8');
+  const english = (text) => `<bdi lang="en" dir="ltr">${text}</bdi>`;
+  for (const part of ['<html lang="tlh" dir="ltr">', `<title lang="en" dir="ltr">${en.network.title}</title>`, `<h1>${english(en.network.title)}</h1>`, `<th>${english('Status')}</th><th>`,
+    '<th>Nuqneh Cell</th>', '<p>Nuqneh Last run <bdi dir="ltr">2026-01-01 00:00 UTC</bdi>.</p>', 'aria-label="&quot;Hol&quot; title=&quot;x">', '<footer>Nuqneh Made by <span',
+    `<link rel="alternate" hreflang="tlh" href="${SITE}/tlh/">`, '<a href="https://browser.portolan-sdi.org/#/external/net.example/reg/catalog.json">']) assert.ok(html.includes(part), part);
+  for (const path of ['index.html', 'ar-EG/index.html']) assert.match(readFileSync(join(out, path), 'utf8'), /href="(?:\.\.\/)?tlh\/" lang="tlh" dir="ltr" hreflang="tlh">Klingon&#39;s<\/a>/);
+  // With no form on the site the link goes to the guide, whatever the setting says.
+  assert.match(html, /CONTRIBUTING\.md">/);
+  assert.doesNotMatch(html, /admin\//);
+  const label = renderPages({ generated: day(0), things: [] }, [en, { ...languages[1], missing: ['shared.language'] }], {});
+  assert.match(label[`${languages[1].tag}/index.html`], /<nav class="languages" aria-label="[^"]+" lang="en">/);
+  // A broken file stops the build before it writes or deletes anything.
+  writeFileSync(join(at, 'tlh.json'), '{');
+  await assert.rejects(build({ things: folder(), out, admin: join(scratch, 'none'), languages: at, now: day(0), options: fast({}) }), /tlh\.json is not JSON/);
+  assert.equal(readFileSync(join(out, 'tlh/index.html'), 'utf8'), html);
+  // The text of the last known data is English here, and the word in it is not.
+  const things = [{ status: 'unreachable', stale: true, last_checked: day(0) }, { status: 'invalid', mobility: 'fixed' }];
+  const cells = renderPages({ generated: day(1), things }, three, {})['tlh/index.html'];
+  assert.ok(cells.includes(`<span class="unreachable">Nuqneh ${english('<bdi lang="tlh" dir="ltr">Nuqneh unreachable</bdi>, last known data shown')}, last read <bdi dir="ltr">2026-01-01</bdi></span>`));
+  assert.ok(cells.includes(`<span class="invalid">${english('invalid')}</span></td>\n<td>${english('fixed')}</td>`));
+});
+
+test('the Arabic page has no English word of the build, and the files for machines stay in English', async () => {
+  const [en, ar] = ['en', 'ar-EG'].map((tag) => languages.find((l) => l.tag === tag));
+  const things = ['valid', 'invalid', 'unreachable', 'unread'].map((status, n) => ({ status, mobility: n % 2 ? 'moving' : 'fixed', stale: n === 2, last_checked: day(n % 2) }));
+  const html = renderPages({ generated: day(1), things }, languages, { form: true, site: SITE })['ar-EG/index.html'];
+  assert.doesNotMatch(html, /lang="en" dir="ltr">(?!English)/);
+  // The class names are for the style and stay as they are.
+  for (const { status } of things) assert.ok(html.includes(`<span class="${status}">${ar.network[`status_${status}`]}`), status);
+  for (const key of ['title', 'description', 'grace', 'status_valid', 'mobility_moving', 'add_link']) assert.ok(!html.includes(`>${en.network[key]}<`), key);
+  const catalog = buildCatalog({ things: [] }, spec, SITE);
+  assert.deepEqual([catalog.title, catalog.description], [en.network.title, en.network.description]);
+});
+
+test('Cairo has the letters docs/brand.md names, and each page names it after Quicksand', () => {
+  const [, range] = /```text\n(U\+20,[^`]*)\n```/.exec(readFileSync(join(ROOT, 'docs/brand.md'), 'utf8'));
+  for (const html of Object.values(renderPages({ generated: day(0), things: [] }, languages, {}))) {
+    assert.ok(html.includes(`unicode-range: ${range}; }`));
+    assert.match(html, /font: [^;]* Quicksand, Cairo, system-ui, sans-serif;/);
+  }
+});
+
+test('a title in the README of the site cannot become another character', () => {
+  const line = (title) => /^- (.*)$/m.exec(renderReadme({ links: [{ rel: 'child', title, href: 'https://a.example/' }] }, spec.portolan))[1];
+  for (const [title, shown] of [['&lt;b&gt; &#60; &#x3C; &amp;', '\\&lt;b\\&gt; \\&#60; \\&#x3C; \\&amp;'], ['\\&lt;', '\\\\\\&lt;'], ['R&D & co; [x]', 'R&D & co; \\[x\\]']]) {
+    assert.equal(line(title), `[${shown}](<https://a.example/>)`);
+  }
+});
+
+test('a line of the errors and warnings follows the rule of a title', () => {
+  const none = { status: 'off', message: null, things: new Map() };
+  const given = TITLES.map(([text]) => text).slice(0, 5);
+  const wanted = TITLES.map(([, shown]) => shown).slice(0, 5);
+  const result = { name: `${FIXED}.yaml`, id: FIXED, url: urlOf(FIXED), status: 'invalid', errors: given, warnings: given, store: {} };
+  const { things: [thing] } = buildIndex([result], spec, day(0), none);
+  assert.deepEqual([thing.errors, thing.warnings, thing.store_mark.errors], [wanted, wanted, wanted]);
+});
+
 test('the page links to the form only when its sign in works', () => {
   const page = (form) => renderPage({ generated: day(0), things: [] }, { form });
   assert.match(page(true), /<a href="admin\/">add a Thing/);
@@ -1206,13 +1313,14 @@ test('the logo, icons and font are on the site and come from it', { skip: !exist
   assert.equal(existsSync(refused), false);
 
   const out = join(scratch, 'with-brand');
-  await build({ things: folder(), out, admin: join(ROOT, 'admin'), now: day(0) });
+  await build({ things: folder(), out, admin: join(ROOT, 'admin'), now: day(0), form: true });
+  assert.match(readFileSync(join(out, 'index.html'), 'utf8'), /<a href="admin\/">/);
   const read = (path) => readFileSync(join(out, path));
   // Each address that a page names is a file of the site, of the type its name says.
   const starts = { png: '89504e470d0a1a0a', ico: '00000100', webp: '52494646', woff2: '774f4632', svg: Buffer.from('<svg ').toString('hex') };
   const config = YAML.parse(read('admin/config.yml').toString());
   const used = ['/favicon.ico', config.logo.src];
-  for (const [page, base] of [['index.html', '/'], ['admin/index.html', '/admin/']]) {
+  for (const [page, base] of [['index.html', '/'], ...languages.slice(1).map((l) => [`${l.tag}/index.html`, `/${l.tag}/`]), ['admin/index.html', '/admin/']]) {
     const html = read(page).toString();
     const named = [...html.matchAll(/<(?:img|link)[^>]* (?:src|href)="([^"]*)"|url\(([^)]*)\)/g)].map((m) => m[1] ?? m[2]);
     assert.ok(named.some((path) => path.endsWith('brand/favicon.png')) && named.some((path) => path.endsWith('brand/quicksand.woff2')), page);

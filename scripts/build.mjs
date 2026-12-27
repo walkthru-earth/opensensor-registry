@@ -1,19 +1,22 @@
 #!/usr/bin/env node
 // Checks every entry and writes the network site into _site/, or the folder after --out.
-// catalog.json, README.md, AGENTS.md, index.json, index.html, favicon.ico, brand/, and admin/ when the repository has one.
+// catalog.json, README.md, AGENTS.md, index.json, index.html, favicon.ico, brand/, admin/ when the repository has one, and
+// a folder with an index.html for each other language of intake/public/lang/.
 // A Thing that fails its check stays in index.json with its status and errors, and leaves catalog.json after 30 days.
-// SITE_URL, when set, is where the site is published. The build reads the last index.json there and names it in catalog.json.
+// SITE_URL, when set, is where the site is published. The build reads the last index.json there and names it in catalog.json,
+// and the pages name each other and the Portolan browser with it.
 // FORM_SIGN_IN, when true, says that the sign in of admin/ works, and the page then links to it.
 // It does not fail the build, since the store of one owner must not stop the network. A Catalog that is not valid does.
 import { cpSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
-import { basename, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { adminErrors, brandErrors } from './lib/admin.mjs';
 import { checkThings, stacErrors } from './lib/collection.mjs';
 import { entryNames, readEntry } from './lib/entry.mjs';
 import { lastRead, loadHistory, siteOf } from './lib/history.mjs';
-import { buildCatalog, buildIndex, indexText, isCarried, renderAgents, renderPage, renderReadme } from './lib/network.mjs';
+import { LANGUAGES, readLanguages } from './lib/languages.mjs';
+import { buildCatalog, buildIndex, indexText, isCarried, renderAgents, renderPages, renderReadme } from './lib/network.mjs';
 import { ROOT, loadSpec } from './lib/spec.mjs';
 import { selfTest } from './lib/store.mjs';
 import { complain, printable, say } from './lib/text.mjs';
@@ -21,10 +24,11 @@ import { complain, printable, say } from './lib/text.mjs';
 // The font and the pictures that the page and the form both use.
 const BRAND = join(ROOT, 'brand');
 
-export const build = async ({ things, out, admin, brand = BRAND, now, site, form = false, options }) => {
+export const build = async ({ things, out, admin, brand = BRAND, languages = LANGUAGES, now, site, form = false, options }) => {
   const hasAdmin = existsSync(admin);
   const changed = [...brandErrors(brand), ...(hasAdmin ? adminErrors(admin) : [])];
   if (changed.length > 0) throw new Error(changed.join(', '));
+  const texts = readLanguages(languages);
   const spec = await loadSpec();
   await selfTest(spec);
   // First, since it says which Things were read longest ago.
@@ -43,8 +47,11 @@ export const build = async ({ things, out, admin, brand = BRAND, now, site, form
     'index.json': indexText(index),
     'README.md': renderReadme(catalog, spec.portolan),
     'AGENTS.md': renderAgents(catalog),
-    'index.html': renderPage(index, { form: form && hasAdmin }),
-  })) writeFileSync(join(out, name), text);
+    ...renderPages(index, texts, { form: form && hasAdmin, site }),
+  })) {
+    mkdirSync(dirname(join(out, name)), { recursive: true });
+    writeFileSync(join(out, name), text);
+  }
   const copy = (from, name) => cpSync(from, join(out, name), { recursive: true, filter: (path) => basename(path) !== '.DS_Store' });
   copy(brand, 'brand');
   // Browsers ask for this address on their own, also when they show a JSON file.

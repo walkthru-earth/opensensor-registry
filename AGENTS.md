@@ -11,10 +11,10 @@ builds a network Catalog. Read [README.md](README.md) first.
 | `schema/vendor/` | Unchanged copies of the STAC schemas, by host and path. Never edit one |
 | `.github/workflows/` | `validate` for pull requests, `test` on push, `daily` for all the rest |
 | `scripts/validate.mjs`, `scripts/build.mjs` | The two commands |
-| `scripts/lib/` | `entry` reads files, `fetch` reads URLs, `collection` checks a Thing, `document` has the checks that run in a thread with a time limit, `facts` takes the shown values out of it, `network` makes the output, `store` runs the validator and has the table of what its rules do here, `spec` loads the pins, `text` escapes, `history` carries the last index over, `ownership` says who may change an entry, `admin` checks the copy of the form |
+| `scripts/lib/` | `entry` reads files, `fetch` reads URLs, `collection` checks a Thing, `document` has the checks that run in a thread with a time limit, `facts` takes the shown values out of it, `network` makes the output with one page for each language, `languages` reads and checks the language files, `store` runs the validator and has the table of what its rules do here, `spec` loads the pins, `text` escapes, `history` carries the last index over, `ownership` says who may change an entry, `admin` checks the copy of the form |
 | `scripts/store-catalog.mjs`, `scripts/store-upload.mjs` | Plan and upload the root, year and month Catalogs of one store, [docs/store-catalogs.md](docs/store-catalogs.md) |
 | `admin/` | The Sveltia CMS form, [docs/cms.md](docs/cms.md) |
-| `brand/` | The logo, icons and font of the page and the form, [docs/brand.md](docs/brand.md). `intake/public/` has copies, so change both |
+| `brand/` | The logo, icons and fonts of the pages and the form, [docs/brand.md](docs/brand.md). `intake/public/` has copies, so change both |
 | `intake/public/lang/` | The texts of the network page and the intake form, one file for each language, read by `scripts/lib/languages.mjs`, [docs/languages.md](docs/languages.md) |
 | `intake/` | The Cloudflare Worker with the form for people who do not use GitHub, [docs/intake.md](docs/intake.md). TypeScript, with its own lock file |
 | `scripts/intake.mjs`, `scripts/lib/intake.mjs`, `scripts/lib/intake-check.mjs`, `scripts/lib/entry-reader.mjs` | The intake jobs in `daily.yml` |
@@ -36,18 +36,19 @@ flowchart LR
   APP -. "registration form" .-> INTAKE["intake Worker<br/>in opensensor-registry"]
   INTAKE --> REG
   AUTH["sveltia-cms-auth<br/>sign in for the CMS form"] --> REG
-  REG --> DASH["opensensor-space<br/>dashboard"]
+  REG --> BROWSE["Portolan browser<br/>outside tool, explores the Catalog"]
+  REG --> DASH["opensensor-space<br/>analysis and reports"]
 ```
 
 | Repo | Role | Depends on |
 | --- | --- | --- |
 | `opensensor-space-firmware` | Boards write `thing=<uuid>/year=/month=/day=/data_HHMM` Parquet, a STAC File Item per file and one Collection per Thing | `stac-opensensor` |
-| `opensensor-space-mobile` | Phone app. Sets up a Thing, syncs files, sets the upload target, opens the registration form | firmware wire contract, intake API |
+| `opensensor-space-mobile` | Phone app, and a web app that only shows public readings and settings. The phone app sets up a Thing, syncs files, sets the upload target, opens the registration form | firmware wire contract, intake API |
 | `stac-opensensor` | The spec, schemas and column list. Always use a pinned commit, the published schema pages can be older | none |
 | `opensensor-registry` | `things/<uuid>.yaml` entries, the entry check, the daily build of the Catalog and page, the Sveltia form under `admin/`, the no-account intake under `intake/` | spec, validator, sign in worker |
 | `opensensor-validator` | Checks STAC documents, links and Parquet footers of a store. Rules have the prefix `OST-` | spec |
 | `sveltia-cms-auth` | Cloudflare Worker for GitHub sign in from the CMS form | none |
-| `opensensor-space` | Public dashboard | registry output |
+| `opensensor-space` | Public site for analysis, reports and blog posts | registry output |
 
 Rules that hold in every repo.
 
@@ -55,6 +56,8 @@ Rules that hold in every repo.
 - One scheduled run a day on GitHub runners.
 - The spec is the contract. A change that another repo can observe starts there.
 - No backward compatibility yet. Change a contract in all its consumers together.
+- Each part has one job. The app is for setup, collecting and quick insights, the registry for the list and the checks, the Portolan browser for exploring, and `opensensor-space` for analysis.
+- Text for people is in English and Egyptian Arabic, right to left and in the Cairo font, and more languages can be added. The CoreS3 screen stays in English. Machine output, logs and docs for developers stay in English. The plan is `opensensor-registry` issue 27.
 - No secret values, no real email addresses and no detail about a weakness of a live service in any repo, issue or pull request.
 - Every change is a branch and a pull request. The owner's open tasks are in `opensensor-space-firmware` issue 333.
 - No long dashes, colons or semicolons in prose. Plain words.
@@ -73,6 +76,10 @@ Rules that hold in every repo.
 - Text from a store or an entry is hostile. Print it with `say` and put it in HTML
   with `escapeHtml`. A value of a Collection reaches the output only through `factsOf`,
   since its owner can change it at any time and no schema is a limit on size.
+- No text of a network page stands in the code. It comes from `readLanguages`, goes through
+  `escapeHtml` and only then gets our own elements at its placeholders. A text that is missing in a
+  language is in English and marked with `lang` and `dir`. `index.json`, the Catalog and its two
+  guides stay in English.
 - Text can run in any direction. On a page put text from a store in `<bdi>`, and ids, cells
   and dates in `<bdi dir="ltr">`. Name no left or right side in a style, use the logical
   properties such as `margin-inline-start`. Tests check it.
@@ -93,8 +100,8 @@ Rules that hold in every repo.
   credentials.
 - `daily.yml` is the only scheduled workflow, once a day. It also runs when `things/`
   changes on main. Do not add another schedule.
-- Add no new outside service. README lists the ones in use. The page loads nothing
-  from another host.
+- Add no new outside service. README lists the ones in use. The network pages
+  load nothing from another host and only link to the Portolan browser.
 - No workflow deletes an entry or pushes to main. A change of an entry is always a
   pull request a person merges.
 - The email address of an intake registration is private. It stays in D1. Never add it
@@ -117,7 +124,7 @@ Rules that hold in every repo.
 - For this flow say "register a Thing". Never say account or sign up, both app stores
   treat that in a special way.
 - An email address may stand only in `contact` of an entry. Never print a contact on
-  the page or in `index.json`. Tests use example.org. No keys and no signed URLs.
+  a page or in `index.json`. Tests use example.org. No keys and no signed URLs.
 - Plain short English with no long dashes. Say what was tested and what was not.
 
 ## Where a deeper check goes

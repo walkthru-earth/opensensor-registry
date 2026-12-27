@@ -9,9 +9,9 @@ export const short = (text, length = TITLE_LENGTH) => {
   return characters.length > length ? `${characters.slice(0, length - 1).join('')}…` : characters.join('');
 };
 
-// A title may be in any language and direction. The bidi embeddings, overrides and isolates go, since they reach past the
-// end of the title. Marks and joiners such as LRM, RLM, ALM, ZWJ and ZWNJ stay, real text and emoji need them.
-const oneLine = (text) => text.replace(/[\u202a-\u202e\u2066-\u2069]/g, '').replace(/[\p{Cc}\p{Zl}\p{Zp}]+/gu, ' ');
+// A title, or a line of the errors and warnings, may be in any language and direction. The bidi embeddings, overrides and isolates go, since they reach past the
+// end of the text. Marks and joiners such as LRM, RLM, ALM, ZWJ and ZWNJ stay, real text and emoji need them.
+export const oneLine = (text) => String(text).replace(/[\u202a-\u202e\u2066-\u2069]/g, '').replace(/[\p{Cc}\p{Zl}\p{Zp}]+/gu, ' ');
 // Whether a reader can see any of it. A title of spaces, marks and joiners only is empty.
 const isSeen = (text) => /[^\s\p{Default_Ignorable_Code_Point}]/u.test(text);
 
