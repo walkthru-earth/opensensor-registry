@@ -11,6 +11,10 @@ window.GUEST_TEXTS = {
     save: 'Save',
     note: 'You add a Thing without an account. Fill in the form and choose Save. Nothing is sent yet. The Send button is on the next page.',
     back: 'Back to the start',
+    other_thing: 'This is the address of another Thing. The UUID in it must be the Thing UUID above.',
+    failed: 'The next page did not open. Nothing was sent, and what you typed is still here.',
+    next: 'Open the next page',
+    form: 'Back to the form',
   },
   ar: {
     lang: 'ar-EG',
@@ -20,10 +24,12 @@ window.GUEST_TEXTS = {
     save: 'حفظ',
     note: 'إنت بتضيف جهاز من غير حساب. املا النموذج واختار حفظ. لسه مفيش حاجة هتتبعت. زرار الإرسال في الصفحة اللي بعدها.',
     back: 'ارجع للبداية',
+    other_thing: 'ده عنوان جهاز تاني. الـ UUID اللي فيه لازم يبقى نفس كود الجهاز اللي فوق.',
+    failed: 'الصفحة اللي بعدها مفتحتش. مفيش حاجة اتبعتت، واللي كتبته لسه موجود.',
+    next: 'افتح الصفحة اللي بعدها',
+    form: 'ارجع للنموذج',
   },
 };
+window.guestBlock = (lang = '') => window.GUEST_TEXTS[lang] ?? window.GUEST_TEXTS[lang.split('-')[0]];
 // The CMS sets lang of the page. A language with no block here gets English, like the CMS itself.
-window.guestTexts = () => {
-  const { lang } = document.documentElement;
-  return window.GUEST_TEXTS[lang] ?? window.GUEST_TEXTS[lang.split('-')[0]] ?? window.GUEST_TEXTS.en;
-};
+window.guestTexts = () => window.guestBlock(document.documentElement.lang) ?? window.GUEST_TEXTS.en;

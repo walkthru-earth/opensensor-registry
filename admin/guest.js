@@ -4,6 +4,7 @@
 {
   const SEND = 'https://opensensor-intake.walkthru-earth.workers.dev/guest';
   const FORM = '#/collections/things/new';
+  const SAVED = '#/collections/things/entries/';
   const START = './';
 
   // The sign in of admin/ is in the browser storage of this same site, and the CMS deletes a sign in that is not for its own
@@ -41,6 +42,14 @@
   replace(window, 'FileSystemFileHandle', undefined);
   replace(navigator, 'storage', undefined);
 
+  // The CMS has no file for a language that is not here and would show an error, so it gets English then. The page of the
+  // Worker may have that language, so it is not told one and chooses by itself.
+  const known = Boolean(window.guestBlock(navigator.languages[0]));
+  if (!known) {
+    replace(navigator, 'language', 'en-US');
+    replace(navigator, 'languages', ['en-US']);
+  }
+
   // The form is the only screen here. The lists, the settings and the account menu of the CMS are of no use to a guest, so
   // each way out of the form leads to the start page.
   const isForm = (address) => {
@@ -53,12 +62,19 @@
     leaving = true;
     location.assign(address);
   };
+  const query = (values) =>
+    Object.entries(values)
+      .filter(([, value]) => value)
+      .map(([name, value]) => `${name}=${encodeURIComponent(value)}`)
+      .join('&');
   if (!isForm(location.href)) history.replaceState(null, '', FORM);
   const replaceState = history.replaceState.bind(history);
   for (const name of ['pushState', 'replaceState']) {
     const original = history[name].bind(history);
     history[name] = (state, title, address) => {
       if (address === undefined || address === null || isForm(address)) original(state, title, address);
+      // The CMS goes here after each save. When the next page does not open by then, the event did not come.
+      else if (new URL(address, location.href).hash.startsWith(SAVED)) fail();
       else leave(START);
     };
   }
@@ -70,34 +86,65 @@
     if (event.persisted) location.reload();
   });
 
-  const query = (values) =>
-    Object.entries(values)
-      .filter(([, value]) => value)
-      .map(([name, value]) => `${name}=${encodeURIComponent(value)}`)
-      .join('&');
+  const clean = ({ thing, collection, notes }) => ({ thing: thing.toLowerCase(), collection, notes: notes?.trim() });
+  // So that Back, or a new load, shows the form with the values in it.
+  const keep = (values) => replaceState(history.state, '', `${FORM}?${query(values)}`);
+  const addressOf = (values) => `${SEND}#${query({ ...values, lang: known && window.guestTexts().lang })}`;
+
+  // The CMS runs this on each Save, before its event.
+  let typed;
+  const validate = ({ data }) => {
+    typed = data;
+    const uuid = /\/thing=([0-9a-f-]{36})\/collection\.json$/.exec(data.collection ?? '')?.[1];
+    if (uuid && data.thing?.length === 36 && uuid !== data.thing.toLowerCase()) return { collection: window.guestTexts().other_thing };
+    return undefined;
+  };
+
+  // The CMS has closed the form and says that it is saved. So take its screen away and say what is true.
+  const fail = () => {
+    if (leaving) return;
+    leaving = true;
+    const values = clean(typed);
+    keep(values);
+    document.getElementById('nc-root').hidden = true;
+    document.getElementById('guest-note').hidden = true;
+    document.getElementById('guest-next').href = addressOf(values);
+    document.getElementById('guest-failed').hidden = false;
+  };
 
   const send = ({ entry }) => {
-    const { thing, collection, notes } = entry.data;
-    const values = { thing: thing.toLowerCase(), collection, notes: notes?.trim() };
-    // So that Back shows the form with the values in it.
-    replaceState(history.state, '', `${FORM}?${query(values)}`);
-    leave(`${SEND}#${query({ ...values, lang: window.guestTexts().lang })}`);
+    try {
+      const values = clean(entry.data);
+      const address = addressOf(values);
+      keep(values);
+      leave(address);
+    } catch (error) {
+      console.error(error);
+      leaving = false;
+      fail();
+    }
   };
 
   const showTexts = () => {
     const texts = window.guestTexts();
-    const note = document.getElementById('guest-note');
-    note.lang = texts.lang;
-    note.dir = texts.dir;
-    for (const part of note.querySelectorAll('[data-text]')) part.textContent = texts[part.dataset.text];
-    note.hidden = false;
+    for (const name of ['guest-note', 'guest-failed']) {
+      const box = document.getElementById(name);
+      box.lang = texts.lang;
+      box.dir = texts.dir;
+      for (const part of box.querySelectorAll('[data-text]')) part.textContent = texts[part.dataset.text];
+    }
+    document.getElementById('guest-note').hidden = leaving;
   };
   // The CMS sets lang once it knows the language.
   new MutationObserver(showTexts).observe(document.documentElement, { attributeFilter: ['lang'] });
 
   document.addEventListener('DOMContentLoaded', () => {
     // The CMS opens a link to another page in a new tab, and it decides so when the mouse goes down.
-    document.getElementById('guest-note').addEventListener('mousedown', (event) => event.stopPropagation());
+    for (const name of ['guest-note', 'guest-failed']) {
+      document.getElementById(name).addEventListener('mousedown', (event) => event.stopPropagation());
+    }
+    document.getElementById('guest-form').addEventListener('click', () => location.reload());
+    window.CMS.registerValidator({ collection: 'things', validate });
     window.CMS.registerEventListener({ name: 'postSave', handler: send });
   });
 }

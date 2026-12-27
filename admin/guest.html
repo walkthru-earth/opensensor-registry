@@ -71,12 +71,44 @@
         flex: 1;
         min-height: 0;
       }
+      #nc-root[hidden] {
+        display: none;
+      }
+      #guest-failed {
+        margin: 32px auto;
+        padding: 8px 24px 16px;
+        max-width: 480px;
+        border-radius: 16px;
+        background: #cbeef3;
+        color: #102f48;
+        font:
+          500 16px/1.6 Quicksand,
+          sans-serif;
+      }
+      #guest-failed :is(a, button) {
+        display: inline-block;
+        margin: 0 0 8px;
+        padding: 6px 16px;
+        border: 1px solid currentcolor;
+        border-radius: 16px;
+        background: none;
+        color: inherit;
+        font: inherit;
+        font-weight: 700;
+        text-decoration: none;
+        cursor: pointer;
+      }
     </style>
   </head>
   <body>
     <div id="guest-note" role="note" hidden>
       <span data-text="note"></span>
       <a href="./" data-text="back"></a>
+    </div>
+    <div id="guest-failed" role="alert" hidden>
+      <p data-text="failed"></p>
+      <a id="guest-next" data-text="next"></a>
+      <button id="guest-form" type="button" data-text="form"></button>
     </div>
     <div id="nc-root"></div>
     <!-- The CMS imports this address before it calls an event listener. See guest-entry.js. -->
