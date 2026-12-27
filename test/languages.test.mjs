@@ -1,4 +1,4 @@
-// The language files, docs/languages.md. English must be the text the two pages show now, so nothing drifts.
+// The language files, docs/languages.md. The network page shows them, and the English must be the text of the intake form.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -9,7 +9,7 @@ import { runInNewContext } from 'node:vm';
 import { CONSENTS } from '../intake/src/consent.ts';
 import { GRACE_DAYS } from '../scripts/lib/history.mjs';
 import { LANGUAGES, formList, partsOf, readLanguages } from '../scripts/lib/languages.mjs';
-import { renderPage } from '../scripts/lib/network.mjs';
+import { renderPages } from '../scripts/lib/network.mjs';
 
 const languages = readLanguages();
 const [en, ar] = ['en', 'ar-EG'].map((tag) => languages.find((l) => l.tag === tag));
@@ -39,8 +39,10 @@ test('the English texts are those of the network page', () => {
   const things = [thing('valid'), thing('invalid', { mobility: 'moving' }), thing('unreachable', old), thing('unread')];
   const row = (status, mobility) => ['A', status, mobility];
   const stale = fill(n.status_stale, { status: n.status_unreachable });
-  assert.deepEqual(blocksOf(renderPage({ generated: time, things }, { form: true })), [
-    n.title, en.shared.header, n.title, n.description, n.catalog_link, n.index_link, n.add_link,
+  const html = renderPages({ generated: time, things }, languages, { form: true, site: 'https://net.example' })['index.html'];
+  assert.ok(html.includes(`aria-label="${en.shared.language}"`));
+  assert.deepEqual(blocksOf(html), [
+    n.title, en.shared.header, ...languages.slice(1).map((l) => l.name), n.title, n.description, n.catalog_link, n.index_link, n.explore_link, n.add_link,
     n.head_thing, n.head_status, n.head_mobility, n.head_cell, n.head_since, n.head_updated,
     ...row(n.status_valid, n.mobility_fixed), ...row(n.status_invalid, n.mobility_moving),
     ...row(fill(n.status_carried, { status: stale, date: '2026-12-26' }), n.mobility_fixed), ...row(n.status_unread, n.mobility_fixed),
@@ -81,14 +83,13 @@ test('the English messages are those of form.js', () => {
   assert.deepEqual(rest.sort(), [other, silent, ...Object.values(group('say_'))].sort());
 });
 
-test('every text is one a page uses now, or one of the two that come later', () => {
+test('every text is one a page uses', () => {
   const source = read('test/languages.test.mjs');
-  const later = ['shared.language', 'network.explore_link'];
   for (const group of ['shared', 'network', 'form', 'consent']) {
     for (const key of Object.keys(en[group])) {
       if (group === 'form' && /^(?:state|error|wrong|say)_/.test(key)) continue;
       const used = new RegExp(`\\b(?:${{ shared: 'en\\.shared', network: 'n', form: 'f', consent: 'c' }[group]})\\.${key}\\b`).test(source);
-      assert.equal(used, !later.includes(`${group}.${key}`), `${group}.${key}`);
+      assert.ok(used, `${group}.${key}`);
     }
   }
 });

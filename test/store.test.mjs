@@ -11,7 +11,8 @@ import { pathToFileURL } from 'node:url';
 import { checkThing, checkThings } from '../scripts/lib/collection.mjs';
 import { carry, lastRead, loadHistory } from '../scripts/lib/history.mjs';
 import { checkQueue } from '../scripts/lib/intake-check.mjs';
-import { buildCatalog, buildIndex, indexText, renderPage } from '../scripts/lib/network.mjs';
+import { readLanguages } from '../scripts/lib/languages.mjs';
+import { buildCatalog, buildIndex, indexText, renderPages } from '../scripts/lib/network.mjs';
 import { ROOT, loadSpec } from '../scripts/lib/spec.mjs';
 import { NOT_READ, POLICY, STORE_LIMITS, checkStore, notChecked, selfTest, summaryOf, verdictOf, writerOf } from '../scripts/lib/store.mjs';
 import { checkOnce, inTurns } from './quick.mjs';
@@ -492,7 +493,7 @@ test('the lines about a store are few and short, in the check and in the index',
     assert.equal(lines.length, most);
     assert.ok(lines.every((line) => line.length <= length));
   }
-  assert.doesNotMatch(renderPage({ generated: NOW, things: [thing] }, {}), /OST-|<script/);
+  for (const html of Object.values(renderPages({ generated: NOW, things: [thing] }, readLanguages(), {}))) assert.doesNotMatch(html, /OST-|<script/);
   // What checkThing keeps, whatever a check gives.
   const long = Array.from({ length: 99 }, () => 'x'.repeat(9999));
   const loud = await check(async () => ({ status: 'invalid', errors: long, warnings: long }));
@@ -620,7 +621,7 @@ test('the self test passes with the pinned validator and stops a run when it doe
 // the real one.
 const repository = (code, before = '') => {
   const at = folder();
-  for (const path of ['scripts', 'schema', 'brand', 'spec.json', 'package.json']) cpSync(join(ROOT, path), join(at, path), { recursive: true });
+  for (const path of ['scripts', 'schema', 'brand', 'intake/src', 'intake/public/lang', 'spec.json', 'package.json']) cpSync(join(ROOT, path), join(at, path), { recursive: true });
   symlinkSync(join(ROOT, 'node_modules'), join(at, 'node_modules'));
   mkdirSync(join(at, '.cache/opensensor-validator'), { recursive: true });
   symlinkSync(join(ROOT, '.cache/stac-opensensor'), join(at, '.cache/stac-opensensor'));
@@ -651,7 +652,8 @@ test('both commands show the warnings of a store as plain text, and the build sa
     const { status, stdout, stderr } = run(script);
     assert.equal(status, 0, stderr);
     assert.match(stdout, /^ {2}warning, the store was not checked in full$/m);
-    assert.match(stdout, /^ {2}warning, OST-CRL-002 .*## \[error\]evil\\u\{1b\}\[2J$/m);
+    // The index has no control character, so the build has none to show.
+    assert.match(stdout, script === 'build.mjs' ? /^ {2}warning, OST-CRL-002 .*## \[error\]evil \[2J$/m : /^ {2}warning, OST-CRL-002 .*## \[error\]evil\\u\{1b\}\[2J$/m);
     assert.doesNotMatch(stdout, /##\[|\u001b/);
     if (script === 'build.mjs') assert.match(stdout, /^ {2}store last checked in full, never$/m);
   }
