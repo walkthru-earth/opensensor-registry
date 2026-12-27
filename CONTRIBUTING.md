@@ -36,7 +36,7 @@ another host, and the first entry holds that UUID. Before you merge a new entry
   the person who lives where the Thing stands. Open an issue with the form **Remove a
   Thing**. A maintainer checks it and opens the pull request that deletes the file.
 
-The Thing leaves the network pages at the next daily run. The data stays in the store of its
+The merge starts a build, and the Thing leaves the network pages when that is done. The data stays in the store of its
 owner and the file stays in the git history. If the history itself must be cleaned,
 say so in the issue.
 
@@ -89,6 +89,7 @@ opens the pull request.
 4. Run `npm test`, `npm run validate` and `npm run build`.
 
 To move only the validator, change that `commit` and compare its `RULES.md` with the table
-`POLICY` in `scripts/lib/store.mjs`. A new rule that says a run is not complete needs a line there, and a test looks for it.
+`POLICY` in `scripts/lib/store.mjs`. A new rule that says a run is not complete needs a line there,
+and a test looks for it. Each line of `POLICY` also needs its row in the [README](README.md#the-check-of-the-store).
 
 By contributing you agree that your work is licensed [CC-BY-4.0](LICENSE).

@@ -26,7 +26,7 @@ All else on this host is 404, but for `/`, which leads to the form of the regist
 https://opensensor-intake.walkthru-earth.workers.dev/guest#thing=<uuid>&collection=<encoded address>&notes=<encoded>&lang=<en or ar-EG>
 ```
 
-- `notes` and `lang` can be left out. The CMS form and the app open the same link.
+- `notes` and `lang` can be left out. The CMS form opens this link, and an app can do the same.
 - Encode each value with `encodeURIComponent`. A plain `+` would become a space.
 - The part after `#` is not sent to a server until the person presses the button.
 - Anyone can make such a link. So the page shows each value as text only, and the person sees all of it before sending.
@@ -183,7 +183,7 @@ This is a description of what is built, not legal advice.
 ## Owner setup
 
 You need the owner of the GitHub organization and access to Cloudflare on the free plan. Do it after
-"Set up the repository" in the [README](../README.md#set-up-the-repository-once). Commands for the Worker run in `intake/`.
+[Set up the repository](setup.md). Commands for the Worker run in `intake/`.
 
 - [ ] 1. **Register the App.** In the organization open **Settings**, **Developer settings**, **GitHub Apps**, **New GitHub App** [7]. If
   `opensensor-space-bot` is there already, only compare it with this list.
@@ -195,7 +195,7 @@ You need the owner of the GitHub organization and access to Cloudflare on the fr
 - [ ] 2. **Install it.** In the App open **Install App**, choose the organization, **Only select repositories** and
   `opensensor-registry` alone.
 - [ ] 3. **Protect main.** The ruleset of main must be on, with a pull request, a review and the check `Entries`, see step 7 of
-  [Set up the repository](../README.md#set-up-the-repository-once). Keep the App **off its bypass list**, because Contents
+  [Set up the repository](setup.md). Keep the App **off its bypass list**, because Contents
   write could otherwise change main. The first call shows the rules, the second one the ids, and the third one who may bypass.
 
   ```sh
