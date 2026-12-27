@@ -493,6 +493,30 @@ for (const [what, age, a, b, later = 0] of [
   });
 }
 
+test('a branch that GitHub refuses though nobody has it is a fault of GitHub and not busy', async (t) => {
+  for (const before of [0, 1]) {
+    const w = world(t);
+    if (before) w.github.branches.set(branch(THING), w.github.commit({ [file(THING)]: 'x' }, [], NOW - LEFT_OVER));
+    w.github.hook.before = (method, path) => (method === 'POST' && path.endsWith('/git/refs') ? Response.json({}, { status: 422 }) : undefined);
+    assert.deepEqual([await w.send(), w.github.pulls.length], [[502, { error: 'github' }], 0]);
+  }
+  // An attempt with a higher number is another request too.
+  const w = world(t);
+  w.github.hook.before = (method, path) => {
+    if (method !== 'POST' || !path.endsWith('/git/refs')) return undefined;
+    w.github.branches.set(branch(THING, 2), w.github.commit({ [file(THING)]: 'x' }));
+    return Response.json({}, { status: 422 });
+  };
+  assert.deepEqual(await w.send(), [409, { error: 'busy' }]);
+});
+
+test('an open pull request for another Thing does not block this one', async (t) => {
+  const w = world(t);
+  w.github.open(branch(OTHER));
+  assert.deepEqual(await w.send(), [201, { pull_url: urlOf(2) }]);
+  assert.equal(w.github.pulls[1].head.ref, branch(THING));
+});
+
 test('a branch another request made first is not used, and a pull request that is open again stops a new attempt', async (t) => {
   // The other request has its branch and not yet its pull request.
   const w = world(t);

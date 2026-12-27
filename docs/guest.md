@@ -148,7 +148,7 @@ a workflow file.
 2. When they go on, close the endpoint. Run `npx wrangler secret delete GUEST_APP_PRIVATE_KEY` in `intake/`. The page then says that
    this way is switched off, and the CMS form with a GitHub account, the older form and the daily build go on.
 3. Delete the branches that start with `guest/add-`.
-4. To open it again, set the secret as in step 9 below.
+4. To open it again, set the secret as in step 10 below.
 
 ## Owner setup
 
@@ -186,7 +186,18 @@ You need the owner of the GitHub organization and access to Cloudflare on the fr
   the one in `HOSTNAME`. Its site key stands in `guest.html` and its secret key is `TURNSTILE_SECRET` of the Worker. The action needs no setting,
   since it is part of the page.
 - [ ] 8. **The mail.** Check that mail to the removal address in `guest.html` reaches you.
-- [ ] 9. **The key.** In the App open **Credentials**, **Key pairs**, **New key** [6]. A `.pem` file is downloaded. In `intake/` run
+- [ ] 9. **The folder to deploy from.** The next two steps use it, and it must have the merged client ID. On main run
+
+  ```sh
+  git switch main && git pull
+  cd intake
+  npm ci --ignore-scripts
+  npx wrangler login
+  grep GUEST_APP_CLIENT_ID wrangler.toml
+  ```
+
+  The last line must show the client ID of the App.
+- [ ] 10. **The key.** In the App open **Credentials**, **Key pairs**, **New key** [6]. A `.pem` file is downloaded. In `intake/` run
 
   ```sh
   npx wrangler secret put GUEST_APP_PRIVATE_KEY < "$HOME/Downloads/<name of the file>.pem"
@@ -195,8 +206,8 @@ You need the owner of the GitHub organization and access to Cloudflare on the fr
 
   The file needs no conversion. GitHub gives a PKCS#1 key [6], and the Worker takes this form and PKCS#8. Never put the file in
   the folder of a repository.
-- [ ] 10. **Deploy** with `npm run deploy` in `intake/`, never with `wrangler deploy` alone.
-- [ ] 11. **A real test.** Open the link of [The link](#the-link) with a Thing of yours that is not listed. Send it.
+- [ ] 11. **Deploy** with `npm run deploy` in `intake/`, never with `wrangler deploy` alone.
+- [ ] 12. **A real test.** Open the link of [The link](#the-link) with a Thing of yours that is not listed. Send it.
   - The page must show a link, and the pull request must be by the bot, with one new file.
   - `Entries` must pass on its own, without an approval of the run.
   - Send the same again. The answer must be that a pull request is open.
@@ -207,8 +218,8 @@ You need the owner of the GitHub organization and access to Cloudflare on the fr
 
 **Rotate the key** once a year, and at once when someone may have seen it. A key has no end date [6].
 
-1. Make a second key in the App and set it as in step 9.
-2. Do the real test of step 11.
+1. Make a second key in the App and set it as in step 10.
+2. Do the real test of step 12.
 3. Delete the old key in the App. GitHub does not delete the last key, so the new one must be there first [6].
 
 ## When the older form goes

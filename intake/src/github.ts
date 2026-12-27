@@ -112,7 +112,8 @@ export const signIn = async (app: App, fetcher: typeof fetch, now: number) => {
       }
       return last;
     },
-    // false when the branch is there already. GitHub makes a branch only once, so of two requests only one gets the number.
+    // false when GitHub refuses it, for example since the branch is there. It makes a branch only once, so of two requests
+    // only one gets the number.
     addBranch: async (thing: string, attempt: number, commit: string) =>
       (await call('POST', 'git/refs', { ref: `refs/heads/${branchOf(thing, attempt)}`, sha: commit }, [422])).status !== 422,
     // The time of a commit in seconds and the text of the entry in it.

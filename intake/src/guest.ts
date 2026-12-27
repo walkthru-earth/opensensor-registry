@@ -93,7 +93,11 @@ const propose = async (entry: GuestEntry, app: App, fetcher: typeof fetch, now: 
     else if (age < LEFT_OVER) return reply(409, { error: 'busy' });
   }
   // A branch is written once and never again, so a pull request always shows what its own request checked.
-  if (attempt !== last?.number && !await github.addBranch(thing, attempt, commit)) return reply(409, { error: 'busy' });
+  if (attempt !== last?.number && !await github.addBranch(thing, attempt, commit)) {
+    // Another request was first, or GitHub refused it for another reason and a repeat in 10 minutes would not help.
+    if (((await github.lastAttempt(thing))?.number ?? 0) < attempt) throw new Error('GitHub refused the branch');
+    return reply(409, { error: 'busy' });
+  }
   const number = await github.openPull(thing, attempt, `Add Thing ${thing}`, BODY(thing));
   if (number) return reply(201, { pull_url: urlOf(number) });
   // Two requests went on with the same branch, and the other one was first.
