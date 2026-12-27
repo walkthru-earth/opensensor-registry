@@ -6,12 +6,14 @@
 // SITE_URL, when set, is where the site is published. The build reads the last index.json there and names it in catalog.json,
 // and the pages name each other and the Portolan browser with it.
 // FORM_SIGN_IN, when true, says that the sign in of admin/ works, and the page then links to it.
+// FORM_GUEST, when true, says that the guest page of the intake Worker works, and the start page of admin/ then links to
+// admin/guest.html, the form without an account.
 // It does not fail the build, since the store of one owner must not stop the network. A Catalog that is not valid does.
-import { cpSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { adminErrors, brandErrors } from './lib/admin.mjs';
+import { adminErrors, brandErrors, withGuestLink } from './lib/admin.mjs';
 import { checkThings, stacErrors } from './lib/collection.mjs';
 import { entryNames, readEntry } from './lib/entry.mjs';
 import { lastRead, loadHistory, siteOf } from './lib/history.mjs';
@@ -24,7 +26,7 @@ import { complain, printable, say } from './lib/text.mjs';
 // The font and the pictures that the page and the form both use.
 const BRAND = join(ROOT, 'brand');
 
-export const build = async ({ things, out, admin, brand = BRAND, languages = LANGUAGES, now, site, form = false, options }) => {
+export const build = async ({ things, out, admin, brand = BRAND, languages = LANGUAGES, now, site, form = false, guest = false, options }) => {
   const hasAdmin = existsSync(admin);
   const changed = [...brandErrors(brand), ...(hasAdmin ? adminErrors(admin) : [])];
   if (changed.length > 0) throw new Error(changed.join(', '));
@@ -57,6 +59,7 @@ export const build = async ({ things, out, admin, brand = BRAND, languages = LAN
   // Browsers ask for this address on their own, also when they show a JSON file.
   copy(join(brand, 'favicon.ico'), 'favicon.ico');
   if (hasAdmin) copy(admin, 'admin');
+  if (hasAdmin && guest) writeFileSync(join(out, 'admin/index.html'), withGuestLink(readFileSync(join(admin, 'index.html'), 'utf8')));
   return index;
 };
 
@@ -70,7 +73,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   }
   const index = await build({
     things: join(ROOT, 'things'), out, admin: join(ROOT, 'admin'), now: new Date().toISOString(),
-    site: siteOf(process.env.SITE_URL), form: process.env.FORM_SIGN_IN === 'true',
+    site: siteOf(process.env.SITE_URL), form: process.env.FORM_SIGN_IN === 'true', guest: process.env.FORM_GUEST === 'true',
   });
   const { things, history } = index;
   if (history.message) {
