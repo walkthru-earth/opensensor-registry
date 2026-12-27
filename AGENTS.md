@@ -48,7 +48,7 @@ flowchart LR
 | `opensensor-registry` | `things/<uuid>.yaml` entries, the entry check, the daily build of the Catalog and page, the Sveltia form under `admin/`, the no-account intake under `intake/` | spec, validator, sign in worker |
 | `opensensor-validator` | Checks STAC documents, links and Parquet footers of a store. Rules have the prefix `OST-` | spec |
 | `sveltia-cms-auth` | Cloudflare Worker for GitHub sign in from the CMS form | none |
-| `opensensor-space` | Public site for analysis, reports and blog posts. The dashboard there today is old and will be replaced | registry output |
+| `opensensor-space` | Public site for analysis, reports and blog posts | registry output |
 
 Rules that hold in every repo.
 

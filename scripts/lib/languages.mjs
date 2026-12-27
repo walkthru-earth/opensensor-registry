@@ -12,6 +12,8 @@ export const LANGUAGES = fileURLToPath(new URL('../../intake/public/lang/', impo
 export const LIST = 'index.json';
 // A missing or old text in these is an error. In any other language it is a warning, and that text is in English.
 const COMPLETE = ['en', 'ar-EG'];
+// A language gets a folder of its own on the site, and these are taken. Each could be a language tag.
+const TAKEN = ['admin', 'brand'];
 const GROUPS = ['shared', 'network', 'form', 'consent'];
 const LIMIT = 1000;
 
@@ -99,6 +101,7 @@ const headErrors = (tag, doc) => {
   let canonical;
   try { [canonical] = Intl.getCanonicalLocales(tag); } catch { /* no tag at all */ }
   if (canonical !== tag) errors.push(`the file name is no language tag${canonical ? `, use ${canonical}` : ''}`);
+  if (TAKEN.includes(tag)) errors.push('the file name is a folder of the site');
   if (doc.tag !== tag) errors.push('tag is not the file name');
   const wrong = textError(doc.name, 40);
   if (wrong) errors.push(`name ${wrong}`);

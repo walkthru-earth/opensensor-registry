@@ -237,6 +237,7 @@ test('a file that is not one language is refused', () => {
   assert.throws(withFiles({ 'en.json': (d) => { delete d.network; } }), { message: 'en.json network is missing' });
   assert.throws(withFiles({ 'en.json': (d) => { d.consent.version = 'new'; } }), /en\.json consent\.version is not a date$/m);
   assert.throws(withFiles({ 'en.json': (d) => { d.form.send = '<b>'; } }), /en\.json form\.send has one of/);
+  for (const tag of ['admin', 'brand']) assert.throws(withFiles({ [`${tag}.json`]: { ...klingon(), tag, consent: undefined } }), { message: `${tag}.json the file name is a folder of the site` });
   // Intl knows no direction for this one.
   assert.throws(withFiles({ 'qaa.json': { ...klingon(), tag: 'qaa', dir: 'up', consent: undefined } }), /^Error: qaa\.json dir must be /);
 });

@@ -1,8 +1,8 @@
 # Languages
 
 The texts of the network page and of the intake form are in `intake/public/lang/`, one file for
-each language. A new language is one new file and no code. Both pages are in English until
-they read these files.
+each language. A new language is one new file and no code. The form is in English until
+it reads these files.
 
 | File | What |
 | --- | --- |

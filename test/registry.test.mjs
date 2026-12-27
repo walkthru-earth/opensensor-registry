@@ -220,6 +220,11 @@ test('the build links valid Things and marks the others', async () => {
     .filter((n) => !/^(admin|brand)\//.test(n)).sort();
   assert.deepEqual(written(), ['AGENTS.md', 'README.md', ...languages.slice(1).map((l) => `${l.tag}/index.html`), 'catalog.json', 'favicon.ico', 'index.html', 'index.json'].sort());
   const first = written().map(read);
+  // The sign in is not said to work, so no page links to the form.
+  for (const path of written().filter((n) => n.endsWith('.html'))) assert.doesNotMatch(read(path), /admin\//, path);
+  // What an earlier build left behind goes.
+  mkdirSync(join(out, 'fr'));
+  writeFileSync(join(out, 'fr/index.html'), 'old');
   await make();
   assert.deepEqual(written().map(read), first);
 });
@@ -362,6 +367,7 @@ test('hostile text cannot leave its place on the page', () => {
       // An address that is not https is shown as text.
       assert.doesNotMatch(page({ collection: text }), /<td><a /);
     }
+    assert.ok(page({ collection: 'https://a.example/"><script>&' }).includes('<a href="https://a.example/&quot;&gt;&lt;script&gt;&amp;">'));
     assert.match(page({ title: '&lt;b&gt;' }), /&amp;lt;b&amp;gt;/);
     assert.doesNotMatch(page({ collection: 'http://a.example/collection.json' }), /<td><a /);
     // What the page does not show stays off it.
@@ -440,10 +446,10 @@ test('no style names the left or the right side', () => {
 
 test('the policy of each page allows its one style, no script and no other host', () => {
   for (const html of Object.values(renderPages({ generated: day(0), things: [] }, languages, { form: true, site: SITE }))) {
-  const policy = /Content-Security-Policy" content="([^"]*)"/.exec(html)[1];
-  const style = /<style>([^]*?)<\/style>/.exec(html)[1];
-  const hash = createHash('sha256').update(style).digest('base64');
-  assert.equal(policy, `default-src 'none'; style-src 'sha256-${hash}'; font-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'`);
+    const policy = /Content-Security-Policy" content="([^"]*)"/.exec(html)[1];
+    const style = /<style>([^]*?)<\/style>/.exec(html)[1];
+    const hash = createHash('sha256').update(style).digest('base64');
+    assert.equal(policy, `default-src 'none'; style-src 'sha256-${hash}'; font-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'`);
     assert.doesNotMatch(html, /<script|<iframe|http-equiv="refresh"| on[a-z]+=| style=/i);
   }
 });
@@ -998,17 +1004,28 @@ test('one new language file makes a page, with its missing texts marked as Engli
   const en = languages[0];
   const own = ['status_valid', 'status_carried', 'status_unreachable', 'head_cell', 'last_run'];
   const pair = (group, key) => [key, { en: en[group][key], text: `Nuqneh ${en[group][key]}` }];
-  writeFileSync(join(at, 'tlh.json'), JSON.stringify({ tag: 'tlh', name: "Klingon's", dir: 'ltr', shared: Object.fromEntries([pair('shared', 'made_by')]), network: Object.fromEntries(own.map((key) => pair('network', key))) }));
+  writeFileSync(join(at, 'tlh.json'), JSON.stringify({ tag: 'tlh', name: "Klingon's", dir: 'ltr', shared: { ...Object.fromEntries([pair('shared', 'made_by')]), language: { en: en.shared.language, text: '"Hol" title="x' } }, network: Object.fromEntries(own.map((key) => pair('network', key))) }));
+  const three = readLanguages(at);
   const out = join(scratch, 'three');
-  await build({ things: folder(), out, admin: join(scratch, 'none'), languages: at, now: day(0), site: SITE, options: fast({}) });
+  await build({ things: folder(), out, admin: join(scratch, 'none'), languages: at, now: day(0), site: SITE, form: true, options: fast({}) });
   const html = readFileSync(join(out, 'tlh/index.html'), 'utf8');
   const english = (text) => `<bdi lang="en" dir="ltr">${text}</bdi>`;
   for (const part of ['<html lang="tlh" dir="ltr">', `<title lang="en" dir="ltr">${en.network.title}</title>`, `<h1>${english(en.network.title)}</h1>`, `<th>${english('Status')}</th><th>`,
-    '<th>Nuqneh Cell</th>', '<p>Nuqneh Last run <bdi dir="ltr">2026-01-01 00:00 UTC</bdi>.</p>', 'aria-label="Language" lang="en"', '<footer>Nuqneh Made by <span']) assert.ok(html.includes(part), part);
+    '<th>Nuqneh Cell</th>', '<p>Nuqneh Last run <bdi dir="ltr">2026-01-01 00:00 UTC</bdi>.</p>', 'aria-label="&quot;Hol&quot; title=&quot;x">', '<footer>Nuqneh Made by <span',
+    `<link rel="alternate" hreflang="tlh" href="${SITE}/tlh/">`, '<a href="https://browser.portolan-sdi.org/#/external/net.example/reg/catalog.json">']) assert.ok(html.includes(part), part);
   for (const path of ['index.html', 'ar-EG/index.html']) assert.match(readFileSync(join(out, path), 'utf8'), /href="(?:\.\.\/)?tlh\/" lang="tlh" dir="ltr" hreflang="tlh">Klingon&#39;s<\/a>/);
+  // With no form on the site the link goes to the guide, whatever the setting says.
+  assert.match(html, /CONTRIBUTING\.md">/);
+  assert.doesNotMatch(html, /admin\//);
+  const label = renderPages({ generated: day(0), things: [] }, [en, { ...languages[1], missing: ['shared.language'] }], {});
+  assert.match(label[`${languages[1].tag}/index.html`], /<nav class="languages" aria-label="[^"]+" lang="en">/);
+  // A broken file stops the build before it writes or deletes anything.
+  writeFileSync(join(at, 'tlh.json'), '{');
+  await assert.rejects(build({ things: folder(), out, admin: join(scratch, 'none'), languages: at, now: day(0), options: fast({}) }), /tlh\.json is not JSON/);
+  assert.equal(readFileSync(join(out, 'tlh/index.html'), 'utf8'), html);
   // The text of the last known data is English here, and the word in it is not.
   const things = [{ status: 'unreachable', stale: true, last_checked: day(0) }, { status: 'invalid', mobility: 'fixed' }];
-  const cells = renderPages({ generated: day(1), things }, readLanguages(at), {})['tlh/index.html'];
+  const cells = renderPages({ generated: day(1), things }, three, {})['tlh/index.html'];
   assert.ok(cells.includes(`<span class="unreachable">Nuqneh ${english('<bdi lang="tlh" dir="ltr">Nuqneh unreachable</bdi>, last known data shown')}, last read <bdi dir="ltr">2026-01-01</bdi></span>`));
   assert.ok(cells.includes(`<span class="invalid">${english('invalid')}</span></td>\n<td>${english('fixed')}</td>`));
 });
@@ -1296,7 +1313,8 @@ test('the logo, icons and font are on the site and come from it', { skip: !exist
   assert.equal(existsSync(refused), false);
 
   const out = join(scratch, 'with-brand');
-  await build({ things: folder(), out, admin: join(ROOT, 'admin'), now: day(0) });
+  await build({ things: folder(), out, admin: join(ROOT, 'admin'), now: day(0), form: true });
+  assert.match(readFileSync(join(out, 'index.html'), 'utf8'), /<a href="admin\/">/);
   const read = (path) => readFileSync(join(out, path));
   // Each address that a page names is a file of the site, of the type its name says.
   const starts = { png: '89504e470d0a1a0a', ico: '00000100', webp: '52494646', woff2: '774f4632', svg: Buffer.from('<svg ').toString('hex') };
