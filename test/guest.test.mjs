@@ -159,7 +159,7 @@ test('Save opens the page of the Worker with the values in the fragment, once', 
 
 test('a browser in a language with no texts here gets English, and the Worker page is not told a language', async () => {
   for (const [languages, now, sent] of [[['de-DE', 'de', 'en'], ['en-US'], null], [['fr'], ['en-US'], null], [[], ['en-US'], null],
-    [['en-GB', 'de'], ['en-GB', 'de'], 'en'], [['ar-SA', 'de'], ['ar-SA', 'de'], 'ar-EG']]) {
+    [['en-GB', 'de'], ['en-US'], 'en'], [['en-US', 'ar'], ['en-US'], 'en'], [['en'], ['en-US'], 'en'], [['ar-SA', 'de'], ['ar-SA', 'de'], 'ar-EG']]) {
     // The CMS sets lang of the page to its own language.
     const { page, navigator } = open(languages[0]?.startsWith('ar') ? 'ar' : 'en-US', '', languages);
     assert.deepEqual([...navigator.languages], now);
@@ -177,9 +177,25 @@ test('an address of another Thing is refused before the next page opens', () => 
     assert.equal(ask(THING, other).collection, textsOf(lang).guestTexts().other_thing);
     assert.equal(ask(THING, COLLECTION), undefined);
     assert.equal(ask(THING.toUpperCase(), COLLECTION), undefined);
+    assert.equal(ask(` ${THING} `, `${other}\n`).collection, textsOf(lang).guestTexts().other_thing);
+    assert.equal(ask(` ${THING}`, ` ${COLLECTION} `), undefined);
     // The patterns speak for these.
     for (const [thing, collection] of [['', other], [undefined, undefined], [THING, 'x'], ['123', other]]) assert.equal(ask(thing, collection), undefined);
   }
+});
+
+test('half an emoji in the notes does not stop the next page, and spaces around a value are left out', async () => {
+  const data = { thing: ` ${THING}`, collection: `${COLLECTION} `, notes: ' a \ud83d b \udf31 c \ud83c\udf31 ' };
+  const wanted = { thing: THING, collection: COLLECTION, notes: 'a \ufffd b \ufffd c \ud83c\udf31', lang: 'en' };
+  const read = (address) => Object.fromEntries(new URLSearchParams(new URL(address).hash.slice(1)));
+  const { page } = await save('en-US', data);
+  assert.deepEqual(read(page.went[0]), wanted);
+  assert.equal(page.logged, 0);
+  // The message has the same link when the event did not come.
+  const closed = open();
+  closed.page.hooks.things({ data });
+  closed.history.replaceState({}, '', `#/collections/things/entries/${THING}`);
+  assert.deepEqual(read(closed.page.parts['guest-next'].href), wanted);
 });
 
 test('a Save that opens no page says so and keeps the values', async () => {

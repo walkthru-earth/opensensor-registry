@@ -42,10 +42,12 @@
   replace(window, 'FileSystemFileHandle', undefined);
   replace(navigator, 'storage', undefined);
 
-  // The CMS has no file for a language that is not here and would show an error, so it gets English then. The page of the
-  // Worker may have that language, so it is not told one and chooses by itself.
-  const known = Boolean(window.guestBlock(navigator.languages[0]));
-  if (!known) {
+  // The CMS has no file for a language that is not here and would show an error, so it gets English then. It has only US
+  // English inside, so each other English gets that too. The page of the Worker may have a language that is not here, so it
+  // is not told one and chooses by itself.
+  const block = window.guestBlock(navigator.languages[0]);
+  const known = Boolean(block);
+  if (!known || block === window.GUEST_TEXTS.en) {
     replace(navigator, 'language', 'en-US');
     replace(navigator, 'languages', ['en-US']);
   }
@@ -86,7 +88,9 @@
     if (event.persisted) location.reload();
   });
 
-  const clean = ({ thing, collection, notes }) => ({ thing: thing.toLowerCase(), collection, notes: notes?.trim() });
+  // Half an emoji cannot stand in an address, and encodeURIComponent throws on it. With the flag u this finds only a half.
+  const tidy = (text) => String(text ?? '').replace(/\p{Surrogate}/gu, '\ufffd').trim();
+  const clean = ({ thing, collection, notes }) => ({ thing: tidy(thing).toLowerCase(), collection: tidy(collection), notes: tidy(notes) });
   // So that Back, or a new load, shows the form with the values in it.
   const keep = (values) => replaceState(history.state, '', `${FORM}?${query(values)}`);
   const addressOf = (values) => `${SEND}#${query({ ...values, lang: known && window.guestTexts().lang })}`;
@@ -95,8 +99,9 @@
   let typed;
   const validate = ({ data }) => {
     typed = data;
-    const uuid = /\/thing=([0-9a-f-]{36})\/collection\.json$/.exec(data.collection ?? '')?.[1];
-    if (uuid && data.thing?.length === 36 && uuid !== data.thing.toLowerCase()) return { collection: window.guestTexts().other_thing };
+    const { thing, collection } = clean(data);
+    const uuid = /\/thing=([0-9a-f-]{36})\/collection\.json$/.exec(collection)?.[1];
+    if (uuid && thing.length === 36 && uuid !== thing) return { collection: window.guestTexts().other_thing };
     return undefined;
   };
 

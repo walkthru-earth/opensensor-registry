@@ -101,7 +101,7 @@ Anyone can write such a link by hand, so the Worker page must check each value a
 - **When the next page does not open.** The CMS closes the form after **Save** and calls it saved. When the event did not come by
   then, `guest.js` says that nothing was sent, and shows a link to the next page and one back to the form, both with the values.
 - **Another language.** For a browser whose first language has no block in `guest-texts.js`, `guest.js` tells the CMS
-  English, and leaves `lang` out of the address. The Worker page then chooses by itself.
+  English, and leaves `lang` out of the address. British and other English get the US English of the CMS. The Worker page then chooses by itself.
 - **Save as Template** stays in the menu of the form. It saves nothing for a guest. Hiding it with CSS stops the arrow keys in that menu.
 - **The policy is stricter.** `guest.html` may talk to this site only, not to GitHub.
 - The words Save and Creating are of the CMS and cannot be changed in the config.
