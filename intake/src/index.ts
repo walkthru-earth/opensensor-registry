@@ -134,7 +134,10 @@ const job = async (request: Request, env: Env, now: number) => {
 // The public keys of GitHub, kept for a short time by each running copy of the Worker.
 const KEYS: Keys = { list: [], at: 0, tried: 0 };
 
-export const handle = async (request: Request, env: Env, fetcher: typeof fetch = fetch, now = Math.floor(Date.now() / 1000), keys: Keys = KEYS) => {
+const seconds = () => Math.floor(Date.now() / 1000);
+
+// now is the time of the start. The way for guests takes longer, so it reads the clock itself.
+export const handle = async (request: Request, env: Env, fetcher: typeof fetch = fetch, now = seconds(), keys: Keys = KEYS, clock = seconds) => {
   const { pathname } = new URL(request.url);
   const thing = /^\/v1\/registrations\/([^/]+)$/.exec(pathname)?.[1]?.toLowerCase();
   try {
@@ -142,7 +145,7 @@ export const handle = async (request: Request, env: Env, fetcher: typeof fetch =
     // to the limit and nowhere else. Without the binding this throws and the answer is 503, so the form never runs without a limit.
     if ((pathname.startsWith('/v1/registrations') || pathname === '/v1/guest')
       && !(await env.LIMITER.limit({ key: clientOf(request.headers.get('cf-connecting-ip')) })).success) return reply(429, { error: 'slow' });
-    if (pathname === '/v1/guest' && request.method === 'POST') return await guest(request, env, fetcher, now);
+    if (pathname === '/v1/guest' && request.method === 'POST') return await guest(request, env, fetcher, clock);
     if (pathname === '/v1/registrations' && request.method === 'POST') return await register(request, env, fetcher, now);
     if (thing && UUID.test(thing) && ['GET', 'DELETE'].includes(request.method)) return await own(request, env, thing, now);
     if (pathname !== '/v1/job' || !['GET', 'POST'].includes(request.method)) return reply(404, { error: 'not found' });
