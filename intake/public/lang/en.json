@@ -60,7 +60,7 @@
     "wrong_thing": "This is not a Thing id.",
     "wrong_collection": "Use an https address that ends in {path}, with no ? # or {at}. Its host must be a public name.",
     "wrong_notes": "Use at most 280 characters, with no email address and no hidden characters.",
-    "wrong_token": "Please wait for the check against robots, then send again.",
+    "wrong_token": "If the check against robots shows a box, tick it. If not, wait a moment. Then send again.",
     "error_origin": "This page was opened from a wrong address. Open it again from the form.",
     "error_closed": "Sending without a GitHub account is switched off here. Nothing was sent.",
     "error_challenge": "The check against robots did not pass. Please try it again.",

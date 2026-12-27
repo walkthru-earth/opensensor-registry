@@ -220,8 +220,8 @@
       "text": "اكتب بحد أقصى 280 حرف، من غير إيميل ومن غير حروف مخفية."
     },
     "wrong_token": {
-      "en": "Please wait for the check against robots, then send again.",
-      "text": "استنى فحص الروبوتات من فضلك، وبعدين ابعت تاني."
+      "en": "If the check against robots shows a box, tick it. If not, wait a moment. Then send again.",
+      "text": "لو فحص الروبوتات فيه مربع، علّم عليه. لو مفيش، استنى لحظة. وبعدين ابعت تاني."
     },
     "error_origin": {
       "en": "This page was opened from a wrong address. Open it again from the form.",

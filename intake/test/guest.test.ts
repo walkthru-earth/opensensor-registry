@@ -721,6 +721,23 @@ test('the page is in the language of the link, with each answer in both language
   assert.deepEqual([page.sent.length, page.at('message').textContent, page.widgets.at(-1).language], [0, ar.guest.wrong_token, 'ar-eg']);
 });
 
+test('Send before the answer of Turnstile says to tick the box or to wait, in both languages, and sends nothing', async () => {
+  for (const [lang, words] of [['en', ['shows a box, tick it', 'wait a moment', 'send again']], ['ar', ['مربع، علّم عليه', 'استنى لحظة', 'ابعت تاني']]] as [string, string[]][]) {
+    const page = await open({ ...VALUES, lang });
+    await press(page);
+    for (const word of words) assert.ok(page.at('message').textContent.includes(word), word);
+    assert.deepEqual([page.sent.length, page.at('message').attributes.lang, page.at('send').disabled], [0, undefined, false]);
+    // An answer that ran out counts as none.
+    page.widgets.at(-1).callback('token');
+    page.widgets.at(-1)['expired-callback']();
+    await press(page);
+    assert.equal(page.sent.length, 0);
+    page.widgets.at(-1).callback('token');
+    await press(page);
+    assert.equal(page.sent.length, 1);
+  }
+});
+
 test('a long address with many emoji is shown in full, as it is sent', async () => {
   const collection = good.collection.replace('net', '\u{1f6f0}'.repeat(850));
   assert.ok(checkGuest({ ...good, collection }).ok && collection.length > 1700);
