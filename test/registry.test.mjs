@@ -1360,8 +1360,9 @@ test('the form and the schema have the same patterns', { skip: !existsSync(join(
   const { fields } = YAML.parse(readFileSync(join(ROOT, 'admin/config.yml'), 'utf8')).collections[0];
   const { properties } = JSON.parse(readFileSync(join(ROOT, 'schema/entry.schema.json'), 'utf8'));
   // The form is for people with a GitHub account, so it does not offer guest.
-  assert.deepEqual(fields.map((f) => f.name), Object.keys(properties).filter((name) => name !== 'guest'));
-  for (const field of fields) {
+  // The field thing gives the file its name, and thing-uuid.js takes it out.
+  assert.deepEqual(fields.map((f) => f.name), ['thing', ...Object.keys(properties).filter((name) => name !== 'guest')]);
+  for (const field of fields.slice(1)) {
     const { pattern, maxLength } = properties[field.name];
     if (pattern) assert.equal(new RegExp(field.pattern[0]).source, new RegExp(pattern).source, field.name);
     if (field.maxlength) assert.equal(field.maxlength, maxLength, field.name);
@@ -1412,8 +1413,8 @@ test('the CMS gets its translations from this site, and no other request changes
   sent('config.yml');
 
   // It must run before the CMS, so neither script may wait.
-  const scripts = [...read('index.html').matchAll(/<script\s+([^>]*)>/g)].map(([, attributes]) => attributes);
-  assert.deepEqual(scripts.map((text) => /src="([^"]*)"/.exec(text)[1]), ['locales.js', 'sveltia-cms.js']);
+  const scripts = [...read('index.html').matchAll(/<script\s+([^>]*)>/g)].map(([, attributes]) => attributes).filter((text) => text.includes('src='));
+  assert.deepEqual(scripts.map((text) => /src="([^"]*)"/.exec(text)[1]), ['locales.js', 'sveltia-cms.js', 'thing-uuid.js']);
   for (const text of scripts) assert.doesNotMatch(text, /async|defer|type=/);
 });
 

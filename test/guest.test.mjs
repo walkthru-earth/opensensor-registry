@@ -34,9 +34,11 @@ test('the form without an account has the rules and the look of the other one, a
   assert.equal(guest.publish_mode, undefined);
   const [{ fields }] = guest.collections;
   assert.deepEqual(fields.map((f) => f.name), ['thing', 'collection', 'notes']);
-  const [{ fields: theirs, slug }] = form.collections;
+  const [{ fields: theirs }] = form.collections;
   const [of, other] = [fields, theirs].map((list) => (name) => list.find((f) => f.name === name));
   assert.deepEqual(of('notes'), other('notes'));
+  // The file of an entry has no thing, so only the guest form can call it required.
+  assert.deepEqual({ ...of('thing'), required: false }, other('thing'));
   // Only the address may differ, in what the Worker asks for on top of the schema. So its rule, hint and message differ.
   const rest = ({ pattern, hint, hint_localized: local, ...field }) => field;
   assert.deepEqual(rest(of('collection')), rest(other('collection')));
@@ -49,7 +51,6 @@ test('the form without an account has the rules and the look of the other one, a
   assert.deepEqual([COLLECTION, `https://data.example.org/thing=${THING}/collection.json`, `https://data.example.org/a/b/thing=${THING}/collection.json`].map(good), [true, true, true]);
   for (const bad of ['https://data.example.org/collection.json', COLLECTION.replace(THING, THING.toUpperCase()), COLLECTION.replace('thing=', 'xthing='),
     COLLECTION.replace('thing=', ''), COLLECTION.replace('/collection', '/x/collection'), `${COLLECTION}?x`, COLLECTION.replace('https', 'http')]) assert.equal(good(bad), false, bad);
-  assert.deepEqual(fields[0].pattern, slug.pattern);
   for (const option of ['label_localized', 'hint_localized']) assert.match(fields[0][option].ar, /[\u0621-\u064a]/);
   assert.equal([guest.collections[0].slug, guest.collections[0].name].join(), '{{fields.thing}},things');
 });
@@ -71,6 +72,8 @@ test('the page without an account talks to no other host, and runs the same copy
   // The CMS skips an event listener when this import fails, and then Save would lead nowhere.
   const version = /[,{]immutable:`\^([0-9.]+)`/.exec(cms)[1];
   assert.match(cms, /`immutable`,`dist\/immutable\.es\.js`/);
+  // The form with a sign in needs it too, for thing-uuid.js.
+  assert.ok(other.includes(`<script type="importmap">${map}</script>`) && other.includes(`script-src 'self' 'sha256-${hash}';`));
   assert.deepEqual(JSON.parse(map), { imports: { [`https://unpkg.com/immutable@${version}/dist/immutable.es.js`]: './guest-entry.js' } });
 
   const same = (pattern) => assert.equal(pattern.exec(html)[0], pattern.exec(other)[0]);
@@ -259,6 +262,8 @@ test('the stand in for Immutable.js gives the entry as it is', async () => {
   const entry = { data: { thing: THING } };
   assert.equal(fromJS(entry), entry);
   assert.equal(isMap(entry), false);
+  assert.equal(isMap(undefined), false);
+  assert.equal(isMap({ toJS: () => entry }), true);
 });
 
 test('each language of the CMS here has all texts of the form without an account', () => {
@@ -289,7 +294,8 @@ test('the start page links to the form without an account only when the switch i
   assert.equal(readFileSync(join(off, 'admin/index.html'), 'utf8'), read('index.html'));
   const pages = readdirSync(off, { recursive: true }).filter((name) => name.endsWith('.html') && name !== join('admin', 'guest.html'));
   assert.ok(pages.length > 2);
-  for (const name of pages) assert.doesNotMatch(readFileSync(join(off, name), 'utf8'), /guest/, name);
+  // The form with a sign in uses guest-entry.js too. It is no link to the other form.
+  for (const name of pages) assert.doesNotMatch(readFileSync(join(off, name), 'utf8'), /guest(?!-entry\.js)/, name);
 
   const on = await site('on', { form: true, guest: true });
   const added = readFileSync(join(on, 'admin/index.html'), 'utf8');

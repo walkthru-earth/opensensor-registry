@@ -27,7 +27,10 @@ theme:
     body: Quicksand
   border_radius: 16
 
-publish_mode: editorial_workflow
+# A draft must be complete too. Without this the CMS saves one with no Thing UUID and gives its file a random name.
+publish_mode:
+  type: editorial_workflow
+  allow_incomplete_drafts: false
 
 # No AI panel. It would send the entry to an outside service.
 editor:
@@ -41,32 +44,43 @@ output:
   omit_empty_optional_fields: true
 
 # A browser set to Arabic gets the Arabic texts below. label_localized and hint_localized exist for fields only,
-# so the slug hint and the pattern messages hold both languages, a sentence for each. The description is English only,
+# so the pattern messages hold both languages, a sentence for each. The description is English only,
 # since the CMS cuts it after one line.
 collections:
   - name: things
     label: Things
     label_singular: Thing
     description: >-
-      Add your OpenSensor Thing. Type the Thing UUID in the Slug panel, fill the
-      form, save, then choose Send for Review.
+      Add your OpenSensor Thing. Fill the form, save, then choose Send for
+      Review.
     folder: things
     create: true
     delete: false
     extension: yaml
     format: yaml
-    # The file name is the Thing UUID. The contributor types it, it is not a field.
+    # The file name is the Thing UUID, the first field. The CMS makes it lower case.
     slug:
-      editable: [create]
-      hint: >-
-        Your Thing UUID. It is the thing= part of your store path and the id in
-        your collection.json.
-        ده الـ UUID بتاع الجهاز، وهتلاقيه بعد thing وعلامة = في عنوان التخزين، وفي id جوه collection.json.
-      pattern:
-        - '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
-        - Type a UUID, like 123e4567-e89b-12d3-a456-426614174000. اكتب UUID بنفس الشكل ده.
+      template: '{{fields.thing}}'
+      editable: false
     summary: '{{slug}}'
     fields:
+      # Never in the file. thing-uuid.js takes it out before the commit.
+      - name: thing
+        label: Thing UUID
+        label_localized:
+          ar: كود الجهاز UUID
+        widget: string
+        # Not required, since an entry that exists has no such field. thing-uuid.js asks for it in a new one.
+        required: false
+        maxlength: 36
+        hint: The thing= part of your store path and the id in your collection.json.
+        hint_localized:
+          ar: هتلاقيه بعد thing وعلامة = في عنوان التخزين، وفي id جوه collection.json.
+        use_emoji_autocomplete: false
+        # Same rule as in guest.yml. Change both together.
+        pattern:
+          - '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
+          - Type a UUID, like 123e4567-e89b-12d3-a456-426614174000. اكتب UUID بنفس الشكل ده.
       - name: collection
         label: Collection URL
         label_localized:

@@ -39,7 +39,7 @@ collections:
     delete: false
     extension: yaml
     format: yaml
-    # The Thing UUID is a field here, since the Slug panel is closed on a phone.
+    # The file name is the Thing UUID, the first field.
     slug: '{{fields.thing}}'
     summary: '{{slug}}'
     fields:
@@ -53,7 +53,7 @@ collections:
         hint_localized:
           ar: هتلاقيه بعد thing وعلامة = في عنوان التخزين، وفي id جوه collection.json.
         use_emoji_autocomplete: false
-        # Same rule as the slug in config.yml. Change both together.
+        # Same rule as in config.yml. Change both together.
         pattern:
           - '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
           - Type a UUID, like 123e4567-e89b-12d3-a456-426614174000. اكتب UUID بنفس الشكل ده.
