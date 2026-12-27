@@ -17,7 +17,7 @@ const other = collection.replace('123e', '223e');
 const FORM = '#/collections/things/new';
 const NAMES = ['registerStringTransformation', 'registerValidator'];
 
-const open = ({ lang = 'en-US', hash = FORM, user = '{"token":"made-up","login":"octocat"}', broken, answer = async () => new Response('', { status: 404 }) } = {}) => {
+const open = ({ source = read('form.js'), lang = 'en-US', hash = FORM, user = '{"token":"made-up","login":"octocat"}', broken, answer = async () => new Response('', { status: 404 }) } = {}) => {
   const page = { calls: [], went: [], errors: 0, fetched: [], user };
   const add = (name) => (...args) => {
     if (name === broken) throw new Error('test');
@@ -33,7 +33,7 @@ const open = ({ lang = 'en-US', hash = FORM, user = '{"token":"made-up","login":
     fetch: (address) => { page.fetched.push(address); return answer(); },
     localStorage: { getItem: (name) => (name === 'sveltia-cms.user' ? page.user : null) },
     console: { error: () => { page.errors += 1; } } };
-  const run = () => runInNewContext(read('form.js'), context);
+  const run = () => runInNewContext(source, context);
   if (broken) assert.throws(run, /test/);
   else run();
   return page;
@@ -99,6 +99,18 @@ test('the address of an entry that exists stays the one of its file name', async
   }
 });
 
+test('a language needs only its block in form.js, and English is for all others', async () => {
+  const source = read('form.js').replace('const TEXTS = {', "const TEXTS = { fr: { taken: 'fr' }, 'zh-CN': { taken: 'zh-CN' },");
+  const texts = {};
+  for (const lang of ['en', 'ar', 'ar-EG', 'fr', 'fr-CA', 'zh-CN', 'zh-TW', 'arn', '']) {
+    const [{ validate }] = open({ source, lang }).registerValidator;
+    texts[lang] = (await validate({ data: { collection }, isNew: false, slug: `${THING}-1` })).collection;
+  }
+  const { en, ar } = texts;
+  assert.notEqual(en, ar);
+  assert.deepEqual(texts, { en, ar, 'ar-EG': ar, fr: 'fr', 'fr-CA': 'fr', 'zh-CN': 'zh-CN', 'zh-TW': en, arn: en, '': en });
+});
+
 test('a Thing in the index of the site is not saved as a new one, whatever its address', async () => {
   // What the build writes, also for a Thing that fails its check.
   const result = { id: THING, name: `${THING}.yaml`, entry: { collection }, errors: ['test'], warnings: [] };
@@ -148,6 +160,7 @@ test('the form gets the GitHub username as the first value of the contact', () =
 
   // The contact of another person in a link, or from before a change of person, goes. The other values stay.
   for (const [hash, next] of [[`${FORM}?contact=owner`, filled], [`${FORM}?contact=owner&contact=x`, filled], [`${FORM}?notes=roof`, `${FORM}?notes=roof&contact=octocat`],
+    [`${FORM}/?contact=owner`, filled], [`${FORM}//`, filled],
     [`${FORM}?notes=a%26b?&contact=owner`, `${FORM}?notes=a%26b%3F&contact=octocat`]]) assert.equal(open({ hash }).location.hash, next, hash);
   page.user = '{"login":"hubot"}';
   page.changed();

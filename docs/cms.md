@@ -279,7 +279,7 @@ Each entry has an address that ends in `/thing=<uuid>/collection.json`, the chec
 | --- | --- | --- |
 | `thing_uuid` in `form.js` | Gives `config.yml` the UUID at the end of the address as the file name | The CMS makes the file name from the whole address |
 | `fillIn` in `form.js` | Puts `?contact=<username>` in the address of the form, and the CMS takes first values from there. It takes the place of a contact in a link. It reads only the username from the sign in that the CMS keeps in the browser storage | People type their username. The CMS has a tag for it, but only for hidden fields |
-| `isListed` in `form.js` | Refuses a new entry for a Thing that is in `index.json` of this site, whatever its address. It reads that file once for each page. When it cannot, the save goes on | The CMS adds `-1` to the file name |
+| `isListed` in `form.js` | Refuses a new entry for a Thing that is in `index.json` of this site, whatever its address. It reads that file once for each page. When it cannot, the save goes on. After an entry is removed, the same Thing can be added again when the site is published and the page is loaded again | The CMS adds `-1` to the file name |
 | `validate` in `form.js` | Refuses an address of another Thing in a saved entry, since the CMS keeps the file name | It saves, and only the check of the pull request refuses it |
 | `CMS_MANUAL_INIT` in `index.html` | The CMS waits for `form.js` to start it, so there is no form when that file did not load. A static text in two languages says so | A wrong file name, as in the first row |
 | `unique` in `config.yml` | Refuses an address that is in the list of the CMS, for a draft or an entry that `index.json` does not have yet | The CMS adds `-1` to the file name |

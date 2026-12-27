@@ -14,8 +14,11 @@
       other_thing: 'ده عنوان جهاز تاني. الـ UUID اللي فيه لازم يفضل بتاع التسجيل ده. لو عندك جهاز تاني، اعمله تسجيل جديد.',
     },
   };
-  // The CMS sets lang of the page to its own language.
-  const refuse = (key) => ({ collection: TEXTS[/^ar\b/.test(document.documentElement.lang) ? 'ar' : 'en'][key] });
+  // The CMS sets lang of the page to its own language. A block here is for the whole tag or for its first part.
+  const refuse = (key) => {
+    const { lang } = document.documentElement;
+    return { collection: (TEXTS[lang] ?? TEXTS[lang.split('-')[0]] ?? TEXTS.en)[key] };
+  };
 
   // Each registered Thing is in the index of this site. Without the index the save goes on, and the check on GitHub decides.
   let index;
@@ -43,7 +46,8 @@
   const FORM = '#/collections/things/new';
   const fillIn = () => {
     const [path, ...query] = location.hash.split('?');
-    if (path !== FORM) return;
+    // The CMS opens the form also with a slash at the end.
+    if (path.replace(/\/+$/, '') !== FORM) return;
     const values = new URLSearchParams(query.join('?'));
     values.delete('contact');
     try {
