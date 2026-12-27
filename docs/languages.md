@@ -1,6 +1,6 @@
 # Languages
 
-The texts of the network page and of the intake form are in `intake/public/lang/`, one file for
+The texts of the network page, of the intake form and of the page for guests are in `intake/public/lang/`, one file for
 each language. A new language is one new file and no code. The network page comes in
 each of them. The form shows each language whose consent text is approved, see
 [how the form chooses](#how-the-form-chooses).
@@ -29,7 +29,7 @@ each of them. The form shows each language whose consent text is approved, see
      }
    }
    ```
-3. Add more texts from `en.json`, in the groups `shared`, `network` and `form`. Copy the
+3. Add more texts from `en.json`, in the groups `shared`, `network`, `form` and `guest`. Copy the
    English into `en` with no change and write yours in `text`.
 4. Leave out what you do not know. That text is then in English. Half a language is fine.
 5. Leave out the group `consent`, or read [The consent text](#the-consent-text) first.
@@ -134,6 +134,8 @@ read that text in the new language. When a file does not load, the language on s
 
 ## For developers
 
+- The page for guests, `guest.html` with `guest.js`, works like the form. It has no consent text, and its texts are in the group
+  `guest`. It offers the languages of the same `index.json`, and a text that is missing is in English.
 - `readLanguages()` in `scripts/lib/languages.mjs` reads and checks all files. It gives a list with
   English first, and each language has its texts with English where one is missing. `missing` names
   those, so that a page can mark them as English. It throws when a file is wrong.

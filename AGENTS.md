@@ -6,7 +6,7 @@ builds a network Catalog. Read [README.md](README.md) first.
 | Path | What |
 | --- | --- |
 | `things/<uuid>.yaml` | The entries |
-| `schema/entry.schema.json` | The four fields. `admin/config.yml` repeats the patterns, so change both |
+| `schema/entry.schema.json` | The fields of an entry. `admin/config.yml` repeats the patterns, so change both |
 | `spec.json` | The only place that pins stac-opensensor, opensensor-validator and the STAC schemas |
 | `schema/vendor/` | Unchanged copies of the STAC schemas, by host and path. Never edit one |
 | `.github/workflows/` | `validate` for pull requests, `test` on push, `daily` for all the rest |
@@ -15,8 +15,8 @@ builds a network Catalog. Read [README.md](README.md) first.
 | `scripts/store-catalog.mjs`, `scripts/store-upload.mjs` | Plan and upload the root, year and month Catalogs of one store, [docs/store-catalogs.md](docs/store-catalogs.md) |
 | `admin/` | The Sveltia CMS form, [docs/cms.md](docs/cms.md) |
 | `brand/` | The logo, icons and fonts of the pages and the form, [docs/brand.md](docs/brand.md). `intake/public/` has copies, so change both |
-| `intake/public/lang/` | The texts of the network page and the intake form, one file for each language, read by `scripts/lib/languages.mjs`, [docs/languages.md](docs/languages.md) |
-| `intake/` | The Cloudflare Worker with the form for people who do not use GitHub, [docs/intake.md](docs/intake.md). TypeScript, with its own lock file |
+| `intake/public/lang/` | The texts of the network page, the intake form and the page for guests, one file for each language, read by `scripts/lib/languages.mjs`, [docs/languages.md](docs/languages.md) |
+| `intake/` | The Cloudflare Worker with the form for people who do not use GitHub, [docs/intake.md](docs/intake.md), and the page that opens a pull request for a guest at once, [docs/guest.md](docs/guest.md). TypeScript, with its own lock file |
 | `scripts/intake.mjs`, `scripts/lib/intake.mjs`, `scripts/lib/intake-check.mjs`, `scripts/lib/entry-reader.mjs` | The intake jobs in `daily.yml` |
 | `test/`, `intake/test/` | All tests, `npm test` |
 
@@ -116,8 +116,13 @@ Rules that hold in every repo.
   A form it does not know makes the row wait.
 - A state that can turn back never deletes the contact. It goes only when the owner asks for
   removal, when the Thing is refused or when the row ends.
-- The intake Worker holds no GitHub credential and never fetches a submitted address.
-  Its rules in `intake/src/check.ts` follow `schema/entry.schema.json`, and tests compare
+- In the intake Worker only the way for guests, `guest.ts`, `github.ts` and `store.ts`, signs in to GitHub and fetches a
+  submitted address. The older form does neither. For guests Turnstile comes before both, the installation token
+  is for this repository with Contents and Pull requests only, no key, token or fetched text reaches an answer or a log,
+  and no call may delete anything, change a file or move a branch. Each attempt makes a new branch `guest/add-<uuid>-<number>`,
+  so a pull request always shows what its own request checked. Tests check it. The page keeps the public removal address.
+- An entry with `guest: true` has no contact. The bot or a maintainer adds it, and only a maintainer changes or removes it.
+- The rules in `intake/src/rules.ts` and `intake/src/check.ts` follow `schema/entry.schema.json`, and tests compare
   them and `intake/registration.schema.json`. A consent text is in one file of
   `intake/public/lang/`, and the English one in `intake/public/index.html` too. Each language has a version of its own,
   and a changed text needs a new one. The owner approves it, or the manager agent the owner gave

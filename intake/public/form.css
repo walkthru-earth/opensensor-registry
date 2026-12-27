@@ -26,8 +26,8 @@ html:not([dir="rtl"]) select:not(:focus, :hover) { font-family: Quicksand, syste
 textarea { display: block; resize: vertical; }
 button { min-height: 2.75rem; padding: 0.5rem 1.25rem; font: inherit; font-weight: 600; color: var(--link); background: transparent; border: 2px solid var(--link); border-radius: 99rem; cursor: pointer; }
 button:hover { text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 0.2em; }
-#register button[type="submit"] { min-width: min(10rem, 100%); background: var(--main); color: var(--ink); font-weight: 700; }
-button:disabled, #register button:disabled { color: var(--off); background: transparent; border: 2px dashed var(--off); text-decoration: none; cursor: default; }
+:is(#register, #guest) button[type="submit"] { min-width: min(10rem, 100%); background: var(--main); color: var(--ink); font-weight: 700; }
+button:disabled, :is(#register, #guest) button:disabled { color: var(--off); background: transparent; border: 2px dashed var(--off); text-decoration: none; cursor: default; }
 a { color: var(--link); text-decoration-color: var(--line); text-decoration-thickness: 2px; text-underline-offset: 0.2em; }
 a:hover { text-decoration-thickness: 3px; }
 :focus-visible { outline: 3px solid var(--link); outline-offset: 2px; }
@@ -44,6 +44,10 @@ code bdi { font-family: Quicksand, Cairo, system-ui, sans-serif; }
 .note { margin: 1.5rem 0 0; }
 .note h2, #manage h2 { margin-top: 0; }
 .note > :last-child, #manage > :last-child { margin-bottom: 0; }
+.entry { margin: 0; }
+.entry dt { margin: 1.25rem 0 0.25rem; font-weight: 700; }
+.entry dd { margin: 0; }
+.entry .value { padding: 0.625rem; background: var(--card); border: 1px solid var(--line); border-radius: 1rem; }
 .check { display: flex; gap: 0.75rem; align-items: flex-start; }
 .check input { width: 1.5rem; height: 1.5rem; margin: 0; flex: none; border-radius: 0.25rem; accent-color: var(--link); }
 .check label { margin: 0; }

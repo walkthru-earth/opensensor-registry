@@ -1,4 +1,4 @@
-// The texts of the network page and of the intake form in each language, docs/languages.md. ready.mjs of intake/ runs
+// The texts of the network page, the intake form and the page for guests in each language, docs/languages.md. ready.mjs of intake/ runs
 // this too, so it needs no package.
 import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync } from 'node:fs';
@@ -14,7 +14,7 @@ export const LIST = 'index.json';
 const COMPLETE = ['en', 'ar-EG'];
 // A language gets a folder of its own on the site, and these are taken. Each could be a language tag.
 const TAKEN = ['admin', 'brand'];
-const GROUPS = ['shared', 'network', 'form', 'consent'];
+const GROUPS = ['shared', 'network', 'form', 'guest', 'consent'];
 const LIMIT = 1000;
 
 const isObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);

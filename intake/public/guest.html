@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title data-text="guest.page_title">Send your Thing, OpenSensor.Space</title>
+<link rel="icon" type="image/png" sizes="48x48" href="brand/favicon.png">
+<link rel="apple-touch-icon" href="brand/apple-touch-icon.png">
+<link rel="stylesheet" href="form.css">
+<script src="guest.js" defer></script>
+<script src="https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit" defer></script>
+</head>
+<body>
+<header><img src="brand/logo.webp" alt="" width="56" height="56"> <span data-text="shared.header">OpenSensor.Space registry</span>
+<p id="languages" hidden><label for="language" data-text="shared.language">Language</label> <select id="language" autocomplete="off"></select></p></header>
+<main>
+<p class="error" id="language-error" role="status"></p>
+<h1 data-text="guest.title">Send your Thing</h1>
+<p data-text="guest.intro">Look at what you send. The button opens a pull request in the public registry on GitHub. A maintainer looks at it before the Thing is listed.</p>
+<noscript><p class="note">This page needs JavaScript. You can also open a pull request, see <a href="https://github.com/walkthru-earth/opensensor-registry">the registry</a>.</p></noscript>
+
+<form id="guest" novalidate hidden>
+  <dl class="entry">
+    <dt data-text="guest.thing">Thing id</dt>
+    <dd><div class="value"><code id="thing" dir="ltr"></code></div><p class="error" id="thing-error"></p></dd>
+    <dt data-text="guest.collection">Collection address</dt>
+    <dd><div class="value"><code id="collection" dir="ltr"></code></div><p class="error" id="collection-error"></p>
+      <p><a id="look" data-text="guest.look_link" target="_blank" rel="noopener noreferrer" hidden>Look at this address in a new tab</a></p></dd>
+    <dt data-text="guest.notes">Notes for the reviewers</dt>
+    <dd><div class="value"><bdi id="notes"></bdi><span id="no-notes" data-text="guest.no_notes">None</span></div><p class="error" id="notes-error"></p></dd>
+  </dl>
+  <p class="hint" data-text="guest.change">To change something, go back to the form.</p>
+
+  <section class="note" aria-labelledby="public-title">
+    <h2 id="public-title" data-text="guest.public_title">This will be public</h2>
+    <p data-text="guest.public_text">Everyone can read the entry, the notes, the Collection and all its data. The entry and the notes stay in the history on GitHub, also after a removal. So the notes must have no name, email or street address.</p>
+    <p data-text="guest.public_place">The place your Collection names is public too, and it can be your home.</p>
+    <p data-text="guest.licence">The data of a registered Thing is published under <a dir="ltr" data-slot="licence" href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener noreferrer">CC BY 4.0</a>. Anyone may use it and must name the source.</p>
+    <p data-text="guest.no_contact">We do not ask who you are, so we cannot write to you. Keep the link you get after sending.</p>
+  </section>
+
+  <!-- The public site key of the Turnstile widget, the same one as in index.html. The secret key never goes in this file. -->
+  <div id="challenge" data-sitekey="0x4AAAAAAHCxDr2yUB4d51Gp"></div>
+
+  <p><button type="submit" id="send" data-text="guest.send">Send</button></p>
+</form>
+
+<p id="message" role="status" aria-live="polite" tabindex="-1"></p>
+<p><a id="pull" data-text="guest.pull_link" target="_blank" rel="noopener noreferrer" hidden>Open the pull request on GitHub</a></p>
+
+<!-- Outside of the form, so it is there before and after sending. -->
+<section class="note" aria-labelledby="removal-title">
+  <h2 id="removal-title" data-text="guest.removal_title">Change or removal</h2>
+  <p data-text="guest.removal_text">You need no GitHub account for this. Write to <strong dir="ltr" data-slot="email"><a href="mailto:hi@walkthru.earth">hi@walkthru.earth</a></strong> and give the Thing id. A maintainer changes the entry or takes it out.</p>
+</section>
+</main>
+<footer data-text="shared.made_by">Made by <span class="maker" dir="ltr" data-slot="maker"><img src="brand/walkthru-earth.svg" alt="" width="18" height="22"> walkthru.earth</span></footer>
+</body>
+</html>

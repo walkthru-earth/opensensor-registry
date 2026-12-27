@@ -13,9 +13,12 @@ like [3] point to the sources at the end.
 | The jobs | `intake-read`, `intake-check` and `intake-publish` in `daily.yml`, with `scripts/intake.mjs` |
 | The private contacts | Only in D1, the database of the Worker |
 
-The entry the job writes has `contact_private: true` and no contact. The Worker never
-opens the submitted address and holds no GitHub credential. Its one secret is the key
+The entry the job writes has `contact_private: true` and no contact. For this form the Worker never
+opens the submitted address and never signs in to GitHub. It needs one secret, the key
 of Turnstile, the check against robots.
+
+The same Worker has a page that opens a pull request at once and asks for no contact. It has a secret
+of its own and is in [guest.md](guest.md).
 
 ## The contract
 
@@ -504,8 +507,8 @@ after "Set up the repository" in the README.
 
 - [ ] 11. In the organization register the GitHub App `opensensor-space-bot`. No webhook.
   Repository permissions **Contents** and **Pull requests**, both read and write. It must
-  be owned by the organization and private, which GitHub calls **Only on this account** [2]. Make no
-  private key.
+  be owned by the organization and private, which GitHub calls **Only on this account** [2]. The daily job
+  needs no private key. [guest.md](guest.md#owner-setup) needs one.
 - [ ] 12. Install it on the repository `opensensor-registry` only.
 - [ ] 13. In the App open **Credentials**, **Workload federation**, **New policy** [3].
   Repository `walkthru-earth/opensensor-registry`, workflow file

@@ -70,7 +70,7 @@ A contribution is a normal pull request from a fork [2].
 6. Merge. Closing without merging puts the entry back to Draft for the
    contributor [2].
 
-A maintainer edits an entry with `contact_private: true` as a file on GitHub,
+A maintainer edits an entry with `contact_private: true` or `guest: true` as a file on GitHub,
 not in the form, because on the `test-repo` backend the form refused to save it
 without a `contact`, and once one was typed it kept both fields, which the check
 refuses.

@@ -9,11 +9,13 @@ import { ROOT } from './spec.mjs';
 
 const MAX_BYTES = 4096;
 export const HIDDEN = /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u;
+// Notes may have ZWNJ, ZWJ, LRM and RLM, as HIDDEN_IN_NOTES of intake/src/rules.ts says.
+const HIDDEN_IN_NOTES = /(?![\u200c-\u200f])[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u;
 const { collection, contact, notes } = JSON.parse(readFileSync(join(ROOT, 'schema/entry.schema.json'), 'utf8')).properties;
-const fits = (value, { pattern, maxLength }) => [...value].length <= maxLength && !HIDDEN.test(value) && (!pattern || new RegExp(pattern).test(value));
+const fits = (value, { pattern, maxLength }, hidden = HIDDEN) => [...value].length <= maxLength && !hidden.test(value) && (!pattern || new RegExp(pattern).test(value));
 // The patterns of schema/entry.schema.json, so there is no copy of them.
 export const isAddress = (value) => typeof value === 'string' && fits(value, collection);
-export const isNotes = (value) => typeof value === 'string' && fits(value, notes) && !new RegExp(notes.not.pattern).test(value);
+export const isNotes = (value) => typeof value === 'string' && fits(value, notes, HIDDEN_IN_NOTES) && !new RegExp(notes.not.pattern).test(value);
 const isContact = (value) => fits(value, contact);
 
 // The text of a value, or undefined. rest is what stands behind the colon.
@@ -37,16 +39,18 @@ export const readSimpleEntry = (text) => {
   if (Buffer.byteLength(text) > MAX_BYTES) return undefined;
   const found = {};
   for (const line of text.replaceAll('\r\n', '\n').split('\n')) {
-    if (HIDDEN.test(line)) return undefined;
+    if ((line.startsWith('notes:') ? HIDDEN_IN_NOTES : HIDDEN).test(line)) return undefined;
     if (/^ *(#.*)?$/.test(line)) continue;
-    const [, key, rest] = /^(collection|contact|contact_private|notes): +(\S.*?) *$/.exec(line) ?? [];
+    const [, key, rest] = /^(collection|contact|contact_private|guest|notes): +(\S.*?) *$/.exec(line) ?? [];
     if (!key || Object.hasOwn(found, key)) return undefined;
-    if (key === 'contact_private') found[key] = /^true(?: +#.*)?$/.test(rest) || undefined;
+    if (key === 'contact_private' || key === 'guest') found[key] = /^true(?: +#.*)?$/.test(rest) || undefined;
     else found[key] = valueOf(rest);
     if (found[key] === undefined) return undefined;
   }
   if (!isAddress(found.collection) || (found.notes !== undefined && !isNotes(found.notes))) return undefined;
   const hidden = found.contact_private === true;
-  if (hidden === (found.contact !== undefined) || (!hidden && !isContact(found.contact))) return undefined;
+  // Exactly one of the three. An entry with guest is not one of the intake with receipts, so hidden is false for it.
+  if ([found.contact, found.contact_private, found.guest].filter((value) => value !== undefined).length !== 1) return undefined;
+  if (found.contact !== undefined && !isContact(found.contact)) return undefined;
   return { collection: found.collection, notes: found.notes, hidden };
 };

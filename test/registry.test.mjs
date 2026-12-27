@@ -38,6 +38,7 @@ const example = (id) => readFileSync(join(spec.folder, 'examples', `thing=${id}`
 const urlOf = (id) => `https://store.example/net/thing=${id}/collection.json`;
 const yamlOf = (id) => `collection: ${urlOf(id)}\ncontact: octocat\n`;
 
+const GUEST = `collection: ${urlOf(FIXED)}\nguest: true\n`;
 const PRIVATE = `collection: ${urlOf(FIXED)}\ncontact_private: true\n`;
 
 // spawnSync that lets other processes run at the same time.
@@ -92,8 +93,13 @@ for (const [what, text, wanted] of [
   ['an email in notes', `${yamlOf(FIXED)}notes: write to me@example.org\n`, /notes must NOT/],
   ['notes that are too long', `${yamlOf(FIXED)}notes: ${'x'.repeat(281)}\n`, /notes must NOT have more than 280/],
   ['a contact that is not a username', yamlOf(FIXED).replace('octocat', '-a--b'), /contact must match/],
-  ['no contact', `collection: ${urlOf(FIXED)}\n`, /needs contact or contact_private, and not both/],
-  ['both contacts', `${yamlOf(FIXED)}contact_private: true\n`, /needs contact or contact_private, and not both/],
+  ['no contact', `collection: ${urlOf(FIXED)}\n`, /needs one of contact, contact_private and guest, and not more than one/],
+  ['both contacts', `${yamlOf(FIXED)}contact_private: true\n`, /needs one of contact, contact_private and guest, and not more than one/],
+  ['a contact and guest', `${yamlOf(FIXED)}guest: true\n`, /needs one of contact, contact_private and guest/],
+  ['contact_private and guest', `${PRIVATE}guest: true\n`, /needs one of contact, contact_private and guest/],
+  ['guest false', GUEST.replace('true', 'false'), /guest must be equal to constant/],
+  ['guest as text', GUEST.replace('true', '"true"'), /guest must be/],
+  ['a name in guest', GUEST.replace('true', 'Someone'), /guest must be/],
   ['contact_private false', PRIVATE.replace('true', 'false'), /contact_private must be equal to constant/],
   ['contact_private as text', PRIVATE.replace('true', '"true"'), /contact_private must be/],
   ['an email in contact_private', PRIVATE.replace('true', 'me@example.org'), /contact_private must be/],
@@ -1222,6 +1228,7 @@ test('the upload needs https and no npm package, and stops at the first failed w
 const [someone, boss, bot] = [{ login: 'octocat' }, { login: 'boss', maintainer: true }, { login: 'intake[bot]', intake: true }];
 const by = (contact) => ({ contact });
 const hidden = { contact_private: true };
+const visitor = { guest: true };
 for (const [what, author, change, allowed] of [
   ['add an entry with the own username', someone, { after: by('OctoCat') }, true],
   ['add an entry with an email address', someone, { after: by('me@example.org') }, true],
@@ -1249,6 +1256,21 @@ for (const [what, author, change, allowed] of [
   ['remove an entry with an email address as the intake', bot, { before: by('me@example.org'), removed: true }, false],
   ['remove an entry nobody can read as the intake', bot, { before: null, removed: true }, false],
   ['add an entry for a user as the intake', bot, { after: by('hubot') }, false],
+  ['add an entry of a guest', someone, { after: visitor }, false],
+  ['add an entry of a guest as the intake', bot, { after: visitor }, true],
+  ['add an entry of a guest as a maintainer', boss, { after: visitor }, true],
+  ['take an entry of a guest', someone, { before: visitor, after: by('octocat') }, false],
+  ['change an entry of a guest', someone, { before: visitor, after: visitor }, false],
+  ['remove an entry of a guest', someone, { before: visitor, removed: true }, false],
+  ['change an entry of a guest as the intake', bot, { before: visitor, after: visitor }, false],
+  ['make an entry of a guest private as the intake', bot, { before: visitor, after: hidden }, false],
+  ['remove an entry of a guest as the intake', bot, { before: visitor, removed: true }, false],
+  ['break an entry of a guest as the intake', bot, { before: visitor }, false],
+  ['turn a private entry into one of a guest as the intake', bot, { before: hidden, after: visitor }, false],
+  ['turn an entry of a user into one of a guest as the intake', bot, { before: by('hubot'), after: visitor }, false],
+  ['change an entry of a guest as a maintainer', boss, { before: visitor, after: by('hubot') }, true],
+  ['remove an entry of a guest as a maintainer', boss, { before: visitor, removed: true }, true],
+  ['take the contact out of the own entry', someone, { before: by('octocat'), after: visitor }, false],
 ]) {
   test(`an author ${allowed ? 'can' : 'cannot'} ${what}`, () => {
     assert.equal(ownershipErrors(author, change).length, allowed ? 0 : 1);
@@ -1359,8 +1381,8 @@ test('the form draws Arabic letters in Cairo and all others in Quicksand', { ski
 test('the form and the schema have the same patterns', { skip: !existsSync(join(ROOT, 'admin')) }, () => {
   const { fields } = YAML.parse(readFileSync(join(ROOT, 'admin/config.yml'), 'utf8')).collections[0];
   const { properties } = JSON.parse(readFileSync(join(ROOT, 'schema/entry.schema.json'), 'utf8'));
-  // The form is for people with a GitHub account, so it does not offer contact_private.
-  assert.deepEqual(fields.map((f) => f.name), Object.keys(properties).filter((name) => name !== 'contact_private'));
+  // The form is for people with a GitHub account, so it does not offer contact_private or guest.
+  assert.deepEqual(fields.map((f) => f.name), Object.keys(properties).filter((name) => !['contact_private', 'guest'].includes(name)));
   for (const field of fields) {
     const { pattern, maxLength } = properties[field.name];
     if (pattern) assert.equal(new RegExp(field.pattern[0]).source, new RegExp(pattern).source, field.name);
@@ -1446,12 +1468,13 @@ test('the validate command fails a pull request with a bad entry, and passes one
   const run = (base, head, event = eventOf('octocat', 'NONE'), env = {}, paths = ['things/x']) => node([join(ROOT, 'scripts/validate.mjs'), '--base', base, '--head', head, '--event', event, '--paths', join(folder({ paths: paths.map((path) => `${path}\0`).join('') }), 'paths')], { ...process.env, INTAKE_BOT_LOGIN: '', ...env });
   const base = tree({ [`${FIXED}.yaml`]: yamlOf(FIXED) });
   const hiddenBase = tree({ [`${FIXED}.yaml`]: PRIVATE });
+  const guestBase = tree({ [`${FIXED}.yaml`]: GUEST });
   const intake = eventOf('intake[bot]', 'NONE', { type: 'Bot' });
   const wide = [base, tree({ [`${FIXED}.yaml`]: yamlOf(FIXED) })];
   const env = { INTAKE_BOT_LOGIN: 'intake[bot]' };
   const other = PRIVATE.replace(FIXED, MOVING);
   // No run changes a file, so they go side by side.
-  const [same, bad, gone, stolen, member, taken, named, unnamed, outside, boss, swap, more, maintained, person, shared, blind] = await inTurns([
+  const [same, bad, gone, stolen, member, taken, named, unnamed, outside, boss, swap, more, maintained, person, guestLost, guestKept, guestFake, shared, blind] = await inTurns([
     [base, tree({ [`${FIXED}.yaml`]: yamlOf(FIXED) })],
     [base, tree({ [`${FIXED}.yaml`]: yamlOf(FIXED), '$(touch x)\n::error::.yaml': 'x' })],
     [base, tree({})],
@@ -1467,6 +1490,10 @@ test('the validate command fails a pull request with a bad entry, and passes one
     [hiddenBase, tree({ [`${MOVING}.yaml`]: other }), eventOf('boss', 'MEMBER')],
     // The rule is for the bot only. A person may swap two entries of their own.
     [base, tree({ [`${MOVING}.yaml`]: yamlOf(FIXED).replace(FIXED, MOVING) })],
+    // An entry of a guest is not removed by the bot, and the reason says who may. Its fields alone are fine.
+    [guestBase, tree({}), intake, env],
+    [guestBase, tree({}), eventOf('boss', 'MEMBER')],
+    [tree({}), guestBase, eventOf('mallory', 'NONE'), env],
     [...wide, undefined, { INTAKE_BOT_LOGIN: 'github-actions[bot]' }],
   ], (args) => run(...args)).then(async (runs) => [...runs,
     // Without the list of paths the check would pass what it did not look at.
@@ -1494,6 +1521,9 @@ test('the validate command fails a pull request with a bad entry, and passes one
   assert.doesNotMatch(more.stdout, /remove and add/);
   assert.doesNotMatch(maintained.stdout, /remove and add/);
   assert.doesNotMatch(person.stdout, /remove and add/);
+  assert.deepEqual([guestLost.status, guestKept.status, guestFake.status], [1, 0, 1]);
+  assert.match(guestLost.stdout, /only a maintainer can change or remove this entry/);
+  assert.match(guestFake.stdout, /only the intake or a maintainer can add an entry with guest/);
   assert.equal(shared.status, 2);
   assert.match(shared.stderr, /github-actions\[bot\] is refused/);
   assert.equal(blind.status, 2);
