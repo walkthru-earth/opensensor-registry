@@ -1,12 +1,11 @@
 import { CONSENTS } from './consent.ts';
+import { COLLECTION, EMAIL_IN_NOTES, HIDDEN, PUBLIC_LIMITS, UUID } from './rules.ts';
 
-// The same rules as schema/entry.schema.json for the public fields. The address must end in the folder of the Thing,
-// as the registry asks. The registry checks an entry again before it opens a pull request.
+// The rules of rules.ts for the public fields. The address must end in the folder of the Thing, as the registry asks.
+// The registry checks an entry again before it opens a pull request.
 // The contact is an email address and stays private.
-export const COLLECTION = /^https:\/\/[A-Za-z0-9.-]+(:[0-9]+)?\/([^\s?#@\\<>"]+\/)?collection\.json$/;
-export const EMAIL_IN_NOTES = /[^\s@]@[^\s@]/;
-export const LIMITS = { collection: 1000, contact: 254, notes: 280, token: 2048 };
-export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+export { COLLECTION, EMAIL_IN_NOTES, UUID };
+export const LIMITS = { ...PUBLIC_LIMITS, contact: 254 };
 // Narrow on purpose. No quotes, no display name, ASCII only.
 const EMAIL = /^[A-Za-z0-9][A-Za-z0-9._%+-]{0,63}@([A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,63}$/;
 // osr_ and 32 random bytes as base64url. The prefix tells it from a hash, since a SHA-256 as base64url also has 43
@@ -14,7 +13,6 @@ const EMAIL = /^[A-Za-z0-9][A-Za-z0-9._%+-]{0,63}@([A-Za-z0-9]([A-Za-z0-9-]{0,61
 export const RECEIPT = /^osr_[A-Za-z0-9_-]{43}$/;
 // SHA-256 of the receipt text, from a client that keeps the receipt.
 const RECEIPT_HASH = /^[0-9a-f]{64}$/;
-const HIDDEN = /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u;
 
 export type Entry = { thing: string; collection: string; contact: string; notes: string | null; consent: string; receipt: string | null; receiptHash: string | null };
 export type Checked = { ok: true; entry: Entry; token: string } | { ok: false; fields: string[] };

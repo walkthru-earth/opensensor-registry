@@ -41,13 +41,16 @@ export const ownershipErrors = ({ login, maintainer, intake }, { before, after, 
   if (before === undefined) {
     if (after === undefined) return [];
     if (after.contact_private) return intake ? [] : ['only the intake or a maintainer can add an entry with contact_private'];
+    if (after.guest) return intake ? [] : ['only the intake or a maintainer can add an entry with guest'];
     if (after.contact.includes('@') || same(after.contact, login)) return [];
     return [`contact is not ${login}, the author of this pull request. Use your own username or an email address`];
   }
+  // Not an entry with guest. Nobody has a receipt for one, so the bot has no reason to remove it.
   if (before?.contact_private && removed && intake) return [];
   if (!before?.contact || before.contact.includes('@')) {
     return ['only a maintainer can change or remove this entry, since its contact is not a GitHub user'];
   }
   if (!same(before.contact, login)) return [`only its contact or a maintainer can change or remove this entry, and the author is ${login}`];
+  if (after?.guest) return ['only a maintainer can take the contact out of an entry'];
   return after?.contact_private ? ['only a maintainer can make the contact of an entry private'] : [];
 };

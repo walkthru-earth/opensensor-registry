@@ -17,6 +17,11 @@
       "required": [
         "contact_private"
       ]
+    },
+    {
+      "required": [
+        "guest"
+      ]
     }
   ],
   "properties": {
@@ -36,6 +41,11 @@
       "type": "boolean",
       "const": true,
       "description": "Instead of contact, for an owner who registered without a GitHub account. The intake keeps the address and it is not in this repository. Only the intake bot or a maintainer may add such an entry."
+    },
+    "guest": {
+      "type": "boolean",
+      "const": true,
+      "description": "Instead of contact, for a person who sent the Thing with no GitHub account and gave no contact. Nobody can be asked about the entry. Only the bot of this registry or a maintainer may add such an entry, and only a maintainer may change or remove it."
     },
     "notes": {
       "type": "string",

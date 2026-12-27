@@ -23,9 +23,9 @@ export const parseEntry = (text) => {
   }
   if (validate(entry)) return { entry, errors: [] };
   // The value is left out, since it can be an email address or a signed URL.
-  // The two branches of oneOf give an error each, and one line says it better.
+  // The branches of oneOf give an error each, and one line says it better.
   return { errors: validate.errors.filter((e) => !e.schemaPath.startsWith('#/oneOf/')).map((e) => {
-    if (e.keyword === 'oneOf') return 'the entry needs contact or contact_private, and not both';
+    if (e.keyword === 'oneOf') return 'the entry needs one of contact, contact_private and guest, and not more than one';
     const extra = e.params.additionalProperty === undefined ? '' : ` ${JSON.stringify(e.params.additionalProperty)}`;
     return `${e.instancePath.slice(1) || 'the entry'} ${e.message}${extra}`;
   }) };
