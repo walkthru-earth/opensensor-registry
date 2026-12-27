@@ -5,21 +5,25 @@
 // For the daily GitHub job only, with the token GitHub signs for the run:
 //   GET    /v1/job?after=<thing>      the next rows, never with a contact
 //   POST   /v1/job                    { thing, version, state, pull, listed_pull, listed_collection, silent, invalid_day }, what became of one row
-// It never fetches the submitted URL, holds no GitHub credential and logs only fixed words.
+// For the page guest.html:
+//   POST   /v1/guest                  open a pull request at once, guest.ts and docs/guest.md
+// Only the way for guests fetches a submitted address and signs in to GitHub. The rest does neither. The Worker logs only
+// fixed words.
 // The order for registrations is the rate limit, for POST the origin, shape and size, then the proof of a person or the
 // receipt, then the database. /v1/job has no rate limit step. It checks the token of the job first.
 import { check, COLLECTION, LIMITS, RECEIPT, UUID } from './check.ts';
+import { clientOf, isPerson, readJson, reply } from './common.ts';
 import { MAX_WAITING, WITH_CONTACT } from './config.ts';
+import { guest, type GuestEnv } from './guest.ts';
 import { isDailyJob, type Keys } from './oidc.ts';
 
 type Statement = { bind(...values: unknown[]): Statement; run(): Promise<{ meta: { changes: number } }>; all(): Promise<{ results: unknown[] }> };
-export type Env = {
+export type Env = GuestEnv & {
   DB: { prepare(sql: string): Statement };
   LIMITER: { limit(options: { key: string }): Promise<{ success: boolean }> };
-  TURNSTILE_SECRET: string; HOSTNAME: string; REPOSITORY_ID: string; WORKFLOW_REF: string; ENVIRONMENT: string; READ_ENVIRONMENT: string;
+  WORKFLOW_REF: string; ENVIRONMENT: string; READ_ENVIRONMENT: string;
 };
 type Row = { receipt: string; state: string; pull: number | null; invalid_day: number };
-const MAX_BODY = 8192;
 const PAGE = 200;
 const MAX_PULL = 1_000_000_000;
 // The same limit as in scripts/lib/intake.mjs.
@@ -36,9 +40,6 @@ const FROM: Record<string, string> = {
   removed: "'removing', 'listed', 'outdated', 'refused', 'replaced'",
 };
 
-const reply = (status: number, body: unknown) => new Response(JSON.stringify(body), {
-  status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' },
-});
 const sha256 = async (text: string) => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text))),
   (b) => b.toString(16).padStart(2, '0')).join('');
 
@@ -47,44 +48,6 @@ const same = (a: string, b: string) => {
   let differ = a.length ^ b.length;
   for (let i = 0; i < a.length; i += 1) differ |= a.charCodeAt(i) ^ b.charCodeAt(i);
   return differ === 0;
-};
-
-// Counted while it arrives, since Content-Length can be missing or wrong. One that is too large saves the read.
-const readJson = async (request: Request): Promise<unknown> => {
-  if (Number(request.headers.get('content-length')) > MAX_BODY) return undefined;
-  const chunks: Uint8Array[] = [];
-  let size = 0;
-  for await (const chunk of request.body ?? []) {
-    size += chunk.length;
-    if (size > MAX_BODY) return undefined;
-    chunks.push(chunk);
-  }
-  const all = new Uint8Array(size);
-  let at = 0;
-  for (const chunk of chunks) { all.set(chunk, at); at += chunk.length; }
-  try { return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(all)); } catch { return undefined; }
-};
-
-// Whom the rate limit counts. One IPv4 address counts as one client, and so does one IPv6 /64. The URL parser checks the
-// address and gives each IPv6 address one short form. All requests with no usable address count as one client together.
-const clientOf = (address: string | null) => {
-  // The longest address has 45 characters. The cap keeps the work small.
-  if (!address || address.length > 45 || !/^[\da-f:.]*[:.][\da-f:.]*$/i.test(address)) return 'none';
-  const url = `http://[${address.includes(':') ? address : `::ffff:${address}`}]/`;
-  if (!URL.canParse(url)) return 'none';
-  const [head, tail] = new URL(url).hostname.slice(1, -1).split('::').map((part) => part.split(':').filter(Boolean));
-  const groups = [...head, ...Array(8 - head.length - (tail?.length ?? 0)).fill('0'), ...(tail ?? [])];
-  if (groups.slice(0, 6).join() !== '0,0,0,0,0,ffff') return `${groups.slice(0, 4).join(':')}::/64`;
-  return groups.slice(6).flatMap((group) => [parseInt(group, 16) >> 8, parseInt(group, 16) & 255]).join('.');
-};
-
-const isPerson = async (token: string, env: Env, fetcher: typeof fetch) => {
-  const answer = await fetcher('https://challenges.cloudflare.com/turnstile/v0/siteverify', {
-    method: 'POST', headers: { 'content-type': 'application/json' }, signal: AbortSignal.timeout(10_000),
-    body: JSON.stringify({ secret: env.TURNSTILE_SECRET, response: token }),
-  });
-  const result = await answer.json() as { success?: boolean; hostname?: string; action?: string };
-  return result.success === true && result.hostname === env.HOSTNAME && result.action === 'register';
 };
 
 const stateOf = (env: Env, thing: string, { state, pull, invalid_day: failed }: Omit<Row, 'receipt'>) => ({
@@ -101,7 +64,7 @@ const register = async (request: Request, env: Env, fetcher: typeof fetch, now: 
   const checked = check(await readJson(request));
   if (!checked.ok) return reply(400, { error: 'input', fields: checked.fields });
   // Before the first look at the database, so no answer about a stored row goes to a script.
-  if (!await isPerson(checked.token, env, fetcher)) return reply(403, { error: 'challenge' });
+  if (!await isPerson(checked.token, 'register', env, fetcher)) return reply(403, { error: 'challenge' });
   const { thing, collection, contact, notes, consent, receipt, receiptHash } = checked.entry;
   const hash = receiptHash ?? await sha256(receipt ?? '');
   const old = await find(env, thing);
@@ -177,8 +140,9 @@ export const handle = async (request: Request, env: Env, fetcher: typeof fetch =
   try {
     // Not for /v1/job, since the daily job sends many reports in a row. Cloudflare sets the address, a client cannot. It goes
     // to the limit and nowhere else. Without the binding this throws and the answer is 503, so the form never runs without a limit.
-    if (pathname.startsWith('/v1/registrations')
+    if ((pathname.startsWith('/v1/registrations') || pathname === '/v1/guest')
       && !(await env.LIMITER.limit({ key: clientOf(request.headers.get('cf-connecting-ip')) })).success) return reply(429, { error: 'slow' });
+    if (pathname === '/v1/guest' && request.method === 'POST') return await guest(request, env, fetcher, now);
     if (pathname === '/v1/registrations' && request.method === 'POST') return await register(request, env, fetcher, now);
     if (thing && UUID.test(thing) && ['GET', 'DELETE'].includes(request.method)) return await own(request, env, thing, now);
     if (pathname !== '/v1/job' || !['GET', 'POST'].includes(request.method)) return reply(404, { error: 'not found' });
