@@ -24,7 +24,7 @@ The data stays in the store of its owner. Nothing is copied here.
 | [The app](https://github.com/walkthru-earth/opensensor-space-mobile) | The phone app sets up a Thing, collects its data and gives quick insights. The [web app](https://app.opensensor.space) only shows public readings and settings |
 | This registry | The list of Things, their checks and the way to add one |
 | [Portolan browser](https://browser.portolan-sdi.org/#/external/registry.opensensor.space/catalog.json) | Exploring the Catalog. It is an outside tool, and the network page links to it |
-| [opensensor.space](https://opensensor.space) | Analysis, reports and blog posts |
+| [opensensor.space](https://opensensor.space) | The place for analysis, reports and blog posts |
 
 [AGENTS.md](AGENTS.md#ecosystem) has a drawing of all repositories and what each one depends on.
 
@@ -34,10 +34,10 @@ You need a Thing whose `collection.json` anyone can read over https. There are t
 one ends in a pull request that adds one file.
 
 1. **The form, with a GitHub account.** Open the [form](https://registry.opensensor.space/admin/), sign in and
-   fill it in. The network page leads there too. The form opens the pull request from your account, see
-   [docs/cms.md](docs/cms.md#add-a-thing-for-contributors).
-2. **The form, without an account.** On the same page choose **Continue without an account**. It is in
-   English and Egyptian Arabic and asks for no contact. The next page has the **Send** button, and then a bot
+   accept the copy of this repository it asks to make. Fill in the form, save, then choose **Send for Review**.
+   That opens the pull request from your account, see [docs/cms.md](docs/cms.md#add-a-thing-for-contributors).
+2. **The form, without an account.** On the same page choose **Continue without an account**. It asks for
+   no contact. Fill in the form and choose **Save**. The next page has the **Send** button, and then a bot
    opens the pull request, see [docs/guest.md](docs/guest.md).
 3. **By hand.** Open a pull request that adds `things/<thing-uuid>.yaml`. The UUID is the `id` in the
    `collection.json`, in lower case.
@@ -203,8 +203,12 @@ the bucket of another owner.
 
 ## Languages
 
-The network page, the page for guests and the form are in English and Egyptian Arabic. A new language for the first two is
-one new file and no code, see [docs/languages.md](docs/languages.md). For the form see [docs/cms.md](docs/cms.md#languages).
+The network page and the page for guests are in English and Egyptian Arabic. The form is too, but the buttons and
+messages of the CMS itself are in formal Arabic. A new language for the two pages is one new file and no code, see
+[docs/languages.md](docs/languages.md). For the form see [docs/cms.md](docs/cms.md#languages).
+
+An AI wrote our Egyptian Arabic, and an AI agent approved it for the owner. No native speaker has reviewed it.
+Corrections are welcome.
 
 ## Services this needs
 

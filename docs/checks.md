@@ -157,7 +157,7 @@ A check that did not end does not clear a mark either.
 
 ### The 30 days and the order
 
-Both follow the same line.
+Both follow the same idea as the table above.
 
 - When the run had no time for the check, or could not start it, the time does not count to the
   30 days, and the Thing waits. The next run reads it before those that had their turn after
