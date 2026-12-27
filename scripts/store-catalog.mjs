@@ -22,7 +22,7 @@ export const PLAN_FILE = 'store-catalog-plan.json';
 const DEFAULT_OUT = fileURLToPath(new URL('../artifacts/store-catalog', import.meta.url));
 
 const usage = `usage: npm run store-catalog -- <store> [--host <host.json>] [--out <folder>] [--upload]
-  [--endpoint <url>] [--region <name>] [--join] [--drop <uuid>]
+  [--endpoint <url>] [--region <name>] [--join] [--drop <uuid>] [--max-bytes <n>]
   <store> is a folder, s3://bucket/prefix or https://host/bucket/prefix, the folder above the thing= folders`;
 
 class UsageError extends Error {}
@@ -111,7 +111,9 @@ const checkEndpoints = async (spec, client, { bucket, region }) => {
 
 // The spec's store with a write that also sends Cache-Control. The write holds only while the object is still the
 // one the plan read, or is still missing. The reads, the listing and its paging stay the spec's.
-export const openS3 = async (spec, address) => {
+// With maxBytes the documents of one run together may not be larger, since a hosted store is written by somebody else and the
+// spec reads a document whole, whatever its size.
+export const openS3 = async (spec, address, { maxBytes } = {}) => {
   const { bucket, prefix, endpoint, region, anonymous } = address;
   // The spec's store makes its own client from the same options, so what is checked here holds for its reads too.
   const client = new spec.aws.S3Client({
@@ -119,11 +121,30 @@ export const openS3 = async (spec, address) => {
     responseChecksumValidation: 'WHEN_REQUIRED',
     ...(region ? { region } : {}),
     ...(endpoint ? { endpoint, forcePathStyle: true } : {}),
+    ...(anonymous ? { credentials: { accessKeyId: '', secretAccessKey: '' }, signer: { sign: async (request) => request } } : {}),
   });
   if (!anonymous) await checkEndpoints(spec, client, address);
   const store = await spec.s3Store(`s3://${bucket}/${prefix}`, { endpoint, region, anonymous });
+  let left = maxBytes;
+  const read = async (path) => {
+    try {
+      const answer = await client.send(new spec.aws.GetObjectCommand({ Bucket: bucket, Key: prefix ? `${prefix}/${path}` : path }));
+      const chunks = [];
+      // Leaving the loop early also closes the connection.
+      for await (const chunk of answer.Body) {
+        left -= chunk.length;
+        if (left < 0) throw new Error(`the documents of the store are larger than ${maxBytes} bytes, at ${path}`);
+        chunks.push(chunk);
+      }
+      return { body: Buffer.concat(chunks), etag: answer.ETag };
+    } catch (e) {
+      if (e.$metadata?.httpStatusCode === 404 && e.name !== 'NoSuchBucket') return undefined;
+      throw e;
+    }
+  };
   return {
     ...store,
+    ...(maxBytes ? { read } : {}),
     write: async ({ path, body, etag }) => {
       try {
         await client.send(new spec.aws.PutObjectCommand({
@@ -240,6 +261,7 @@ const optionsOf = (args) => {
         region: { type: 'string' },
         join: { type: 'boolean', default: false },
         drop: { type: 'string', multiple: true, default: [] },
+        'max-bytes': { type: 'string' },
         help: { type: 'boolean', short: 'h' },
       },
     });
@@ -252,6 +274,8 @@ const optionsOf = (args) => {
   if (values.drop.some((id) => !/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(id))) {
     throw new UsageError('--drop takes the lower case UUID of a Thing');
   }
+  const maxBytes = values['max-bytes'];
+  if (maxBytes !== undefined && !/^[1-9][0-9]{0,14}$/.test(maxBytes)) throw new UsageError('--max-bytes takes a whole number above 0');
   let host;
   if (values.host) {
     try {
@@ -263,13 +287,13 @@ const optionsOf = (args) => {
       throw new UsageError('--host needs a JSON file with id, title and description');
     }
   }
-  return { ...values, host, drop: new Set(values.drop), address: addressOf(positionals[0], values), out: resolve(values.out ?? DEFAULT_OUT) };
+  return { ...values, host, maxBytes: maxBytes && Number(maxBytes), drop: new Set(values.drop), address: addressOf(positionals[0], values), out: resolve(values.out ?? DEFAULT_OUT) };
 };
 
 const run = async (options) => {
   const { address, out, host, upload } = options;
   const spec = await loadSpec(checkout());
-  const base = address.folder ? spec.localStore(address.folder) : await openS3(spec, address);
+  const base = address.folder ? spec.localStore(address.folder) : await openS3(spec, address, options);
   const left = [];
   const plan = await spec.planOf(pairedStore(spec, base, left), host, options);
   const { writes, unchanged, linked, notes, warnings, missing, invalid } = plan;

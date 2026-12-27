@@ -7,6 +7,8 @@
 #   store   signs in to the store and uploads the planned files. It installs
 #           nothing and reads no document of a Thing
 #   deploy  publishes the site to GitHub Pages
+#   hosted-plan, hosted-store  do the same as build and store for the Things
+#           that Walkthru.Earth hosts, see docs/hosting.md
 #
 # A part that is not set up yet is skipped with a notice. The repository
 # variables, see README.md and docs/store-catalogs.md:
@@ -58,7 +60,6 @@ jobs:
       store: ${{ steps.parts.outputs.store }}
       plan: ${{ steps.plan.outcome }}
       planned: ${{ steps.planned.outcome }}
-      hosted: ${{ steps.hosted.outcome }}
     steps:
       - name: See which parts are set up
         id: parts
@@ -128,22 +129,6 @@ jobs:
           path: artifacts/store-catalog
           retention-days: 1
 
-      # The stores of the Things Walkthru.Earth hosts, docs/hosting.md. A store
-      # with a problem is a warning, and the others go on.
-      - name: Plan the Catalogs of hosted Things
-        if: steps.parts.outputs.store == 'true'
-        continue-on-error: true
-        timeout-minutes: 10
-        run: node scripts/hosted-catalogs.mjs plan artifacts/hosted-catalogs
-      - name: Hand the plans of hosted Things over
-        id: hosted
-        if: hashFiles('artifacts/hosted-catalogs/*/store-catalog-plan.json') != ''
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: hosted-plans
-          path: artifacts/hosted-catalogs
-          retention-days: 1
-
   store:
     name: Store
     needs: build
@@ -165,14 +150,9 @@ jobs:
           name: store-plan
           # Not into the checkout, so no file of it can take the place of a script.
           path: ${{ runner.temp }}/store-plan
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        if: needs.build.outputs.hosted == 'success'
-        with:
-          name: hosted-plans
-          path: ${{ runner.temp }}/hosted-plans
       - name: Sign in to Source Cooperative
         id: login
-        if: needs.build.outputs.planned == 'success' || needs.build.outputs.hosted == 'success'
+        if: needs.build.outputs.planned == 'success'
         uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
         with:
           role-to-assume: ${{ vars.CATALOG_ROLE_ARN }}
@@ -192,9 +172,79 @@ jobs:
           AWS_REQUEST_CHECKSUM_CALCULATION: when_required
           AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
         run: node scripts/store-upload.mjs "${RUNNER_TEMP}/store-plan" "${STORE_URL}"
+      - name: Report a plan that is not whole
+        if: needs.build.outputs.plan != 'success'
+        run: |
+          echo "The plan had a problem, see the step Plan the store Catalogs of the job Build."
+          exit 1
+
+  # The stores of the Things Walkthru.Earth hosts, docs/hosting.md. Their owners
+  # write them, so they have jobs of their own. No other job needs these two,
+  # and nothing in such a store can stop the page or the store above.
+  hosted-plan:
+    name: Plan hosted Things
+    if: github.repository == 'walkthru-earth/opensensor-registry' && github.ref == 'refs/heads/main' && vars.CATALOG_ROLE_ARN != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read # To check out the repository
+    outputs:
+      planned: ${{ steps.planned.outcome }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm run setup
+      # A store with a problem is a warning, and the others go on. What is
+      # planned when the time is over is still good.
+      - name: Plan the Catalogs of hosted Things
+        continue-on-error: true
+        timeout-minutes: 30
+        run: node scripts/hosted-catalogs.mjs plan artifacts/hosted-catalogs
+      - name: Hand the plans over
+        id: planned
+        if: hashFiles('artifacts/hosted-catalogs/*/store-catalog-plan.json') != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: hosted-plans
+          path: artifacts/hosted-catalogs
+          retention-days: 1
+
+  hosted-store:
+    name: Store hosted Things
+    needs: hosted-plan
+    if: needs.hosted-plan.outputs.planned == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    environment: catalog
+    permissions:
+      contents: read # To check out the repository
+      id-token: write # To sign in to the store
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: hosted-plans
+          # Not into the checkout, so no file of it can take the place of a script.
+          path: ${{ runner.temp }}/hosted-plans
+      - name: Sign in to Source Cooperative
+        id: login
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          role-to-assume: ${{ vars.CATALOG_ROLE_ARN }}
+          audience: https://data.source.coop
+          sts-endpoint: https://data.source.coop/.sts
+          aws-region: us-west-2
+          # Only the next step gets the credentials.
+          output-env-credentials: false
+          output-credentials: true
       # It takes the stores from things/ on main, never from the plans.
       - name: Upload the plans of hosted Things
-        if: ${{ !cancelled() && steps.login.outcome == 'success' && needs.build.outputs.hosted == 'success' }}
         env:
           AWS_ACCESS_KEY_ID: ${{ steps.login.outputs.aws-access-key-id }}
           AWS_SECRET_ACCESS_KEY: ${{ steps.login.outputs.aws-secret-access-key }}
@@ -202,11 +252,6 @@ jobs:
           AWS_REQUEST_CHECKSUM_CALCULATION: when_required
           AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
         run: node scripts/hosted-catalogs.mjs upload "${RUNNER_TEMP}/hosted-plans"
-      - name: Report a plan that is not whole
-        if: needs.build.outputs.plan != 'success'
-        run: |
-          echo "The plan had a problem, see the step Plan the store Catalogs of the job Build."
-          exit 1
 
   deploy:
     name: Deploy

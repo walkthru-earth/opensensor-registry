@@ -18,7 +18,8 @@ things to that job.
 
 ## Who runs it
 
-The daily workflow here serves one store that Walkthru.Earth hosts. A new File
+The daily workflow here serves the main store of Walkthru.Earth, and in jobs of
+their own the places of [hosted Things](hosting.md). A new File
 Item is linked there within about a day. The Parquet files can be read at once
 with the `partition:glob` of the Collection. **This
 registry cannot write into the bucket of another owner.** An owner with their own

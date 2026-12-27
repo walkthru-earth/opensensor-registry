@@ -1089,13 +1089,13 @@ test('the jobs that can sign in run no package and no check, and the settings th
   const { jobs } = YAML.parse(read('.github/workflows/daily.yml'));
   assert.equal(jobs.build.permissions['id-token'], undefined);
   assert.equal(jobs.build.environment, undefined);
-  for (const name of ['store', 'deploy']) assert.doesNotMatch(JSON.stringify(jobs[name]), /npm |npx |build\.mjs|validate\.mjs|store-catalog\.mjs|scripts\/lib|validator/);
+  for (const name of ['store', 'hosted-store', 'deploy']) assert.doesNotMatch(JSON.stringify(jobs[name]), /npm |npx |build\.mjs|validate\.mjs|store-catalog\.mjs|scripts\/lib|validator/);
   // The setup fetches and installs the pinned validator, so only a job that cannot sign in runs it.
-  assert.match(JSON.stringify(jobs.build), /npm run setup/);
-  assert.deepEqual(Object.keys(jobs), ['build', 'store', 'deploy']);
-  assert.deepEqual(Object.keys(jobs).filter((name) => jobs[name].environment === 'catalog'), ['store']);
+  for (const name of ['build', 'hosted-plan']) assert.match(JSON.stringify(jobs[name]), /npm run setup/);
+  assert.deepEqual(Object.keys(jobs), ['build', 'store', 'hosted-plan', 'hosted-store', 'deploy']);
+  assert.deepEqual(Object.keys(jobs).filter((name) => jobs[name].environment === 'catalog'), ['store', 'hosted-store']);
   // Each job that can sign in. It installs nothing, checks out only this repository and runs only the named scripts.
-  const scripts = { store: ['scripts/store-upload.mjs', 'scripts/hosted-catalogs.mjs'], deploy: [] };
+  const scripts = { store: ['scripts/store-upload.mjs'], 'hosted-store': ['scripts/hosted-catalogs.mjs'], deploy: [] };
   assert.deepEqual(Object.keys(jobs).filter((name) => jobs[name].permissions['id-token'] || jobs[name].environment), Object.keys(scripts));
   for (const [name, wanted] of Object.entries(scripts)) {
     const { steps } = jobs[name];

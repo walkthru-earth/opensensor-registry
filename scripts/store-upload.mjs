@@ -44,11 +44,15 @@ export const plannedFiles = (folder) => {
   return documents;
 };
 
-export const upload = (folder, store, aws = (args) => execFileSync('aws', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })) => {
+const awsCli = (args) => execFileSync('aws', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 2 * 60_000, killSignal: 'SIGKILL' });
+
+// until is the time in ms after which no other file is started.
+export const upload = (folder, store, aws = awsCli, { until = Infinity } = {}) => {
   const { bucket, prefix, endpoint, region } = addressOf(store, { upload: true });
   if (!endpoint || (!endpoint.startsWith('https://') && !mayUseHttp(new URL(endpoint).hostname))) throw new Error('the store is not an https address');
   const documents = plannedFiles(folder);
-  for (const { path, replaces } of documents) {
+  for (const [done, { path, replaces }] of documents.entries()) {
+    if (Date.now() > until) throw new Error(`the time of this store is over, ${done} of ${documents.length} files are uploaded`);
     try {
       aws(['s3api', 'put-object', '--endpoint-url', endpoint, '--region', region ?? 'us-east-1', '--bucket', bucket,
         '--key', prefix ? `${prefix}/${path}` : path, '--body', join(folder, path),

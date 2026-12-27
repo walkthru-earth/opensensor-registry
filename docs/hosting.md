@@ -49,27 +49,34 @@ new file in your home folder that only you can read, and it is never shown.
 
 - Hand the key over in private, never in the issue, then delete the file.
 - No workflow does this, since a service account cannot make a product [1]. It also keeps a person in the loop.
-- When a step fails, the steps before it are done. Look at what is there with `source-coop product view walkthru-earth/<uuid>`
-  and `source-coop service-account view walkthru-earth--<uuid>`, then finish the rest by hand.
+- When a step fails, the script prints the commands that are left. The failed step can be half done, so first look at what is
+  there with `source-coop product view walkthru-earth/<uuid>` and `source-coop service-account view walkthru-earth--<uuid>`.
 
 | Later | Command |
 | --- | --- |
-| A new key, before the old one ends or when it is lost | `source-coop service-account sign-in add walkthru-earth--<uuid> --key board --expires 1y --out <file>`, then take the old one out with `sign-in remove` |
+| A new key, before the old one ends | `source-coop service-account sign-in add walkthru-earth--<uuid> --key board --expires 1y --out <file>`, then take the old one out with `sign-in remove` |
 | Stop the upload at once | `source-coop service-account edit walkthru-earth--<uuid> --disable` |
 | Take the data down | Remove the entry with a pull request, then look at the product and run `source-coop product delete walkthru-earth/<uuid>`. This deletes the data |
 
-After a key is revoked, a session that is already open can write for up to one hour. Disabling the service account is faster.
+A key that somebody else may have needs more care. A session that is already open lives on after its key is revoked, for one hour
+or up to 12 hours when the client asked for that [1]. So disable the service account first, which ends the writes within about a
+minute, and revoke the key. Wait 12 hours, then enable the account and add a new key.
 
 ## The daily job
 
-`scripts/hosted-catalogs.mjs` does the work in two jobs, like the store of Walkthru.Earth.
+`scripts/hosted-catalogs.mjs` does the work in two jobs of its own. The page and the main store do not wait for them.
 
-- `plan` runs in the job `build` with no sign in. Each store has 3 minutes, 4 run at a time, and the step ends after 10. The
-  order changes each day. A store with a problem is a warning and leaves no mark on the others.
-- `upload` runs in the job `store`. It takes the list of stores from `things/` on `main` and never from the plan, and an entry
-  can only name the product of its own UUID. A failed upload fails the job after all others had their turn.
+- `plan` runs in the job `hosted-plan` with no sign in. The owner of a store writes what is read here, so each store has 5
+  minutes, 256 MB of documents and 2 GB of memory for the objects of the program. 4 run at a time, and all together have 30
+  minutes. A store with a problem is a warning, and the others go on.
+- `upload` runs in the job `hosted-store`. It takes the list of stores from `things/` on `main` and never from the plan, and an
+  entry can only name the product of its own UUID. Each store has 5 minutes and each file 2. A failed upload fails the job after
+  the others had their turn.
+- The order changes each day, so when the time is over it is not always the same store that is left out.
+- A Thing with several years of data may need more than 5 minutes. Then its Catalogs stop and the log says so. Raise the limit
+  in the script.
 
-It runs only when `CATALOG_STORE_URL` and `CATALOG_ROLE_ARN` are set.
+It runs only when `CATALOG_ROLE_ARN` is set.
 
 ## What was tested
 
@@ -80,7 +87,7 @@ On 2026-12-28 with two scratch products on source.coop, deleted after the test.
 - The plan and the upload wrote 9 Catalog documents for each, and a second plan had nothing to do.
 - `npm run validate` read a store in this layout and passed it.
 
-**Not tested.** An upload from a real board to a product named by a UUID, and the two new steps on a GitHub runner.
+**Not tested.** An upload from a real board to a product named by a UUID, and the two jobs on a GitHub runner.
 
 ## Other catalogs
 
