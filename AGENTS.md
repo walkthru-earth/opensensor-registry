@@ -119,7 +119,8 @@ Rules that hold in every repo.
 - In the intake Worker only the way for guests, `guest.ts`, `github.ts` and `store.ts`, signs in to GitHub and fetches a
   submitted address. The older form does neither. For guests Turnstile comes before both, the installation token
   is for this repository with Contents and Pull requests only, no key, token or fetched text reaches an answer or a log,
-  and no call may delete anything, change a file or write to another branch than `guest/add-<uuid>`. Tests check it.
+  and no call may delete anything, change a file or move a branch. Each attempt makes a new branch `guest/add-<uuid>-<number>`,
+  so a pull request always shows what its own request checked. Tests check it. The page keeps the public removal address.
 - An entry with `guest: true` has no contact. The bot or a maintainer adds it, and only a maintainer changes or removes it.
 - The rules in `intake/src/rules.ts` and `intake/src/check.ts` follow `schema/entry.schema.json`, and tests compare
   them and `intake/registration.schema.json`. A consent text is in one file of

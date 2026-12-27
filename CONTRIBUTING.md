@@ -31,6 +31,8 @@ another host, and the first entry holds that UUID. Before you merge a new entry
 ### Remove a Thing
 
 - Your GitHub username is the contact. Open a pull request that deletes the file.
+- You sent it without a GitHub account and gave no contact. Write to the address on the page where you sent it,
+  see [docs/guest.md](docs/guest.md#the-entry-on-main).
 - You registered with the intake form. Use your receipt there. Without it, see
   [docs/intake.md](docs/intake.md#remove-without-a-receipt).
 - The entry has `guest`, the contact is an email address, or you are someone else with a reason, such as
