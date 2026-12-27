@@ -45,8 +45,8 @@ lets a person without an account be named as the contact.
 The saved file looks like this. An empty notes field is left out.
 
 ```yaml
-collection: https://data.example.org/thing=123/collection.json
-contact: yharby
+collection: https://data.example.org/net/thing=3f2b9c1e-6a7d-4e58-9b1c-2d4f6a8e0c13/collection.json
+contact: example-owner
 ```
 
 To remove a Thing that is already merged, open a normal pull request on GitHub
@@ -564,7 +564,7 @@ test compares them.
 | The Arabic texts of `config.yml` read by a native speaker, and the form in Safari, in Firefox and on a phone | **Not tested** |
 | Form and Editorial Workflow board on a copy with the `test-repo` backend | Entry saves, board loads from the local chunks, no outside request |
 | Form rules, same setup, before the move to a local copy | A bad URL and an email in notes are refused, an upper case UUID is saved lower case |
-| Contact field on the local copy with the `test-repo` backend | `@yharby` is refused, `owner@example.org` is saved |
+| Contact field on the local copy with the `test-repo` backend | A username with `@` in front is refused, `owner@example.org` is saved |
 | The form without an account, 2026-12-27, headless Chrome at 1280 and 390 px in English and Arabic, and in German and dark mode at 1280 px, with a stand in for the Worker page | Bad values are refused. Save opens the address in the same tab with the values unchanged. Back shows them again. A made up sign in in the browser storage stays as it was. An address of another Thing is refused. With the event stopped by hand the message and its link work |
 | The way of a guest in Firefox 162 at 1280 px, in English, Arabic and German | As in Chrome. Refused values and the message were not tried |
 | A guest request with the real Worker page, 2026-12-27, from an Android phone in Chrome | It opened pull request 39 as the bot, and its checks started by themselves. `Entries` refused it, since the example has no data file. It was closed without merging |

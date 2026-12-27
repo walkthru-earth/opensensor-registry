@@ -17,6 +17,7 @@ builds a network Catalog. Read [README.md](README.md) first.
 | `brand/` | The logo, icons and fonts of the pages and the form, [docs/brand.md](docs/brand.md). `intake/public/` has copies, so change both |
 | `intake/public/lang/` | The texts of the network page and the page for guests, one file for each language, read by `scripts/lib/languages.mjs`, [docs/languages.md](docs/languages.md) |
 | `intake/` | The Cloudflare Worker with the page that opens a pull request for a person without a GitHub account, [docs/guest.md](docs/guest.md). TypeScript, with its own lock file |
+| `docs/checks.md`, `docs/output.md`, `docs/setup.md` | The limits of the checks and how a mark ends, the fields of `index.json`, and the setup of the repository. README has the short form |
 | `test/`, `intake/test/` | All tests, `npm test` |
 
 ## Ecosystem
@@ -32,7 +33,7 @@ flowchart LR
   SPEC -.-> REG
   STORE --> REG["opensensor-registry<br/>one file per Thing, daily Catalog and page"]
   VAL["opensensor-validator<br/>checks a store"] --> REG
-  APP -. "opens the guest page" .-> GUEST["guest page of the Worker<br/>in opensensor-registry"]
+  APP -. "will open the guest page" .-> GUEST["guest page of the Worker<br/>in opensensor-registry"]
   GUEST -- "pull request" --> REG
   AUTH["sveltia-cms-auth<br/>sign in for the CMS form"] --> REG
   REG --> BROWSE["Portolan browser<br/>outside tool, explores the Catalog"]
@@ -42,7 +43,7 @@ flowchart LR
 | Repo | Role | Depends on |
 | --- | --- | --- |
 | `opensensor-space-firmware` | Boards write `thing=<uuid>/year=/month=/day=/data_HHMM` Parquet, a STAC File Item per file and one Collection per Thing | `stac-opensensor` |
-| `opensensor-space-mobile` | Phone app, and a web app that only shows public readings and settings. The phone app sets up a Thing, syncs files, sets the upload target, opens the guest page of the Worker | firmware wire contract, link of the guest page |
+| `opensensor-space-mobile` | Phone app, and a web app that only shows public readings and settings. The phone app sets up a Thing, syncs files, sets the upload target. The plan is that it also opens the guest page of the Worker | firmware wire contract, and then the link of the guest page |
 | `stac-opensensor` | The spec, schemas and column list. Always use a pinned commit, the published schema pages can be older | none |
 | `opensensor-registry` | `things/<uuid>.yaml` entries, the entry check, the daily build of the Catalog and page, the Sveltia form under `admin/`, the Worker with the guest page under `intake/` | spec, validator, sign in worker |
 | `opensensor-validator` | Checks STAC documents, links and Parquet footers of a store. Rules have the prefix `OST-` | spec |
@@ -63,7 +64,7 @@ Rules that hold in every repo.
 
 ## Rules
 
-- An entry holds a pointer, a contact and notes. Never store a title, a place or
+- An entry holds a pointer, a contact or `guest: true`, and notes. Never store a title, a place or
   another copy of what the Collection says.
 - Never write a second version of a check that stac-opensensor or opensensor-validator
   has. Import it from the pinned checkout. Never use the schemas published on github.io.
@@ -97,7 +98,7 @@ Rules that hold in every repo.
   credentials.
 - `daily.yml` is the only scheduled workflow, once a day. It also runs when `things/`
   changes on main. Do not add another schedule.
-- Add no new outside service. README lists the ones in use. The network pages
+- Add no new outside service. [README](README.md#services-this-needs) lists the ones in use. The network pages
   load nothing from another host and only link to the Portolan browser.
 - No workflow deletes an entry or pushes to main. A change of an entry is always a
   pull request a person merges.
@@ -127,7 +128,7 @@ both use it.
 
 - A new rule belongs in opensensor-validator. Then move its pin in `spec.json`.
 - `POLICY` in `scripts/lib/store.mjs` is the one table that changes what a rule does to a
-  Thing. README has the same table for owners.
+  Thing. [README](README.md#the-check-of-the-store) has the same table for owners, and a test compares them.
 - The validator runs in a process of its own for each Thing, with limits on time, memory
   and output. Keep it so, since it reads hostile files.
 - That process has an empty working folder of its own, and the pinned checkouts are read only

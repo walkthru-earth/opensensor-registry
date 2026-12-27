@@ -85,8 +85,9 @@ a letter that looks like another one, or an insult. So **a person still reads ea
 **Texts with a promise.** The group `guest` says what is public, the licence and how to ask for a removal. Such a text must say
 exactly what the English says, with nothing softened, added or left out.
 
-**The Egyptian Arabic.** An AI wrote it, and the manager agent of this repository, which is an AI too, read it beside the
-English. No native speaker read it. Corrections are welcome, in an issue or a pull request.
+**The Egyptian Arabic.** An AI wrote these texts and our own Arabic texts in `admin/`. The owner gave the task of approving them to an AI agent, the manager
+agent of this repository, which read them beside the English. No native speaker has reviewed them. Corrections are
+welcome, in an issue or a pull request.
 
 ## Who does what
 
