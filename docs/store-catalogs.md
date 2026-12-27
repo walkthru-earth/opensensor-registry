@@ -76,7 +76,7 @@ the rest runs without them. No key is stored.
      --access <account>/<product>=write
    ```
 2. Check that only the branch `main` may use the environment `catalog`, see
-   [the setup of the repository](../README.md#set-up-the-repository-once).
+   step 3 of [the setup of the repository](setup.md).
 3. Set two repository variables.
 
    | Variable | Value |

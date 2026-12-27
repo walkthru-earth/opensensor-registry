@@ -1,0 +1,52 @@
+# What the build writes, in detail
+
+The list of files is in the [README](../README.md#what-the-build-writes).
+
+## The fields of index.json
+
+`index.json` has `generated`, `spec_commit`, `history` and `things`. Each Thing has
+these fields. The last two rows are `null` for a Thing that is neither valid nor
+stale.
+
+| Field | Meaning |
+| --- | --- |
+| `id`, `entry`, `collection` | The UUID, the file here and the address of the Collection |
+| `invalid_since`, `unreachable_since` | When it first failed that way. Both are kept until it is valid again or its address changes |
+| `unread_ms` | How much of the time since the first failure does not count to the 30 days, in milliseconds, since the runs had no time to read the Thing or to check its marked store. It is added at the next read, and is 0 while the Thing does not fail |
+| `stale` | `true` when it fails and is still linked with its last known data |
+| `status` | `valid`, `invalid` when a rule is broken, `unreachable` when the store gave no good answer, `unread` when no run had the time to read it and no usable earlier result is known, which is no fault of the Thing |
+| `errors` | What is wrong, at most 5 lines, without control characters and those that change the direction of the text around the line. The marks LRM, RLM and ALM stay. `npm run validate` shows more |
+| `last_checked` | When the Thing was last read. Equal to `generated` when this run read it. An older date means that this run had no time for it, and all fields of the Thing are from that date. `null` while it is `unread` |
+| `warnings` | What the check of the store found that does not mark the Thing, at most 5 lines, written like `errors` |
+| `store_checked` | When the newest files of the store, at most 24 of its newest three months, were last all found and read, whatever was wrong with them, or `null`. A new address starts again |
+| `store_mark` | The `status` and `errors` that a check of the store set, until a later check clears them, or `null` |
+| `store_waiting_since` | Since when the store waits for its check, when the last read of the Thing left no time for it. Otherwise `null` |
+| `title`, `mobility`, `bbox`, `temporal`, `updated` | As in the Collection, with the title on one line, without the characters that change the direction of the text around it, and cut at 200 characters. `temporal` is start and end, and the end is `null` while it runs |
+| `grid_code` | `H3-` and the cell of a fixed Thing. The Collection does not name the cell, so it comes from the bbox, and only when the bbox is exactly that of one cell. Otherwise `null` |
+
+## The 30 days
+
+A Thing that stops passing stays in `catalog.json` for 30 days, counted from its
+first failed run. For that time it is `stale`, with its last known title and place.
+Time that ends with a run that had no time for the Thing does not count, and `unread_ms`
+holds it. Days with no run at all do count, once a later run reads the Thing.
+Then it leaves `catalog.json` until it passes again, and stays in `index.json` with
+its errors. This holds for `invalid` and `unreachable` alike. An owner gets time to
+fix a small mistake, and a Collection that stays wrong does not mislead readers for
+good. A new Thing that never passed is not linked.
+
+The build remembers this by reading the last `index.json` from the published site,
+at the address in the repository variable `SITE_URL`. When that fails the run goes on
+with a warning, `history` in the new `index.json` says so, and Things that fail on
+that day lose their last known data and leave `catalog.json` until they pass. A Thing
+that such a run does not read in time leaves it until a run reads it.
+
+No workflow deletes a file in `things/`. The output is not committed, because `last_checked` changes every
+day and a commit would need a job that can write to this repository.
+
+## What rashid proves
+
+[rashid](https://github.com/portolan-sdi/rashid) 0.5.2 passes the built `_site/` with
+no error and no warning. It read one file, the root Catalog, with its two guides. It
+did not follow the links to the Things in other stores, so this says nothing about
+them. Their check is in [checks.md](checks.md). CI does not run rashid.
