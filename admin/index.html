@@ -48,7 +48,7 @@
   <body>
     <!-- The CMS imports this address before it calls an event listener. See guest-entry.js. -->
     <script type="importmap">{"imports":{"https://unpkg.com/immutable@5.2.1/dist/immutable.es.js":"./guest-entry.js"}}</script>
-    <!-- The browser makes this id a value of window. With it the CMS waits for thing-uuid.js to start it, so there is no
+    <!-- The browser makes this id a value of window. With it the CMS waits for form.js to start it, so there is no
          form when that file is missing. -->
     <template id="CMS_MANUAL_INIT"></template>
     <!-- Before the CMS, so that its translations come from this site. See docs/cms.md. -->
@@ -58,7 +58,7 @@
       src="sveltia-cms.js"
       integrity="sha384-YhYpSXOWXb6vYKMb907JEND/ABN3cDI2G6JjfIVrnE12UTBBF8Mug4FyqV5THkou"
     ></script>
-    <!-- After the CMS. It takes the Thing UUID out of the file and starts the CMS. -->
-    <script src="thing-uuid.js"></script>
+    <!-- After the CMS. It names the file after the Thing, fills in the contact and starts the CMS. -->
+    <script src="form.js"></script>
   </body>
 </html>

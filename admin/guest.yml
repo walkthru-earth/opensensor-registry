@@ -1,7 +1,6 @@
 # yaml-language-server: $schema=https://unpkg.com/@sveltia/cms@5.22.0/schema/sveltia-cms.json
 # The form without an account, for guest.html. See docs/cms.md before changing it.
-# The look and the fields that both forms have must be the same as in config.yml. Only the address has a stricter rule
-# here. A test compares them.
+# The look and the fields that both forms have must be the same as in config.yml. A test compares them.
 
 # No server and no sign in. guest.js keeps all of it in the memory of the page.
 backend:
@@ -39,24 +38,10 @@ collections:
     delete: false
     extension: yaml
     format: yaml
-    # The file name is the Thing UUID, the first field.
-    slug: '{{fields.thing}}'
+    # The file stays in the memory of the page, so any name will do. guest.js takes the Thing UUID from the address.
+    slug: '{{uuid}}'
     summary: '{{slug}}'
     fields:
-      - name: thing
-        label: Thing UUID
-        label_localized:
-          ar: كود الجهاز UUID
-        widget: string
-        maxlength: 36
-        hint: The thing= part of your store path and the id in your collection.json.
-        hint_localized:
-          ar: هتلاقيه بعد thing وعلامة = في عنوان التخزين، وفي id جوه collection.json.
-        use_emoji_autocomplete: false
-        # Same rule as in config.yml. Change both together.
-        pattern:
-          - '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
-          - Type a UUID, like 123e4567-e89b-12d3-a456-426614174000. اكتب UUID بنفس الشكل ده.
       - name: collection
         label: Collection URL
         label_localized:
@@ -67,7 +52,7 @@ collections:
         hint: The https:// address of your collection.json. It ends in thing=, your Thing UUID in lower case and /collection.json.
         hint_localized:
           ar: اكتب عنوان ملف collection.json بتاع الجهاز. لازم يبدأ بـ https، وفي آخره thing وعلامة = وكود الجهاز بحروف صغيرة وبعدهم اسم الملف.
-        # The rule of schema/entry.schema.json, and the end that the Worker asks for. guest.js compares the two UUIDs.
+        # The rule of schema/entry.schema.json, and the end that every check asks for. The UUID of the Thing comes from it.
         pattern:
           - '^https://[A-Za-z0-9.-]+(:[0-9]+)?/([^\s?#@\\<>"]+/)?thing=[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/collection\.json$'
           - 'Use an https:// address that ends in /thing=, the UUID in lower case and /collection.json, with no ? # or @ in it. اكتب عنوان https آخره thing وعلامة = وكود الجهاز بحروف صغيرة وبعدهم collection.json، ومن غير ? أو # أو @ فيه.'

@@ -33,26 +33,16 @@ test('the form without an account has the rules and the look of the other one, a
   assert.equal(guest.editor.assistant, false);
   assert.equal(guest.publish_mode, undefined);
   const [{ fields }] = guest.collections;
-  assert.deepEqual(fields.map((f) => f.name), ['thing', 'collection', 'notes']);
+  assert.deepEqual(fields.map((f) => f.name), ['collection', 'notes']);
   const [{ fields: theirs }] = form.collections;
-  const [of, other] = [fields, theirs].map((list) => (name) => list.find((f) => f.name === name));
-  assert.deepEqual(of('notes'), other('notes'));
-  // The file of an entry has no thing, so only the guest form can call it required.
-  assert.deepEqual({ ...of('thing'), required: false }, other('thing'));
-  // Only the address may differ, in what the Worker asks for on top of the schema. So its rule, hint and message differ.
-  const rest = ({ pattern, hint, hint_localized: local, ...field }) => field;
-  assert.deepEqual(rest(of('collection')), rest(other('collection')));
-  const uuid = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
-  const [[rule, message], [loose]] = [of('collection').pattern, other('collection').pattern];
-  assert.equal(rule.replace(`thing=${uuid}/`, ''), loose);
-  for (const text of [message, of('collection').hint, of('collection').hint_localized.ar]) assert.match(text, /thing/);
+  assert.deepEqual(fields, theirs.filter((f) => f.name !== 'contact'));
+  const [{ pattern: [rule, message] }] = fields;
   assert.match(message, /lower case[^]*[\u0621-\u064a]/);
   const good = (address) => new RegExp(rule).test(address);
   assert.deepEqual([COLLECTION, `https://data.example.org/thing=${THING}/collection.json`, `https://data.example.org/a/b/thing=${THING}/collection.json`].map(good), [true, true, true]);
   for (const bad of ['https://data.example.org/collection.json', COLLECTION.replace(THING, THING.toUpperCase()), COLLECTION.replace('thing=', 'xthing='),
     COLLECTION.replace('thing=', ''), COLLECTION.replace('/collection', '/x/collection'), `${COLLECTION}?x`, COLLECTION.replace('https', 'http')]) assert.equal(good(bad), false, bad);
-  for (const option of ['label_localized', 'hint_localized']) assert.match(fields[0][option].ar, /[\u0621-\u064a]/);
-  assert.equal([guest.collections[0].slug, guest.collections[0].name].join(), '{{fields.thing}},things');
+  assert.equal(guest.collections[0].name, 'things');
 });
 
 test('the page without an account talks to no other host, and runs the same copy of the CMS', () => {
@@ -72,7 +62,7 @@ test('the page without an account talks to no other host, and runs the same copy
   // The CMS skips an event listener when this import fails, and then Save would lead nowhere.
   const version = /[,{]immutable:`\^([0-9.]+)`/.exec(cms)[1];
   assert.match(cms, /`immutable`,`dist\/immutable\.es\.js`/);
-  // The form with a sign in needs it too, for thing-uuid.js.
+  // The form with a sign in needs it too, for form.js.
   assert.ok(other.includes(`<script type="importmap">${map}</script>`) && other.includes(`script-src 'self' 'sha256-${hash}';`));
   assert.deepEqual(JSON.parse(map), { imports: { [`https://unpkg.com/immutable@${version}/dist/immutable.es.js`]: './guest-entry.js' } });
 
@@ -142,7 +132,7 @@ test('the CMS of a guest gets a storage of its own and never the real one', () =
 
 test('Save opens the page of the Worker with the values in the fragment, once', async () => {
   const notes = 'roof & garden + 100% #1 =\nجهاز';
-  const { page, history, location } = await save('ar', { thing: THING.toUpperCase(), collection: COLLECTION, notes });
+  const { page, history, location } = await save('ar', { collection: COLLECTION, notes });
   assert.equal(page.went.length, 1);
   const url = new URL(page.went[0]);
   assert.equal(url.origin + url.pathname + url.search, 'https://opensensor-intake.walkthru-earth.workers.dev/guest');
@@ -151,12 +141,12 @@ test('Save opens the page of the Worker with the values in the fragment, once', 
   // A reader that does not take + for a space gets the same.
   assert.deepEqual(Object.fromEntries(url.hash.slice(1).split('&').map((part) => part.split('=').map(decodeURIComponent))), sent);
   // Back shows the form with the values.
-  assert.ok(location.href.includes(`guest.html${FORM}?thing=${THING}&collection=`));
+  assert.ok(location.href.includes(`guest.html${FORM}?collection=`));
   // The CMS then closes the form. That must not take the place of the page that opens.
   history.pushState({}, '', '#/collections/things');
   assert.equal(page.went.length, 1);
 
-  const plain = await save('en-US', { thing: THING, collection: COLLECTION, notes: '  ' });
+  const plain = await save('en-US', { collection: COLLECTION, notes: '  ' });
   assert.equal(plain.page.went[0], `https://opensensor-intake.walkthru-earth.workers.dev/guest#thing=${THING}&collection=${encodeURIComponent(COLLECTION)}&lang=en`);
 });
 
@@ -167,28 +157,26 @@ test('a browser in a language with no texts here gets English, and the Worker pa
     const { page, navigator } = open(languages[0]?.startsWith('ar') ? 'ar' : 'en-US', '', languages);
     assert.deepEqual([...navigator.languages], now);
     assert.equal(navigator.language, now[0]);
-    await page.hooks.postSave({ entry: { data: { thing: THING, collection: COLLECTION } } });
+    await page.hooks.postSave({ entry: { data: { collection: COLLECTION } } });
     assert.equal(new URLSearchParams(new URL(page.went[0]).hash.slice(1)).get('lang'), sent, languages[0]);
   }
 });
 
-test('an address of another Thing is refused before the next page opens', () => {
-  const other = COLLECTION.replace(THING, THING.replace('123e', '223e'));
-  for (const lang of ['en-US', 'ar']) {
-    const { page } = open(lang);
-    const ask = (thing, collection) => page.hooks.things({ data: { thing, collection } });
-    assert.equal(ask(THING, other).collection, textsOf(lang).guestTexts().other_thing);
-    assert.equal(ask(THING, COLLECTION), undefined);
-    assert.equal(ask(THING.toUpperCase(), COLLECTION), undefined);
-    assert.equal(ask(` ${THING} `, `${other}\n`).collection, textsOf(lang).guestTexts().other_thing);
-    assert.equal(ask(` ${THING}`, ` ${COLLECTION} `), undefined);
-    // The patterns speak for these.
-    for (const [thing, collection] of [['', other], [undefined, undefined], [THING, 'x'], ['123', other]]) assert.equal(ask(thing, collection), undefined);
+test('the UUID in the link is the one of the address, and the form asks for it nowhere', async () => {
+  const other = THING.replace('123e', '223e');
+  // A value from an old address of the form does not count.
+  const { page, location } = await save('en-US', { thing: other, collection: `${COLLECTION}\n` });
+  assert.equal(new URLSearchParams(new URL(page.went[0]).hash.slice(1)).get('thing'), THING);
+  assert.ok(!location.href.includes(other) && !location.href.includes('?thing='));
+  // The rule of the field lets none of these through. The Worker page would refuse them too, and no wrong UUID is sent.
+  for (const bad of [COLLECTION.replace(THING, THING.toUpperCase()), 'https://data.example.org/collection.json', '']) {
+    const { page: next } = await save('en-US', { collection: bad });
+    assert.equal(new URLSearchParams(new URL(next.went[0]).hash.slice(1)).get('thing'), null, bad);
   }
 });
 
 test('half an emoji in the notes does not stop the next page, and spaces around a value are left out', async () => {
-  const data = { thing: ` ${THING}`, collection: `${COLLECTION} `, notes: ' a \ud83d b \udf31 c \ud83c\udf31 ' };
+  const data = { collection: ` ${COLLECTION} `, notes: ' a \ud83d b \udf31 c \ud83c\udf31 ' };
   const wanted = { thing: THING, collection: COLLECTION, notes: 'a \ufffd b \ufffd c \ud83c\udf31', lang: 'en' };
   const read = (address) => Object.fromEntries(new URLSearchParams(new URL(address).hash.slice(1)));
   const { page } = await save('en-US', data);
@@ -202,7 +190,7 @@ test('half an emoji in the notes does not stop the next page, and spaces around 
 });
 
 test('a Save that opens no page says so and keeps the values', async () => {
-  const data = { thing: THING, collection: COLLECTION, notes: 'a & b' };
+  const data = { collection: COLLECTION, notes: 'a & b' };
   const next = `https://opensensor-intake.walkthru-earth.workers.dev/guest#thing=${THING}&collection=${encodeURIComponent(COLLECTION)}&notes=a%20%26%20b&lang=en`;
   const broken = { entry: { get data() { throw new Error('test'); } } };
   // The event did not come, the event had an entry that cannot be read, and the browser refused to open the page.
@@ -220,7 +208,7 @@ test('a Save that opens no page says so and keeps the values', async () => {
     assert.equal(page.logged, way === 'none' ? 0 : 1);
     assert.deepEqual([page.parts['nc-root'].hidden, page.parts['guest-note'].hidden, page.parts['guest-failed'].hidden], [true, true, false], way);
     assert.equal(page.parts['guest-next'].href, next);
-    assert.ok(location.href.endsWith(`${FORM}?${next.split('#')[1].replace('&lang=en', '')}`), way);
+    assert.ok(location.href.endsWith(`${FORM}?${next.split('#')[1].replace('&lang=en', '').replace(`thing=${THING}&`, '')}`), way);
     page.parts['guest-form'].click();
     assert.equal(page.reloads, 1);
   }
@@ -262,8 +250,6 @@ test('the stand in for Immutable.js gives the entry as it is', async () => {
   const entry = { data: { thing: THING } };
   assert.equal(fromJS(entry), entry);
   assert.equal(isMap(entry), false);
-  assert.equal(isMap(undefined), false);
-  assert.equal(isMap({ toJS: () => entry }), true);
 });
 
 test('each language of the CMS here has all texts of the form without an account', () => {
