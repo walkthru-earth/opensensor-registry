@@ -180,7 +180,8 @@ some stores answer 403 for a file that its owner deleted. The table in
 - One Thing usually costs 60 to 75 requests, however old it is. Each of the 24 files costs two,
   and each of the three months about four. A listing costs one more for each further 1,000 names
   of a month, up to 20 for one month. Links to files that are gone cost up to about 40 more, and
-  each read that has to be tried again costs one. The limit is the 60 seconds.
+  each read that has to be tried again costs one. Left over Catalogs in folders with a date after
+  the check cost up to 70 more. The limit is the 60 seconds.
   This was measured with 24 files in each month and an answer after 0.45 seconds, from a stand
   in for the network.
 
@@ -202,10 +203,14 @@ some stores answer 403 for a file that its owner deleted. The table in
   Collection, the store counts as not checked in full.
 - Files that start more than one day after the check are not read and take no place among the 24, so
   a fault in them is not seen. While a store has such files it counts as not checked in full.
-  A year or month Catalog left over in a folder with such a date counts too, so the owner deletes
-  that Catalog and its guides as well. Without a listing a link to that Catalog counts.
 - While such files are left out, a template link of the Collection that does not fit the newest file
   that was read shows only as the warning `OST-CRL-008`. It sets no mark, and it keeps an old one.
+- A year or month Catalog can be left over in a folder with such a date after its files were
+  deleted. When a full listing shows no data file and no File Item there, the folder does not count.
+  Its Catalogs are checked like any other, so a dead link in one is a warning. A wrong name there,
+  or a template link that does not fit the newest file, can mark the Thing. The folder still
+  counts without a listing, when it is beyond the first 10 such folders or 20 such Catalogs, when
+  its listing fails or is too long, and when a File Item that its Catalog links could not be read.
 - When a full listing does not have a year or month Catalog that is still linked, and its read fails,
   the store can still count as checked in full. The listing leads to the files without it.
 - A store without a listing is only as fresh as the `updated` that its owner writes.
@@ -215,7 +220,9 @@ some stores answer 403 for a file that its owner deleted. The table in
 - On a store with a listing that answers 403 for a missing file, a dead link in a month Catalog
   looks like a File Item that could not be read. It keeps a mark until the host drops the link.
   When no File Item was read together with its Parquet file, it can also make the Thing
-  `unreachable`. When the listing shows no data file at all, such a link counts for nothing.
+  `unreachable`. When the listing shows no data file at all, such a link counts for nothing. A link
+  to a File Item that starts more than one day after the check sets no mark and keeps none by itself,
+  when `OST-NAM-004` names its folder.
 - A check during an upload can mark a Thing for one day, which never removes it from the
   Catalog, since that takes 30 days.
 - The check runs in a process of its own. It starts no read after 60 seconds or 64 MiB, and
@@ -238,7 +245,8 @@ A check that did not end does not clear a mark either.
   what the board wrote, and finds it good. `warnings` say what the last run did.
 - What the host writes never keeps a mark, and neither does a Thing that has no data file. The
   table below has the two exceptions, a Catalog that could not be read and files that start after
-  the check. This is another question than `store_checked`, which also needs the newest data files.
+  the check. Many left over Catalogs can also use up the time, which keeps a mark.
+  This is another question than `store_checked`, which also needs the newest data files.
 - The mark `unreachable` of a store says only that its data could not be read. So it also ends
   when a check reads a File Item with its Parquet file.
 - On a store without a listing a mark can also end on a day when a year or month Catalog could
@@ -253,12 +261,13 @@ A check that did not end does not clear a mark either.
 | --- | --- |
 | `OST-CRL-001`, `OST-CRL-008` or `OST-CRL-011` on a document of the board | Yes, it was not read, or not in full |
 | The same on a document of the host, the thumbnail or a listing | No, the board did not write it |
+| `OST-CRL-001` or `OST-CRL-008` on a File Item that starts after the check and that a full listing does not have, when `OST-NAM-004` names its folder | No, only a left over Catalog of the host names it. The line on `OST-NAM-004` comes first |
 | `OST-CRL-002`, a crash or no time | Yes, the check did not run to its end |
 | `OST-CRL-008` on a folder that is no part of the layout, or on too many names or years | No, none of the newest files is there. The next but one line comes first |
 | `OST-CRL-003` or `OST-CRL-012`, older files or months were left out | No, the check was not asked to read them |
 | No data file was found, older files or months were left out, and there is no full listing and a Catalog or the listing could not be read | Yes, the check saw no data and there is more |
 | `OST-CRL-009`, no data file in any other case | No, there is nothing wrong to see. That holds also when only Catalogs still name the newest months, unless the next line fits |
-| `OST-NAM-004`, files that start after the check were left out | Yes when no data file was read, since the check saw nothing of what the board wrote in them. A left over Catalog with such a date counts too, so the owner deletes it as well. No in any other case |
+| `OST-NAM-004`, files that start after the check were left out | Yes when no data file was read, since the check saw nothing of what the board wrote in them. A folder with only left over Catalogs counts in the cases named above. No in any other case |
 | `OST-CRL-010`, a gap in the validator | Yes, since what the board wrote was not checked in full. Not on a document of the host |
 | `OST-LNK-001` on `collection.json`, it was gone when the check read it | Yes, what it says was not checked |
 | `OST-LNK-001` on any other document, a Catalog links what is gone | No, the stale document is the one of the host |
@@ -276,8 +285,9 @@ The 30 days and the order follow the same line.
   likely ours. Then the time of these checks does not count. With one store nobody can tell.
 - The self test shows that the validator starts and works on a local folder. It does not show
   that reads over the network work.
-- A marked Thing whose store is so slow that the newest three months take longer than the 60
-  seconds keeps its mark also when it was mended. The age of a store is no reason for that.
+- A marked Thing whose store is so slow that the newest three months, with any left over Catalogs,
+  take longer than the 60 seconds keeps its mark also when it was mended. The age of a store is no
+  reason for that.
 
 In a pull request and in the intake.
 
