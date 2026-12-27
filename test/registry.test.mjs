@@ -1141,7 +1141,7 @@ test('no backup and no key is in the repository, and git ignores one that is put
     assert.equal(git('check-ignore', '--no-index', '-q', name).status, 0, name);
   }
   assert.deepEqual(stdout.split('\0').filter((path) => secret.test(path)), []);
-  // The commands in the docs read a key and write private rows outside of any repository.
+  // The commands in the docs read a key and delete it outside of any repository.
   const docs = readFileSync(join(ROOT, 'docs/guest.md'), 'utf8');
   const paths = [...docs.matchAll(/--output (\S+)|< ("[^"]*\.pem")|\brm ("[^"]*"|\S+)/g)].map((m) => m[1] ?? m[2] ?? m[3]);
   assert.ok(paths.length >= 2);

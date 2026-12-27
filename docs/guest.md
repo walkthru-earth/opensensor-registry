@@ -271,57 +271,33 @@ You need the owner of the GitHub organization and access to Cloudflare on the fr
 
 ## After the merge that took the older form out, once
 
-An older form of this Worker asked for an email address and kept it in the D1 database `opensensor-intake`. Its code is gone from
-this repository. **Look in the database and settle each row before you delete anything.** Take the folder of step 9, and paste no
-address in an issue, a pull request or a chat.
+An older form of this Worker had its own page, endpoints and daily jobs. Their code is gone from this repository, and this
+takes the rest away. Take the folder of step 9 above.
 
-- [ ] 1. **Look for rows that wait.**
-
-  ```sh
-  npx wrangler d1 execute opensensor-intake --remote --command \
-    "SELECT thing, state, collection, notes, pull FROM registration WHERE state <> 'refused'"
-  ```
-- [ ] 2. **Settle each one.** No job reads the rows any more.
-  - `waiting` or `review`. Write to the person and ask them to send the Thing again with the form without an account. The second
-    command below shows the address. Close the pull request of the row if one is open.
-  - `removing`, `listed`, `outdated` or `replaced`. Look for `things/<uuid>.yaml` on main. Take it out with a pull request of your own
-    when the person asked for removal.
-
-  ```sh
-  npx wrangler d1 execute opensensor-intake --remote --command "SELECT contact FROM registration WHERE thing = '<uuid>'"
-  ```
-- [ ] 3. **Deploy** with `npm run deploy`. This takes the old form, its endpoints and the binding of the database away. The database stays.
-- [ ] 4. **Check that the old form is gone.** The answers must be `302`, `404`, `404`, `404` and `200`.
+- [ ] 1. **Deploy** with `npm run deploy`. This takes the old form and its endpoints away.
+- [ ] 2. **Check that the old form is gone.** The answers must be `302`, `404`, `404`, `404` and `200`.
 
   ```sh
   H=https://opensensor-intake.walkthru-earth.workers.dev
   for P in / /form.js /v1/job /v1/registrations /guest; do curl -s -o /dev/null -w "%{http_code} $P\n" "$H$P"; done
   ```
-- [ ] 5. **Check the page for guests** with the real test of step 14 above.
-- [ ] 6. **Look for rows again** with the command of step 1, since the old form took new ones until the deploy. Settle those too.
-- [ ] 7. **Delete the database.** This cannot be undone, and the addresses in it are gone then.
-
-  ```sh
-  npx wrangler d1 delete opensensor-intake
-  ```
-
-  If you made a backup, delete it too, with `rm "$HOME/opensensor-intake-backup/intake.sql"`.
-- [ ] 8. **Delete the two environments of the old jobs**, with any secret in them.
+- [ ] 3. **Check the page for guests** with the real test of step 14 above.
+- [ ] 4. **Delete the two environments of the old jobs**, with any secret in them.
 
   ```sh
   gh api -X DELETE repos/walkthru-earth/opensensor-registry/environments/intake-read
   gh api -X DELETE repos/walkthru-earth/opensensor-registry/environments/intake
   ```
-- [ ] 9. **Delete the variables of the old jobs** if the list has them. Keep `INTAKE_BOT_LOGIN`, `FORM_GUEST` and `FORM_SIGN_IN`.
+- [ ] 5. **Delete the variables of the old jobs** if the list has them. Keep `INTAKE_BOT_LOGIN`, `FORM_GUEST` and `FORM_SIGN_IN`.
 
   ```sh
   gh variable list -R walkthru-earth/opensensor-registry
   gh variable delete INTAKE_URL -R walkthru-earth/opensensor-registry
   gh variable delete INTAKE_APP_CLIENT_ID -R walkthru-earth/opensensor-registry
   ```
-- [ ] 10. **Look at the secrets.** `npx wrangler secret list` must show `TURNSTILE_SECRET` and `GUEST_APP_PRIVATE_KEY`. Both are in use. Delete any
+- [ ] 6. **Look at the secrets.** `npx wrangler secret list` must show `TURNSTILE_SECRET` and `GUEST_APP_PRIVATE_KEY`. Both are in use. Delete any
   other one with `npx wrangler secret delete <name>`.
-- [ ] 11. **In the App** open **Credentials**, **Workload federation**, and delete a policy for `daily.yml` if there is one.
+- [ ] 7. **In the App** open **Credentials**, **Workload federation**, and delete a policy for `daily.yml` if there is one.
 
 ## What was tested
 
