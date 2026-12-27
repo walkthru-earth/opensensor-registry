@@ -30,7 +30,7 @@ const open = ({ source = read('form.js'), lang = 'en-US', hash = FORM, user = '{
   page.dataset = {};
   const context = { window, location, history, URLSearchParams, AbortSignal, document: { body: {}, documentElement: { lang, dataset: page.dataset } },
     MutationObserver: class { constructor(run) { page.changed = run; } observe() {} },
-    fetch: (address) => { page.fetched.push(address); return answer(); },
+    fetch: (address, { cache }) => { assert.equal(cache, 'no-cache'); page.fetched.push(address); return answer(); },
     localStorage: { getItem: (name) => (name === 'sveltia-cms.user' ? page.user : null) },
     console: { error: () => { page.errors += 1; } } };
   const run = () => runInNewContext(source, context);

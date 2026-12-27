@@ -23,7 +23,7 @@
   // Each registered Thing is in the index of this site. Without the index the save goes on, and the check on GitHub decides.
   let index;
   const isListed = async (thing) => {
-    index ??= fetch('../index.json', { signal: AbortSignal.timeout(5000) })
+    index ??= fetch('../index.json', { cache: 'no-cache', signal: AbortSignal.timeout(5000) })
       .then((answer) => answer.json())
       .then(({ things }) => new Set(things.map(({ id }) => id)))
       .catch(() => new Set());
