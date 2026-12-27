@@ -340,6 +340,160 @@
       "text": "النسخ منفعش. حدد الإيصال وانسخه."
     }
   },
+  "guest": {
+    "page_title": {
+      "en": "Send your Thing, OpenSensor.Space",
+      "text": "ابعت جهازك، OpenSensor.Space"
+    },
+    "title": {
+      "en": "Send your Thing",
+      "text": "ابعت جهازك"
+    },
+    "intro": {
+      "en": "Look at what you send. The button opens a pull request in the public registry on GitHub. A maintainer looks at it before the Thing is listed.",
+      "text": "بص على اللي هتبعته. الزرار بيفتح pull request في السجل العام على GitHub. حد من مسؤولين السجل بيبص عليه قبل ما الجهاز ينزل في السجل."
+    },
+    "no_script": {
+      "en": "This page needs JavaScript. You can also open a pull request, see {registry_link}.",
+      "text": "الصفحة دي محتاجة JavaScript. ممكن كمان تفتح pull request، شوف {registry_link}."
+    },
+    "registry_link": {
+      "en": "the registry",
+      "text": "السجل"
+    },
+    "thing": {
+      "en": "Thing id",
+      "text": "كود الجهاز"
+    },
+    "collection": {
+      "en": "Collection address",
+      "text": "عنوان الـ Collection"
+    },
+    "look_link": {
+      "en": "Look at this address in a new tab",
+      "text": "شوف العنوان ده في تاب جديدة"
+    },
+    "notes": {
+      "en": "Notes for the reviewers",
+      "text": "ملاحظات للمراجعين"
+    },
+    "no_notes": {
+      "en": "None",
+      "text": "مفيش"
+    },
+    "public_title": {
+      "en": "This will be public",
+      "text": "الكلام ده هيبقى علني"
+    },
+    "public_text": {
+      "en": "Everyone can read the entry and the notes. They stay in the history on GitHub, also after a removal. So the notes must have no name, email or street address.",
+      "text": "أي حد يقدر يقرا التسجيل والملاحظات. وهيفضلوا في التاريخ على GitHub حتى بعد الإزالة. عشان كده الملاحظات لازم ميبقاش فيها اسم ولا إيميل ولا عنوان سكن."
+    },
+    "no_contact": {
+      "en": "We do not ask who you are, so we cannot write to you. Keep the link you get after sending. Later only a maintainer can change or remove the entry.",
+      "text": "إحنا مش بنسألك إنت مين، فمش هنقدر نكتب لك. احتفظ باللينك اللي هيظهر لك بعد ما تبعت. بعد كده مسؤولين السجل بس هما اللي يقدروا يغيروا التسجيل أو يشيلوه."
+    },
+    "change": {
+      "en": "To change something, go back to the form.",
+      "text": "لو عايز تغير حاجة، ارجع للنموذج."
+    },
+    "send": {
+      "en": "Send",
+      "text": "ابعت"
+    },
+    "pull_link": {
+      "en": "Open the pull request on GitHub",
+      "text": "افتح الـ pull request على GitHub"
+    },
+    "say_wait": {
+      "en": "One moment. We read your collection.json and open the pull request.",
+      "text": "لحظة واحدة. بنقرا ملف collection.json بتاعك وبنفتح الـ pull request."
+    },
+    "say_sent": {
+      "en": "Done. Your pull request is open, and a maintainer looks at it. Keep this link.",
+      "text": "تم. الـ pull request بتاعك اتفتح، وحد من مسؤولين السجل هيبص عليه. احتفظ باللينك ده."
+    },
+    "say_bad_link": {
+      "en": "These values cannot be sent. Go back to the form, correct them and open this page again.",
+      "text": "القيم دي مش هينفع تتبعت. ارجع للنموذج وصلحها وافتح الصفحة دي تاني."
+    },
+    "say_empty": {
+      "en": "This page needs the values of the form. Fill in the form of the registry first, and it opens this page.",
+      "text": "الصفحة دي محتاجة القيم اللي في النموذج. املا نموذج السجل الأول، وهو هيفتح الصفحة دي."
+    },
+    "say_no_challenge": {
+      "en": "The check against robots did not load. Allow {host} and open this page again.",
+      "text": "فحص الروبوتات محملش. اسمح لـ {host} وافتح الصفحة دي تاني."
+    },
+    "wrong_thing": {
+      "en": "This is not a Thing id.",
+      "text": "ده مش كود جهاز."
+    },
+    "wrong_collection": {
+      "en": "Use an https address that ends in {path}, with no ? # or {at}. Its host must be a public name.",
+      "text": "اكتب عنوان https آخره {path}، ومفيهوش ? ولا # ولا {at}. ولازم اسم الموقع يكون علني."
+    },
+    "wrong_notes": {
+      "en": "Use at most 280 characters, with no email address and no hidden characters.",
+      "text": "اكتب بحد أقصى 280 حرف، من غير إيميل ومن غير حروف مخفية."
+    },
+    "wrong_token": {
+      "en": "Please wait for the check against robots, then send again.",
+      "text": "استنى فحص الروبوتات من فضلك، وبعدين ابعت تاني."
+    },
+    "error_origin": {
+      "en": "This page was opened from a wrong address. Open it again from the form.",
+      "text": "الصفحة دي اتفتحت من عنوان غلط. افتحها تاني من النموذج."
+    },
+    "error_closed": {
+      "en": "Sending without a GitHub account is switched off here. Nothing was sent.",
+      "text": "الإرسال من غير حساب GitHub مقفول هنا. مفيش حاجة اتبعتت."
+    },
+    "error_challenge": {
+      "en": "The check against robots did not pass. Please try it again.",
+      "text": "فحص الروبوتات معداش. جرب تاني من فضلك."
+    },
+    "error_slow": {
+      "en": "Too many requests from your network. Wait a minute, then try again.",
+      "text": "فيه طلبات كتير أوي من شبكة النت بتاعتك. استنى دقيقة وبعدين جرب تاني."
+    },
+    "error_listed": {
+      "en": "This Thing is in the registry already. Nothing was sent.",
+      "text": "الجهاز ده موجود في السجل بالفعل. مفيش حاجة اتبعتت."
+    },
+    "error_pending": {
+      "en": "A pull request for this Thing is open already. It can have other values than yours. Look at it on GitHub.",
+      "text": "فيه pull request مفتوح للجهاز ده بالفعل. ممكن تكون القيم اللي فيه غير قيمك. بص عليه على GitHub."
+    },
+    "error_busy": {
+      "en": "This Thing was sent a moment ago with other values. Try again in 10 minutes.",
+      "text": "الجهاز ده اتبعت من شوية بقيم تانية. جرب تاني بعد 10 دقايق."
+    },
+    "error_full": {
+      "en": "Too many Things are waiting for a maintainer. Please send it again in a day or two.",
+      "text": "فيه أجهزة كتير أوي مستنية حد من مسؤولين السجل. ابعته تاني بعد يوم أو يومين من فضلك."
+    },
+    "error_store": {
+      "en": "We could not read your collection.json. It must open for everyone at this address, in 10 seconds and with at most 1 MiB. Then send again.",
+      "text": "مقدرناش نقرا ملف collection.json بتاعك. لازم يفتح لأي حد من العنوان ده، في خلال 10 ثواني وبحجم أقصاه 1 MiB. بعدها ابعت تاني."
+    },
+    "error_collection": {
+      "en": "The file at this address is not the STAC 1.1.0 Collection of this Thing. Its {id} must be the Thing id.",
+      "text": "الملف اللي على العنوان ده مش الـ STAC 1.1.0 Collection بتاع الجهاز ده. لازم {id} اللي فيه يكون هو كود الجهاز."
+    },
+    "error_github": {
+      "en": "GitHub did not take it. Please send it again in a few minutes, that is safe.",
+      "text": "GitHub مقبلش الطلب. ابعته تاني بعد كام دقيقة من فضلك، مفيش مشكلة في كده."
+    },
+    "error_other": {
+      "en": "It did not work. Please try again later.",
+      "text": "منفعش. جرب تاني بعدين من فضلك."
+    },
+    "error_no_answer": {
+      "en": "No answer. Please send it again, that is safe.",
+      "text": "مفيش رد. ابعته تاني من فضلك، مفيش مشكلة في كده."
+    }
+  },
   "consent": {
     "version": "2026-12-25-ar-EG",
     "title": {

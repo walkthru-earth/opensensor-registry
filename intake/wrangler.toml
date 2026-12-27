@@ -1,5 +1,5 @@
 # The registration Worker, docs/intake.md. Free plan only.
-# TURNSTILE_SECRET is set with "wrangler secret put" and never written here.
+# TURNSTILE_SECRET and GUEST_APP_PRIVATE_KEY are set with "wrangler secret put" and never written here.
 name = "opensensor-intake"
 main = "src/index.ts"
 compatibility_date = "2026-12-01"
@@ -15,8 +15,12 @@ WORKFLOW_REF = "walkthru-earth/opensensor-registry/.github/workflows/daily.yml@r
 # The environments of the jobs intake-publish and intake-read. The second one may only read the rows.
 ENVIRONMENT = "intake"
 READ_ENVIRONMENT = "intake-read"
+# For guests, docs/guest.md. The repository of the entries, and the client ID of the GitHub App. A client ID is public.
+# While it is empty, or the secret is not set, /v1/guest answers 503 and nothing else changes.
+REPOSITORY = "walkthru-earth/opensensor-registry"
+GUEST_APP_CLIENT_ID = ""
 
-# The form page. The API only answers paths that are not a file here.
+# The form page and guest.html, which is served at /guest. The API only answers paths that are not a file here.
 [assets]
 directory = "public"
 

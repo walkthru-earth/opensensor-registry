@@ -76,12 +76,24 @@ test('the English messages are those of form.js', () => {
   assert.doesNotMatch(script.replace(table, ''), /'[A-Z][^'\n]*\.'/);
 });
 
+test('the English texts are those of the page for guests', () => {
+  const g = en.guest;
+  assert.deepEqual(blocksOf(read('intake/public/guest.html')), [
+    g.page_title, en.shared.header, en.shared.language, g.title, g.intro, fill(g.no_script, { registry_link: g.registry_link }),
+    g.thing, g.collection, g.look_link, g.notes, g.no_notes, g.change, g.public_title, g.public_text, g.no_contact, g.send, g.pull_link, fill(en.shared.made_by, MAKER),
+  ]);
+  const script = read('intake/public/guest.js');
+  const table = script.slice(script.indexOf('const MESSAGES'), script.indexOf('// The part after #'));
+  assert.deepEqual({ ...runInNewContext(`${table}\nMESSAGES`) }, Object.fromEntries(Object.entries(g).filter(([key]) => /^(?:error|wrong|say)_/.test(key))));
+  assert.doesNotMatch(script.replace(table, ''), /'[A-Z][^'\n]*\.'/);
+});
+
 test('every text is one a page uses', () => {
   const source = read('test/languages.test.mjs');
-  for (const group of ['shared', 'network', 'form', 'consent']) {
+  for (const group of ['shared', 'network', 'form', 'guest', 'consent']) {
     for (const key of Object.keys(en[group])) {
-      if (group === 'form' && /^(?:state|error|wrong|say)_/.test(key)) continue;
-      const used = new RegExp(`\\b(?:${{ shared: 'en\\.shared', network: 'n', form: 'f', consent: 'c' }[group]})\\.${key}\\b`).test(source);
+      if (['form', 'guest'].includes(group) && /^(?:state|error|wrong|say)_/.test(key)) continue;
+      const used = new RegExp(`\\b(?:${{ shared: 'en\\.shared', network: 'n', form: 'f', guest: 'g', consent: 'c' }[group]})\\.${key}\\b`).test(source);
       assert.ok(used, `${group}.${key}`);
     }
   }
@@ -131,7 +143,7 @@ const source = JSON.parse(readFileSync(join(LANGUAGES, 'en.json'), 'utf8'));
 // A made up translation of the texts that keep() picks, into a language nobody adds. A Mac takes TLH.json and tlh.json for one file.
 const klingon = (keep = () => true) => {
   const pairs = (group) => Object.fromEntries(Object.entries(source[group]).filter(([key]) => key !== 'version' && keep(`${group}.${key}`)).map(([key, text]) => [key, { en: text, text: `New ${text}` }]));
-  return { tag: 'tlh', name: 'Klingon', dir: 'ltr', shared: pairs('shared'), network: pairs('network'), form: pairs('form'), consent: { version: '2026-12-25-tlh', ...pairs('consent') } };
+  return { tag: 'tlh', name: 'Klingon', dir: 'ltr', shared: pairs('shared'), network: pairs('network'), form: pairs('form'), guest: pairs('guest'), consent: { version: '2026-12-25-tlh', ...pairs('consent') } };
 };
 
 test('one new file with half of the texts is a new language, with English for the rest', () => {

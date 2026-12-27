@@ -1,17 +1,17 @@
-// Stops a deploy while a value only the owner knows is missing, while public/ is not exactly the form and its look, or
+// Stops a deploy while a value only the owner knows is missing, while public/ is not exactly the two pages and their look, or
 // while a language file is wrong. Then it writes the list of the languages the form may use, docs/languages.md.
 import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { LIST, formList, readLanguages } from '../scripts/lib/languages.mjs';
 import { complain, say } from '../scripts/lib/text.mjs';
 
 const read = (path) => readFileSync(new URL(path, import.meta.url));
-const errors = ['public/index.html', 'wrangler.toml'].flatMap((file) =>
+const errors = ['public/index.html', 'public/guest.html', 'wrangler.toml'].flatMap((file) =>
   (read(file).toString().match(/\[\[[A-Z ]+\]\]|"replace-me[^"]*"/g) ?? []).map((what) => `${file} still has ${what}`));
 
 // Wrangler serves all of public/, so each file has to be named here. The look is a copy of brand/, docs/brand.md.
 const LOOK = ['apple-touch-icon.png', 'cairo.LICENSE.txt', 'cairo.woff2', 'favicon.ico', 'favicon.png', 'logo.webp', 'quicksand.LICENSE.txt', 'quicksand.woff2', 'walkthru-earth.svg'];
 const wanted = new Map(LOOK.map((name) => [name === 'favicon.ico' ? name : `brand/${name}`, name]));
-const FORM = ['_headers', 'form.css', 'form.js', 'index.html'];
+const FORM = ['_headers', 'form.css', 'form.js', 'guest.html', 'guest.js', 'index.html'];
 const found = readdirSync(new URL('public/', import.meta.url), { recursive: true }).filter((path) => !['brand', 'lang'].includes(path));
 for (const path of [...FORM, ...wanted.keys()]) if (!found.includes(path)) errors.push(`public/${path} is missing`);
 for (const path of found) {
