@@ -27,6 +27,7 @@ https://opensensor-intake.walkthru-earth.workers.dev/guest#thing=<uuid>&collecti
 ```
 
 - `notes` and `lang` can be left out. The CMS form opens this link, and an app can do the same.
+- The CMS form asks for the address and the notes only. It takes `thing` from the end of the address.
 - Encode each value with `encodeURIComponent`. A plain `+` would become a space.
 - The part after `#` is not sent to a server until the person presses the button.
 - Anyone can make such a link. So the page shows each value as text only, and the person sees all of it before sending.

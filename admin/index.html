@@ -45,6 +45,9 @@
     </style>
   </head>
   <body>
+    <!-- The browser makes this id a value of window. With it the CMS waits for form.js to start it, so there is no
+         form when that file is missing. -->
+    <template id="CMS_MANUAL_INIT"></template>
     <!-- Before the CMS, so that its translations come from this site. See docs/cms.md. -->
     <script src="locales.js"></script>
     <!-- Sveltia CMS 5.22.0, a local copy. To update it, see docs/cms.md. -->
@@ -52,5 +55,22 @@
       src="sveltia-cms.js"
       integrity="sha384-YhYpSXOWXb6vYKMb907JEND/ABN3cDI2G6JjfIVrnE12UTBBF8Mug4FyqV5THkou"
     ></script>
+    <!-- After the CMS. It names the file after the Thing, fills in the contact and starts the CMS. -->
+    <script src="form.js"></script>
+    <!-- The browser reads this after the scripts. form.js marks the page when it ran, so then this never shows. -->
+    <style>
+      #not-loaded {
+        padding: 24px;
+        font: 500 18px/1.6 Quicksand, sans-serif;
+        text-align: center;
+      }
+      html[data-started] #not-loaded {
+        display: none;
+      }
+    </style>
+    <div id="not-loaded">
+      <p>The form did not load. Load the page again.</p>
+      <p lang="ar" dir="rtl">النموذج محملش. حمل الصفحة تاني.</p>
+    </div>
   </body>
 </html>

@@ -6,7 +6,7 @@ import { join, relative, sep } from 'node:path';
 
 // These are ours, and a hash beside them proves nothing, since one pull request could change both. What protects
 // them, and the sign in address in config.yml, is CODEOWNERS and the check that refuses paths outside things/.
-const OWN = new Set(['SHA256SUMS', 'config.yml', 'index.html', 'locales.js',
+const OWN = new Set(['SHA256SUMS', 'config.yml', 'index.html', 'locales.js', 'form.js',
   'guest.html', 'guest.yml', 'guest.js', 'guest-entry.js', 'guest-start.js', 'guest-texts.js']);
 
 export const adminErrors = (folder) => copyErrors(folder, 'admin', OWN);

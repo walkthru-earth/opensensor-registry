@@ -90,19 +90,17 @@
 
   // Half an emoji cannot stand in an address, and encodeURIComponent throws on it. With the flag u this finds only a half.
   const tidy = (text) => String(text ?? '').replace(/\p{Surrogate}/gu, '\ufffd').trim();
-  const clean = ({ thing, collection, notes }) => ({ thing: tidy(thing).toLowerCase(), collection: tidy(collection), notes: tidy(notes) });
+  const clean = ({ collection, notes }) => ({ collection: tidy(collection), notes: tidy(notes) });
   // So that Back, or a new load, shows the form with the values in it.
   const keep = (values) => replaceState(history.state, '', `${FORM}?${query(values)}`);
-  const addressOf = (values) => `${SEND}#${query({ ...values, lang: known && window.guestTexts().lang })}`;
+  // The address ends in the UUID of the Thing, guest.yml has the rule. The Worker wants it as a value of its own too.
+  const thingOf = (collection) => /\/thing=([0-9a-f-]{36})\/collection\.json$/.exec(collection)?.[1];
+  const addressOf = (values) => `${SEND}#${query({ thing: thingOf(values.collection), ...values, lang: known && window.guestTexts().lang })}`;
 
-  // The CMS runs this on each Save, before its event.
+  // The CMS runs this on each Save, before its event. It finds no fault, it keeps the values for fail().
   let typed;
   const validate = ({ data }) => {
     typed = data;
-    const { thing, collection } = clean(data);
-    const uuid = /\/thing=([0-9a-f-]{36})\/collection\.json$/.exec(collection)?.[1];
-    if (uuid && thing.length === 36 && uuid !== thing) return { collection: window.guestTexts().other_thing };
-    return undefined;
   };
 
   // The CMS has closed the form and says that it is saved. So take its screen away and say what is true.

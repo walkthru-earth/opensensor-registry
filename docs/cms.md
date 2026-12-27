@@ -26,22 +26,20 @@ lets a person without an account be named as the contact.
 2. The first time, the CMS asks to make a copy (a fork) of the registry on your
    account. Accept it. If you decline, sign in stops [1].
 3. Open **Things** and create a new one.
-4. In the **Slug** panel on the side, type your Thing UUID. It is the
-   `thing=<uuid>` part of your store path and the `id` in your
-   `collection.json`. Upper case is saved as lower case.
-5. Fill the form.
-   - **Collection URL.** Starts with `https://` and ends in `/collection.json`.
+4. Fill the form.
+   - **Collection URL.** Starts with `https://` and ends in
+     `/thing=<uuid>/collection.json` with the UUID in lower case. The file gets its
+     name from it, so you type the UUID nowhere else.
      No `?`, `#` or `@`, so a signed URL is not accepted.
-   - **Public contact.** A GitHub username without `@`, or an email address such
-     as `owner@example.org`. It is public in the repository and its git history.
-     If you sign in with GitHub, give your own username, because the pull request
-     check compares it with the author. With an email address, only a maintainer
-     can change or remove the entry later.
+   - **Public contact.** Your GitHub username is filled in and can stay. The pull
+     request check compares it with the author. It is public in the repository and its
+     git history. You can type an email address such as `owner@example.org` in its
+     place. Then only a maintainer can change or remove the entry later.
    - **Notes.** Optional, at most 280 characters. Everyone can read it.
-6. Save. A saved draft stays in your fork and nobody sees it [1].
-7. Choose **Send for Review**. This opens the pull request [1]. If you chose
+5. Save. A saved draft stays in your fork and nobody sees it [1].
+6. Choose **Send for Review**. This opens the pull request [1]. If you chose
    **Later**, change the entry status to **In Review** when ready.
-8. The checks and a maintainer look at the pull request. To fix something, open
+7. The checks and a maintainer look at the pull request. To fix something, open
    the same entry, change it and save.
 
 The saved file looks like this. An empty notes field is left out.
@@ -57,7 +55,7 @@ or ask a maintainer. Delete is off in this page.
 ## Add a Thing without an account
 
 `admin/guest.html` is the same CMS with another config, for a person with no GitHub account.
-It asks for the Thing UUID, the Collection address and notes, and for no contact.
+It asks for the Collection address and notes, and for no contact.
 
 1. The start page has **Sign In with GitHub** and under it **Continue without an account**.
 2. The second one opens the form in the same tab. A line at the top says that nothing is sent yet.
@@ -97,7 +95,7 @@ Anyone can write such a link by hand, so the Worker page must check each value a
   the page. It never sees the real one, and nothing a guest types stays in the browser storage. The typed values are
   in the address of the page in the browser history after **Save**, for Back.
 - **Which address it takes.** The form takes only an address that ends in `/thing=<uuid>/collection.json`, in lower case and with the
-  UUID of the first field, since the Worker takes no other. `guest.yml` has the rule and `guest.js` compares the two.
+  UUID of the Thing, as the other form does. `guest.yml` has the rule. `guest.js` takes the UUID from the address and puts it in the link.
 - **When the next page does not open.** The CMS closes the form after **Save** and calls it saved. When the event did not come by
   then, `guest.js` says that nothing was sent, and shows a link to the next page and one back to the form, both with the values.
 - **Another language.** For a browser whose first language has no block in `guest-texts.js`, `guest.js` tells the CMS
@@ -197,7 +195,8 @@ The sign in message must then carry `refreshToken` next to `token` [8].
 
 ## Test by hand after setup
 
-None of this has been run. Use a second GitHub account that has no access to the
+None of this has been run with a second account. The first test with a real sign in is under
+[What was checked](#what-was-checked). Use a second GitHub account that has no access to the
 repository [3]. Use a private browser window.
 
 | Step | Expect |
@@ -206,14 +205,17 @@ repository [3]. Use a private browser window.
 | Choose it | A popup to GitHub. It asks for public repositories and profile access, **not** private repositories |
 | Approve | The popup closes and the CMS asks to fork |
 | Accept | A fork appears on the second account and a banner names it |
-| Create a Thing with a test UUID and Collection URL, then save | A branch starting `cms/` in the fork, no pull request yet |
+| Create a Thing | **Public contact** holds the username of the second account |
+| Type a test Collection URL, then save | A branch starting `cms/` in the fork, no pull request yet |
+| Open the draft again, change the notes and save | The same branch and the same file name |
 | Choose Send for Review | A pull request to `main` with one file `things/<uuid>.yaml`, and the checks start |
 | Read the file | Only `collection` and `contact`, plus `notes` if typed |
 | Sign in as maintainer and open the board | The entry, marked From a fork |
 | Close the pull request without merging | The entry returns to Draft for the contributor |
 | Come back after more than 8 hours and save again | Saving still works without a new sign in |
 
-Then check that a UUID with a missing character does not save. Last, revoke the
+Then check that these do not save, an address with a character missing in the UUID, the address of
+a Thing that is in the list, and a draft whose address is changed to another Thing. Last, revoke the
 test sign in under GitHub Settings, Applications.
 
 ## The local copy of the CMS
@@ -224,7 +226,7 @@ test sign in under GitHub Settings, Applications.
 | `chunks/` | Parts the CMS loads when needed, unchanged | Same package |
 | `locales/` | Translations of the CMS, unchanged. Only Arabic now | Same package |
 | `fonts/` | Source Sans 3, Noto Mono, Material Symbols Outlined, Latin only | SIL OFL 1.1, and Apache 2.0 for Material Symbols, one file beside each |
-| `SHA256SUMS` | SHA-256 of every file here except `index.html`, `config.yml`, `locales.js`, the `guest` files and itself | |
+| `SHA256SUMS` | SHA-256 of every file here except `index.html`, `config.yml`, `locales.js`, `form.js`, the `guest` files and itself | |
 
 - Package `https://registry.npmjs.org/@sveltia/cms/-/cms-5.22.0.tgz`
   SHA-256 `e0938b284c4940ecbbed0de2628c8b24de606f6e50bf86e4e30375a17cc5cc03`
@@ -268,6 +270,24 @@ mode after it.
 
 To check the copy, run `shasum -a 256 -c SHA256SUMS` inside `admin/`.
 
+### The file name and the contact
+
+Each entry has an address that ends in `/thing=<uuid>/collection.json`, the check asks for it. So nobody types the UUID.
+`admin/form.js` is our own small script. It uses the public interface of the CMS.
+
+| Part | What it does | Without it |
+| --- | --- | --- |
+| `thing_uuid` in `form.js` | Gives `config.yml` the UUID at the end of the address as the file name | The CMS makes the file name from the whole address |
+| `fillIn` in `form.js` | Puts `?contact=<username>` in the address of the form, and the CMS takes first values from there. It takes the place of a contact in a link. It reads only the username from the sign in that the CMS keeps in the browser storage | People type their username. The CMS has a tag for it, but only for hidden fields |
+| `isListed` in `form.js` | Refuses a new entry for a Thing that is in `index.json` of this site, whatever its address. It reads that file once for each page. When it cannot, the save goes on. After an entry is removed, the same Thing can be added again when the site is published and the page is loaded again | The CMS adds `-1` to the file name |
+| `validate` in `form.js` | Refuses an address of another Thing in a saved entry, since the CMS keeps the file name | It saves, and only the check of the pull request refuses it |
+| `CMS_MANUAL_INIT` in `index.html` | The CMS waits for `form.js` to start it, so there is no form when that file did not load. A static text in two languages says so | A wrong file name, as in the first row |
+| `unique` in `config.yml` | Refuses an address that is in the list of the CMS, for a draft or an entry that `index.json` does not have yet | The CMS adds `-1` to the file name |
+| `allow_incomplete_drafts: false` | A draft must have a good address too | A draft with no address gets a random file name |
+
+Two people can still send the same Thing at the same time. A draft that the CMS knows can come again with another address, and
+the CMS then adds `-1` to its name. The check of the pull request refuses each file name that is not a UUID, and says so.
+
 ### Languages
 
 The CMS has US English inside and takes every other language from
@@ -279,17 +299,17 @@ Every other request passes unchanged. The CMS sets `lang` and `dir` of the page 
 The buttons and messages of the CMS are formal Arabic, as its authors wrote them. Our own
 texts in `config.yml` are Egyptian Arabic. The labels and hints of the fields have a text for
 each language, in `label_localized` and `hint_localized`. The CMS has no such option for the
-hint of the slug and the messages of the patterns, so these hold both languages, English
-first. The name and the description of the collection are in English only. The CMS shows the
+messages of the patterns, so these hold both languages, English
+first. The messages of `form.js` are in that file, and the text for a form that did not load is in `index.html`. The name and the description of the collection are in English only. The CMS shows the
 description on one line and cuts the rest.
 
 Arabic letters are drawn in Cairo and all others in Quicksand. The CMS takes one font name, so
 `admin/index.html` gives both files the name Quicksand, Cairo first and with the range of
 [brand.md](brand.md). The browser loads Cairo only when a page shows an Arabic letter. In
-English that is the slug hint and the messages that hold both languages.
+English that is only for the messages that hold both languages.
 
 To add a language, run this from the repository root with the name of its file in the package.
-Then add the labels and hints of the fields to `config.yml` and `guest.yml`, add a block to `guest-texts.js`, and run the
+Then add the labels and hints of the fields to `config.yml` and `guest.yml`, add a block to `guest-texts.js` and to `form.js`, and run the
 headless check below with it. The `lang` of that block is the tag of `intake/public/lang/<tag>.json`, and a test fails when that file
 is not there, so add it first, see [languages.md](languages.md#add-a-language). `locales.js` needs no change.
 
@@ -365,7 +385,7 @@ for url in urls:
 open(path, 'w', encoding='utf-8', newline='').write(js)
 FONTS
 
-(cd admin && find . -type f ! -name .DS_Store ! -path ./index.html ! -path ./config.yml ! -path ./locales.js ! -name 'guest*' ! -path ./SHA256SUMS | sed 's|^\./||' | LC_ALL=C sort | xargs shasum -a 256 > SHA256SUMS)
+(cd admin && find . -type f ! -name .DS_Store ! -path ./index.html ! -path ./config.yml ! -path ./locales.js ! -path ./form.js ! -name 'guest*' ! -path ./SHA256SUMS | sed 's|^\./||' | LC_ALL=C sort | xargs shasum -a 256 > SHA256SUMS)
 
 sri=sha384-$(openssl dgst -sha384 -binary admin/sveltia-cms.js | openssl base64 -A)
 V=$V SRI=$sri python3 - <<'PIN'
@@ -435,8 +455,7 @@ with sync_playwright() as p:
         page.get_by_role('button').first.click()
         page.wait_for_timeout(1500)
         page.goto('http://127.0.0.1:8802/admin/#/collections/things/new')
-        if width == 1280:  # On a small screen this panel is closed.
-            page.get_by_role('textbox', name='Slug').fill('123e4567-e89b-12d3-a456-426614174000')
+        page.locator('.field[data-key-path="collection"] input').fill('https://data.example.org/thing=123e4567-e89b-12d3-a456-426614174000/collection.json')
         page.wait_for_timeout(1500)
         fonts = page.evaluate("[...document.fonts].filter(f => f.status === 'error').map(f => f.family)")
         page.goto('http://127.0.0.1:8802/admin/#/workflow')
@@ -540,7 +559,7 @@ test compares them.
 | Check | Result |
 | --- | --- |
 | `admin/config.yml` against the config schema in `@sveltia/cms` 5.22.0 | No errors |
-| The slug, URL, contact and notes patterns against good and bad samples | As expected |
+| The URL, contact and notes patterns against good and bad samples | As expected |
 | `admin/index.html` on a local server in a headless browser | Sign in screen shows. Every request went to the local server. The only console errors are the blocked calls |
 | Same, with a German browser | English screen, no outside request |
 | Same page and the form on the `test-repo` backend, 2026-12-27, in headless Chrome with an English and an `ar-EG` browser, at 1280 and 390 px | Arabic from right to left for `ar-EG`, with the file of this site. No outside request and no console error beside the blocked calls. Bad values show the messages. At 1280 px an entry saves in both |
@@ -552,7 +571,11 @@ test compares them.
 | The way of a guest in Firefox 162 at 1280 px, in English, Arabic and German | As in Chrome. Refused values and the message were not tried |
 | A guest request with the real Worker page, 2026-12-27, from an Android phone in Chrome | It opened pull request 39 as the bot, and its checks started by themselves. `Entries` refused it, since the example has no data file. It was closed without merging |
 | The merge of an entry of a guest, and the same way in Safari and with a screen reader | **Not tested** |
-| GitHub sign in, fork, pull request, review board, and the hosts used after sign in | **Not tested** |
+| `form.js` on the `test-repo` backend, 2026-12-27, headless Chrome at 1280 and 390 px in English and Arabic, with a made up username | The form shows the address, the contact and the notes. The file has only those. An address with no UUID, with upper case or with a character missing, and a Thing that is in the list do not save. Both entries of `things/` open and save, and so does a new one three times, with the same names. A changed UUID is refused |
+| `form.js` with the GitHub backend and a stand in for the GitHub API in the same browser, in English at 1280 px, with write access and with a fork | The username is in the contact. Each save commits one file `things/<uuid>.yaml` to one branch. Send for Review gives one pull request |
+| The same stand in, with write access, and a stand in for the sign in Worker | A sign in on the address of the form fills in the contact. A contact in a copied link, or of the person before, is replaced, and one typed by hand stays. In both languages and widths, a Thing in `index.json` with another address does not save, and the text for a form that did not load shows only without `form.js` |
+| The form before `form.js`, 2026-12-27, the owner with a real GitHub sign in on the live page in a desktop browser | The draft was saved, and Send for Review opened pull request 42 from a branch `cms/things/<uuid>` of this repository, first as a draft and then ready for review. Its one file held only the collection, contact and notes. The checks started by themselves. `Entries` refused it, since the example has no data file. It was closed without merging |
+| The form with `form.js` and a real sign in, the way through a fork, saving again after 8 hours, and the hosts used after sign in | **Not tested** |
 | Sign in popup and renewal with a made up token, 2026-12-26, in Chrome, with the code of [10] on a local server in the place of the sign in Worker | The popup hands its message back. The `POST` to `/auth` passes the policy and shows the error of the stand in. Without the origin in `connect-src` the browser blocks it |
 | A renewal that GitHub accepts, and the sign in Worker with a real account | **Not tested** |
 

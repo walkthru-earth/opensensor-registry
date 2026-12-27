@@ -27,7 +27,10 @@ theme:
     body: Quicksand
   border_radius: 16
 
-publish_mode: editorial_workflow
+# A draft must be complete too. Without this the CMS saves one with no address and gives its file a random name.
+publish_mode:
+  type: editorial_workflow
+  allow_incomplete_drafts: false
 
 # No AI panel. It would send the entry to an outside service.
 editor:
@@ -41,30 +44,24 @@ output:
   omit_empty_optional_fields: true
 
 # A browser set to Arabic gets the Arabic texts below. label_localized and hint_localized exist for fields only,
-# so the slug hint and the pattern messages hold both languages, a sentence for each. The description is English only,
+# so the pattern messages hold both languages, a sentence for each. The description is English only,
 # since the CMS cuts it after one line.
 collections:
   - name: things
     label: Things
     label_singular: Thing
     description: >-
-      Add your OpenSensor Thing. Type the Thing UUID in the Slug panel, fill the
-      form, save, then choose Send for Review.
+      Add your OpenSensor Thing. Fill the form, save, then choose Send for
+      Review.
     folder: things
     create: true
     delete: false
     extension: yaml
     format: yaml
-    # The file name is the Thing UUID. The contributor types it, it is not a field.
+    # The file name is the Thing UUID, from the end of the address. thing_uuid is in form.js.
     slug:
-      editable: [create]
-      hint: >-
-        Your Thing UUID. It is the thing= part of your store path and the id in
-        your collection.json.
-        ده الـ UUID بتاع الجهاز، وهتلاقيه بعد thing وعلامة = في عنوان التخزين، وفي id جوه collection.json.
-      pattern:
-        - '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
-        - Type a UUID, like 123e4567-e89b-12d3-a456-426614174000. اكتب UUID بنفس الشكل ده.
+      template: '{{fields.collection | thing_uuid}}'
+      editable: false
     summary: '{{slug}}'
     fields:
       - name: collection
@@ -74,30 +71,33 @@ collections:
         widget: string
         type: url
         maxlength: 1000
-        hint: The https:// address of your collection.json.
+        hint: The https:// address of your collection.json. It ends in thing=, your Thing UUID in lower case and /collection.json.
         hint_localized:
-          ar: اكتب عنوان ملف collection.json بتاع الجهاز. لازم يبدأ بـ https.
-        # Same rule as schema/entry.schema.json. Change both together.
+          ar: اكتب عنوان ملف collection.json بتاع الجهاز. لازم يبدأ بـ https، وفي آخره thing وعلامة = وكود الجهاز بحروف صغيرة وبعدهم اسم الملف.
+        # For a Thing in the list that the index of the site does not have yet, such as a draft. See form.js.
+        unique: true
+        # The rule of schema/entry.schema.json, and the end that every check asks for. The UUID of the Thing comes from it.
         pattern:
-          - '^https://[A-Za-z0-9.-]+(:[0-9]+)?/([^\s?#@\\<>"]+/)?collection\.json$'
-          - 'Use an https:// address that ends in /collection.json, with no ? # or @ in it. اكتب عنوان https آخره collection.json بعد علامة / ومن غير ? أو # أو @ فيه.'
+          - '^https://[A-Za-z0-9.-]+(:[0-9]+)?/([^\s?#@\\<>"]+/)?thing=[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/collection\.json$'
+          - 'Use an https:// address that ends in /thing=, the UUID in lower case and /collection.json, with no ? # or @ in it. اكتب عنوان https آخره thing وعلامة = وكود الجهاز بحروف صغيرة وبعدهم collection.json، ومن غير ? أو # أو @ فيه.'
       - name: contact
         label: Public contact (GitHub username or email)
         label_localized:
           ar: وسيلة تواصل علنية (اسم مستخدم GitHub أو إيميل)
         widget: string
         maxlength: 254
+        # form.js fills in the username.
         hint: >-
-          Public in the repository and its git history. Signed in with GitHub,
-          give your own username without the @, the pull request check compares
-          it with the author. With an email address, only a maintainer can change
-          or remove the entry later.
+          Your GitHub username is filled in and can stay. The pull request
+          check compares it with the author. You can type an email address in
+          its place, then only a maintainer can change or remove the entry
+          later. This is public in the repository and its git history.
         hint_localized:
           ar: >-
-            دي بتظهر للكل في المستودع وفي سجل git بتاعه. لو داخل بحساب GitHub، اكتب
-            اسم المستخدم بتاعك من غير @ قبله، لأن فحص الـ pull request بيقارنه بصاحب
-            الطلب. لو كتبت إيميل، مسؤولين السجل بس هما اللي يقدروا يعدلوا التسجيل أو
-            يشيلوه بعد كده.
+            اسم المستخدم بتاعك على GitHub مكتوب لوحده، وممكن تسيبه زي ما هو. فحص الـ
+            pull request بيقارنه بصاحب الطلب. ممكن تكتب إيميل مكانه، بس ساعتها مسؤولين
+            السجل بس هما اللي يقدروا يعدلوا التسجيل أو يشيلوه بعد كده. ده بيظهر للكل
+            في المستودع وفي سجل git بتاعه.
         # Emoji suggestions would be loaded from another host.
         use_emoji_autocomplete: false
         # Same rule as schema/entry.schema.json. Change both together.

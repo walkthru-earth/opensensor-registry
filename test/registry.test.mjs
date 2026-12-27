@@ -1363,14 +1363,22 @@ test('the form and the schema have the same patterns', { skip: !existsSync(join(
   assert.deepEqual(fields.map((f) => f.name), Object.keys(properties).filter((name) => name !== 'guest'));
   for (const field of fields) {
     const { pattern, maxLength } = properties[field.name];
-    if (pattern) assert.equal(new RegExp(field.pattern[0]).source, new RegExp(pattern).source, field.name);
+    // Each entry needs the address of a Thing folder, placeErrors asks for it. The schema leaves that to it, the form does not.
+    const rule = field.pattern[0].replace(/thing=(\[0-9a-f\]\{\d+\}-?){5}\//, '');
+    assert.equal(rule === field.pattern[0], field.name !== 'collection');
+    if (pattern) assert.equal(new RegExp(rule).source, new RegExp(pattern).source, field.name);
     if (field.maxlength) assert.equal(field.maxlength, maxLength, field.name);
   }
 });
 
 test('the page of the form may talk to GitHub and the sign in Worker of base_url, and to no other host', { skip: !existsSync(join(ROOT, 'admin')) }, () => {
   const { base_url: worker } = YAML.parse(readFileSync(join(ROOT, 'admin/config.yml'), 'utf8')).backend;
-  const [, allowed] = /connect-src ([^;"]*)/.exec(readFileSync(join(ROOT, 'admin/index.html'), 'utf8'));
+  const [, policy] = /http-equiv="Content-Security-Policy"\s+content="([^"]*)"/.exec(readFileSync(join(ROOT, 'admin/index.html'), 'utf8'));
+  // All of it, so each change of the policy is a change here too.
+  assert.deepEqual(policy.split('; '), ["default-src 'self'", "script-src 'self'", "style-src 'self' 'unsafe-inline'", "font-src 'self'",
+    "img-src 'self' blob: data: https://avatars.githubusercontent.com", 'media-src blob:', 'frame-src blob:', 'manifest-src blob:',
+    "connect-src 'self' blob: data: https://api.github.com https://sveltia-cms-auth.walkthru-earth.workers.dev", "object-src 'none'", "base-uri 'self'", "form-action 'none'"]);
+  const [, allowed] = /connect-src ([^;"]*)/.exec(policy);
   assert.deepEqual(allowed.trim().split(/\s+/).sort(), ["'self'", 'blob:', 'data:', 'https://api.github.com', new URL(worker).origin].sort());
 });
 
@@ -1413,7 +1421,7 @@ test('the CMS gets its translations from this site, and no other request changes
 
   // It must run before the CMS, so neither script may wait.
   const scripts = [...read('index.html').matchAll(/<script\s+([^>]*)>/g)].map(([, attributes]) => attributes);
-  assert.deepEqual(scripts.map((text) => /src="([^"]*)"/.exec(text)[1]), ['locales.js', 'sveltia-cms.js']);
+  assert.deepEqual(scripts.map((text) => /src="([^"]*)"/.exec(text)[1]), ['locales.js', 'sveltia-cms.js', 'form.js']);
   for (const text of scripts) assert.doesNotMatch(text, /async|defer|type=/);
 });
 
