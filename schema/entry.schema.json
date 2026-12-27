@@ -15,11 +15,6 @@
     },
     {
       "required": [
-        "contact_private"
-      ]
-    },
-    {
-      "required": [
         "guest"
       ]
     }
@@ -36,11 +31,6 @@
       "maxLength": 254,
       "pattern": "^(?:[A-Za-z0-9](?:-?[A-Za-z0-9]){0,38}|[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]+(?:\\.[A-Za-z0-9-]+)+)$",
       "description": "The point of contact for this entry, a GitHub username or an email address. It is public in this repository and its history. With an email address only a maintainer can change or remove the entry."
-    },
-    "contact_private": {
-      "type": "boolean",
-      "const": true,
-      "description": "Instead of contact, for an owner who registered without a GitHub account. The intake keeps the address and it is not in this repository. Only the intake bot or a maintainer may add such an entry."
     },
     "guest": {
       "type": "boolean",

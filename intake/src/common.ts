@@ -1,4 +1,4 @@
-// What both ways into the registry share, the old one in index.ts and the one for guests in guest.ts.
+// What index.ts and guest.ts share, the answers, the body, the client of a request and Turnstile.
 const MAX_BODY = 8192;
 
 export const reply = (status: number, body: unknown) => new Response(JSON.stringify(body), {
@@ -34,12 +34,12 @@ export const clientOf = (address: string | null) => {
   return groups.slice(6).flatMap((group) => [parseInt(group, 16) >> 8, parseInt(group, 16) & 255]).join('.');
 };
 
-// Each page has an action of its own, so a token of one page does not count for the other.
-export const isPerson = async (token: string, action: 'register' | 'guest', env: { TURNSTILE_SECRET: string; HOSTNAME: string }, fetcher: typeof fetch) => {
+// Only a token of the page guest.html counts, by the action and the host name it was made for.
+export const isPerson = async (token: string, env: { TURNSTILE_SECRET: string; HOSTNAME: string }, fetcher: typeof fetch) => {
   const answer = await fetcher('https://challenges.cloudflare.com/turnstile/v0/siteverify', {
     method: 'POST', headers: { 'content-type': 'application/json' }, signal: AbortSignal.timeout(10_000),
     body: JSON.stringify({ secret: env.TURNSTILE_SECRET, response: token }),
   });
   const result = await answer.json() as { success?: boolean; hostname?: string; action?: string };
-  return result.success === true && result.hostname === env.HOSTNAME && result.action === action;
+  return result.success === true && result.hostname === env.HOSTNAME && result.action === 'guest';
 };

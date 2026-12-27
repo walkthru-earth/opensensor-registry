@@ -7,9 +7,8 @@
 /intake/.wrangler/
 # ready.mjs writes it at each deploy, docs/languages.md.
 /intake/public/lang/index.json
-# A backup has private contacts and a key opens a service. Keep both outside of any repository, docs/intake.md.
+# A dump can have private data and a key opens a service. Keep both outside of any repository, docs/guest.md.
 *.sql
-!/intake/schema.sql
 *.sqlite
 *.sqlite3
 *.db

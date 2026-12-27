@@ -10,7 +10,6 @@ import { after, test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { checkThing, checkThings } from '../scripts/lib/collection.mjs';
 import { carry, lastRead, loadHistory } from '../scripts/lib/history.mjs';
-import { checkQueue } from '../scripts/lib/intake-check.mjs';
 import { readLanguages } from '../scripts/lib/languages.mjs';
 import { buildCatalog, buildIndex, indexText, renderPages } from '../scripts/lib/network.mjs';
 import { ROOT, loadSpec } from '../scripts/lib/spec.mjs';
@@ -603,15 +602,6 @@ test('the time that is left in a run is the limit of a store check', async (t) =
   assert.ok(given >= start + 100_000 && given < start + 110_000);
 });
 
-test('the check of a row of the intake stops at the Collection', async (t) => {
-  const queue = [{ thing: THING, version: 'v', collection: URL_OF_THING }];
-  let results;
-  const children = await watched(t, async () => { ({ results } = await checkQueue({ queue, spec, options: { fetcher: webFetcher({ root: storeWith() }), waitMs: 0 } })); });
-  // One word on the Collection, and nothing that says the store was good.
-  assert.deepEqual(results, [{ thing: THING, version: 'v', status: 'valid' }]);
-  assert.deepEqual(children, []);
-});
-
 test('the self test passes with the pinned validator and stops a run when it does not work', async () => {
   await selfTest(spec);
   const wrong = 'return { findings: [{ rule: "OST-ITM-001", severity: "error", path: "collection.json", message: "" }], counts: { data_files: 1 } };';
@@ -624,7 +614,7 @@ test('the self test passes with the pinned validator and stops a run when it doe
 // the real one.
 const repository = (code, before = '') => {
   const at = folder();
-  for (const path of ['scripts', 'schema', 'brand', 'intake/src', 'intake/public/lang', 'spec.json', 'package.json']) cpSync(join(ROOT, path), join(at, path), { recursive: true });
+  for (const path of ['scripts', 'schema', 'brand', 'intake/public/lang', 'spec.json', 'package.json']) cpSync(join(ROOT, path), join(at, path), { recursive: true });
   symlinkSync(join(ROOT, 'node_modules'), join(at, 'node_modules'));
   mkdirSync(join(at, '.cache/opensensor-validator'), { recursive: true });
   symlinkSync(join(ROOT, '.cache/stac-opensensor'), join(at, '.cache/stac-opensensor'));

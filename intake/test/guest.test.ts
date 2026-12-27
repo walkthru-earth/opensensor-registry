@@ -5,11 +5,10 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { inspect } from 'node:util';
 import { parseEntry } from '../../scripts/lib/entry.mjs';
-import { readSimpleEntry } from '../../scripts/lib/entry-reader.mjs';
-import { formList, readLanguages } from '../../scripts/lib/languages.mjs';
+import { listOf, readLanguages } from '../../scripts/lib/languages.mjs';
 import { pkcs8Of } from '../src/github.ts';
 import { checkGuest, entryText, GO_ON, LEFT_OVER, MAX_OPEN } from '../src/guest.ts';
-import { handle, type Env } from '../src/index.ts';
+import { handle } from '../src/index.ts';
 import * as rules from '../src/rules.ts';
 import { isPublic } from '../src/store.ts';
 import { openPage, settle } from './page.ts';
@@ -119,7 +118,7 @@ const fakeGitHub = () => {
 };
 
 const world = (t: any, { person = PERSON as any, store = () => Response.json(DOCUMENT) }: { person?: any; store?: (url: string, init: any) => any } = {}) => {
-  const { env, asked, limit } = setup();
+  const { env, limit } = setup();
   Object.assign(env, { REPOSITORY, GUEST_APP_CLIENT_ID: 'Iv-client', GUEST_APP_PRIVATE_KEY: PKCS1 });
   const github = fakeGitHub();
   const visited: string[] = [];
@@ -139,10 +138,10 @@ const world = (t: any, { person = PERSON as any, store = () => Response.json(DOC
     github.clock.now = now;
     const response = await handle(new Request(`https://${HOST}/v1/guest`, {
       method, headers: { origin, 'cf-connecting-ip': '192.0.2.1' }, ...(body instanceof ReadableStream ? { duplex: 'half' } : {}), ...(method === 'POST' ? { body: typeof body === 'string' || body instanceof ReadableStream ? body : JSON.stringify(body) } : {}),
-    }), env, from, now, undefined, () => github.clock.now);
+    }), env, from, () => github.clock.now);
     return [response.status, await response.json()] as [number, any];
   };
-  return { env: env as Env, asked, limit, github, visited, asks, log, send, fetcher };
+  return { env, limit, github, visited, asks, log, send, fetcher };
 };
 const urlOf = (number: number) => `https://github.com/${REPOSITORY}/pull/${number}`;
 
@@ -160,8 +159,8 @@ test('a guest gets one pull request with one new file, and its texts hold only t
   for (const text of [pull.title, pull.body, commit.message]) assert.doesNotMatch(text, /example\.org|roof|someone/);
   assert.equal(pull.body.split(THING).length, 2);
   assert.deepEqual(w.visited, [good.collection]);
-  // No database, and Turnstile gets only its own two values.
-  assert.deepEqual([w.asked.length, w.asks, w.limit.keys], [0, [{ secret: w.env.TURNSTILE_SECRET, response: good.token }], ['192.0.2.1']]);
+  // Turnstile gets only its own two values.
+  assert.deepEqual([w.asks, w.limit.keys], [[{ secret: w.env.TURNSTILE_SECRET, response: good.token }], ['192.0.2.1']]);
 });
 
 test('both forms of a key sign in, and another text does not', async (t) => {
@@ -184,14 +183,12 @@ test('both forms of a key sign in, and another text does not', async (t) => {
   }
 });
 
-test('without one of the settings the answer is 503 and nothing else is asked, and the old way still works', async (t) => {
+test('without one of the settings the answer is 503 and nothing else is asked', async (t) => {
   for (const name of ['REPOSITORY', 'REPOSITORY_ID', 'GUEST_APP_CLIENT_ID', 'GUEST_APP_PRIVATE_KEY'] as const) {
     for (const value of [undefined, '']) {
       const w = world(t);
       (w.env as any)[name] = value;
       assert.deepEqual([await w.send(), w.asks.length, w.github.calls.length, w.visited.length], [[503, { error: 'closed' }], 0, 0, 0]);
-      const old = await handle(new Request(`https://${HOST}/v1/registrations/${THING}`), w.env, w.fetcher, NOW);
-      assert.equal(old.status, 404);
     }
   }
 });
@@ -205,9 +202,11 @@ test('the limit, the origin, the shape and Turnstile come before GitHub and the 
   for (const origin of ['https://evil.example', 'null', '', `http://${HOST}`]) assert.deepEqual(await w.send('{', { origin }), [403, { error: 'origin' }]);
   assert.deepEqual(await w.send('{'), [400, { error: 'input', fields: ['body'] }]);
   assert.deepEqual(await w.send(`${JSON.stringify(good)}${' '.repeat(9000)}`), [400, { error: 'input', fields: ['body'] }]);
+  // The length alone is enough to stop it, before the body is read.
+  const large = { method: 'POST', url: `https://${HOST}/v1/guest`, headers: new Headers({ origin: `https://${HOST}`, 'content-length': '8193' }), get body() { return assert.fail('read'); } };
+  assert.equal((await handle(large as any, w.env, w.fetcher, () => NOW)).status, 400);
   for (const method of ['GET', 'DELETE', 'PUT']) assert.equal((await w.send(good, { method }))[0], 404);
   silent();
-  // A token of the old form does not count here, and one of this page not there.
   for (const person of [{ success: false }, { ...PERSON, success: 'true' }, { ...PERSON, hostname: 'evil.example' }, { ...PERSON, action: 'register' }, {}]) {
     const v = world(t, { person });
     assert.deepEqual([await v.send(), v.github.calls.length, v.visited.length], [[403, { error: 'challenge' }], 0, 0]);
@@ -260,7 +259,6 @@ test('an emoji of a family, Persian and a mark of the direction go through the w
     assert.equal((await w.send({ ...good, notes }))[0], 201);
     const text = w.github.filesOf(branch(THING))[file(THING)];
     assert.deepEqual(parseEntry(text), { entry: { collection: good.collection, guest: true, notes }, errors: [] });
-    assert.deepEqual(readSimpleEntry(text), { collection: good.collection, notes, hidden: false });
     const page = await open({ ...VALUES, notes });
     assert.deepEqual([page.at('notes').textContent, page.at('notes').name, page.at('send').hidden], [notes, 'bdi', false]);
   }
@@ -304,7 +302,7 @@ test('a Thing on main, one with an open pull request and a full queue open nothi
   const pending = world(t);
   pending.github.open(branch(THING));
   assert.deepEqual(await pending.send(), [409, { error: 'pending', pull_url: urlOf(1) }]);
-  // One of the old way counts too.
+  // A branch that starts with intake/ counts too.
   const old = world(t);
   old.github.open(`intake/add-${THING}`);
   assert.deepEqual(await old.send(), [409, { error: 'pending', pull_url: urlOf(1) }]);
@@ -628,10 +626,11 @@ test('each failure of GitHub gives the same answer, and no key, token or text re
   }
 });
 
-test('wrangler.toml has the settings, no key, and one repository in both places', () => {
+test('wrangler.toml has the settings and no key', () => {
   const toml = read('../wrangler.toml');
   const value = (name: string) => new RegExp(`^${name} = "([^"]*)"$`, 'm').exec(toml)?.[1];
-  assert.equal(value('REPOSITORY'), value('WORKFLOW_REF')!.split('/.github/')[0]);
+  assert.equal(value('REPOSITORY'), 'walkthru-earth/opensensor-registry');
+  assert.match(value('REPOSITORY_ID')!, /^\d+$/);
   assert.match(value('GUEST_APP_CLIENT_ID')!, /^[\w.-]*$/);
   assert.doesNotMatch(toml, /PRIVATE KEY-|^GUEST_APP_PRIVATE_KEY/m);
 });
@@ -639,11 +638,11 @@ test('wrangler.toml has the settings, no key, and one repository in both places'
 // The page.
 const languages = readLanguages();
 const [en, ar] = ['en', 'ar-EG'].map((tag) => languages.find((l: any) => l.tag === tag)) as any[];
-const FILES = { '/lang/index.json': JSON.stringify(formList(languages)), '/lang/ar-EG.json': read('../public/lang/ar-EG.json') };
+const FILES = { '/lang/index.json': JSON.stringify(listOf(languages)), '/lang/ar-EG.json': read('../public/lang/ar-EG.json') };
 const hashOf = (values: Record<string, string>) => `#${Object.entries(values).map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join('&')}`;
 const VALUES = { thing: THING, collection: good.collection, notes: 'On the roof' };
 const open = async (values: Record<string, string>, more: object = {}) => {
-  const page = openPage({ page: 'guest', hash: hashOf(values), files: FILES, ...more });
+  const page = openPage({ hash: hashOf(values), files: FILES, ...more });
   await settle();
   return page;
 };
@@ -725,6 +724,23 @@ test('the page is in the language of the link, with each answer in both language
   assert.deepEqual([page.sent.length, page.at('message').textContent, page.widgets.at(-1).language], [0, ar.guest.wrong_token, 'ar-eg']);
 });
 
+test('Send before the answer of Turnstile says to tick the box or to wait, in both languages, and sends nothing', async () => {
+  for (const [lang, words] of [['en', ['shows a box, tick it', 'wait a moment', 'send again']], ['ar', ['مربع، علم عليه', 'استنى لحظة', 'ابعت تاني']]] as [string, string[]][]) {
+    const page = await open({ ...VALUES, lang });
+    await press(page);
+    for (const word of words) assert.ok(page.at('message').textContent.includes(word), word);
+    assert.deepEqual([page.sent.length, page.at('message').attributes.lang, page.at('send').disabled], [0, undefined, false]);
+    // An answer that ran out counts as none.
+    page.widgets.at(-1).callback('token');
+    page.widgets.at(-1)['expired-callback']();
+    await press(page);
+    assert.equal(page.sent.length, 0);
+    page.widgets.at(-1).callback('token');
+    await press(page);
+    assert.equal(page.sent.length, 1);
+  }
+});
+
 test('a long address with many emoji is shown in full, as it is sent', async () => {
   const collection = good.collection.replace('net', '\u{1f6f0}'.repeat(850));
   assert.ok(checkGuest({ ...good, collection }).ok && collection.length > 1700);
@@ -739,7 +755,7 @@ test('the page says what is public, the licence and where to ask for a removal, 
   const html = read('../public/guest.html');
   // The removal is outside of the form, which goes away after sending.
   assert.ok(html.indexOf('</form>') < html.indexOf('guest.removal_text'));
-  assert.doesNotMatch(html, /type="checkbox"|data-version|consent\./);
+  assert.doesNotMatch(html, /<input|<textarea/);
   for (const [lang, l] of [['en', en], ['ar', ar]] as [string, any][]) {
     const page = await open({ ...VALUES, lang }, { api: () => Response.json({ pull_url: urlOf(3) }, { status: 201 }) });
     const link = (slot: string) => page.root.all.find((e) => e.dataset.slot === slot)!;
@@ -766,7 +782,6 @@ test('the page keeps the strict policy, stores nothing and never writes HTML', (
   assert.doesNotMatch(page, /<script(?![^>]*\ssrc=)|\son[a-z]+=|\sstyle=/i);
   assert.deepEqual([...new Set([...page.matchAll(/(?:src|href)="https:\/\/([^/"]+)/g)].map((m) => m[1]))].sort(), ['challenges.cloudflare.com', 'creativecommons.org', 'github.com']);
   assert.doesNotMatch(script, /localStorage|sessionStorage|indexedDB|cookie|innerHTML|outerHTML|insertAdjacent|document\.write|DOMParser|console\./);
-  const key = (text: string) => /data-sitekey="([^"]+)"/.exec(text)![1];
-  assert.equal(key(page), key(read('../public/index.html')));
+  assert.match(page, /data-sitekey="0x[\w-]+"/);
   for (const id of ['thing', 'collection']) assert.match(page, new RegExp(`<code id="${id}" dir="ltr">`));
 });

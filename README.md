@@ -26,15 +26,14 @@ notes: Optional short text for the reviewers
 request for you, see [docs/cms.md](docs/cms.md). The network page links to it once
 its sign in is set up.
 
-**With the intake form, without GitHub.** It is in English and Egyptian Arabic.
-It asks only for an email address, and keeps it private. A daily job turns it into a pull
-request, see [docs/intake.md](docs/intake.md).
+**With the form, without a GitHub account.** The same page has a way without an account, in English and
+Egyptian Arabic. It asks for no contact. A bot opens the pull request at once, see
+[docs/guest.md](docs/guest.md).
 
 | Field | Required | Meaning |
 | --- | --- | --- |
 | `collection` | Yes | The https address of the `collection.json`. No user, `?` or `#`, so a signed URL cannot slip in |
-| `contact` | Yes, or one of the next two | The person who answers for the entry, as a GitHub username or an email address. **It is public**, here and in the git history |
-| `contact_private` | Instead of `contact` | Always `true`. For someone without a GitHub account. The address is not in this repository. The intake writes it, see below |
+| `contact` | Yes, or `guest` | The person who answers for the entry, as a GitHub username or an email address. **It is public**, here and in the git history |
 | `guest` | Instead of `contact` | Always `true`. No contact was given. The Worker writes it for a person with no GitHub account, see [docs/guest.md](docs/guest.md) |
 | `notes` | No | At most 280 characters, no email address |
 
@@ -58,23 +57,20 @@ The check compares the author of a pull request with the contact.
 | Add an entry with an email address | Anyone. A maintainer asks when in doubt |
 | Change or remove an entry with a GitHub username | The contact on `main` |
 | Change or remove an entry with an email address | Maintainers |
-| Add an entry with `contact_private` | The bot of the intake |
-| Remove an entry with `contact_private` | The bot of the intake, not in a pull request that also adds one |
-| Change an entry with `contact_private`, or make a contact private | Maintainers |
-| Add an entry with `guest` | The bot of the intake |
+| Add an entry with `guest` | The bot of this registry |
 | Change or remove an entry with `guest`, or take the contact out of an entry | Maintainers |
 | Any of these | Maintainers, the owner and members of the organization as GitHub reports them in `author_association` |
 
-[The intake](docs/intake.md) opens pull requests for people without a GitHub account.
+The bot opens the pull requests for people without a GitHub account, see [docs/guest.md](docs/guest.md).
 
-- The repository variable `INTAKE_BOT_LOGIN` names its bot. It must be the login of a
-  GitHub App made for the intake alone, as in `name[bot]`. The check stops with an error
-  for `github-actions[bot]`, since every workflow here would then count as the intake.
-- While the variable is not set, only maintainers can add or remove an entry with
-  `contact_private`, and only they can add one with `guest`. Any other bot is treated like a person. Then a maintainer has to open
-  such a pull request, since an approval does not change its author.
-- The bot counts only for a branch of this repository. It cannot change an entry in one
-  pull request. It could remove one and add it again in two, and a person reviews each.
+- The repository variable `INTAKE_BOT_LOGIN` names it. It must be the login of a
+  GitHub App made for this registry alone, as in `name[bot]`. The check stops with an error
+  for `github-actions[bot]`, since every workflow here would then count as the bot.
+- While the variable is not set, only maintainers can add an entry with `guest`. Any other bot is
+  treated like a person. Then a maintainer has to open such a pull request, since an approval does
+  not change its author.
+- The bot counts only for a branch of this repository. It can add an entry with `guest` and nothing
+  else. It cannot change or remove an entry.
 
 The check looks at who **opened** a pull request and not at who pushed to it. Anyone with
 write access can push to the branch of the bot. So what protects these rules is the review
@@ -126,7 +122,6 @@ That limit is ours, so it never marks a Thing.
   Among Things last read at the same time the order is another one in each run.
 - In a pull request an entry that was not read in time is `unread` and fails the check. Run the
   check again, or change fewer entries in one pull request.
-- A registration of the intake that was not read in time waits for the next run.
 
 Steps 4 and 5 run the scripts of stac-opensensor and its locked
 stac-node-validator, at the commit in [spec.json](spec.json). Only the schemas of that
@@ -293,15 +288,13 @@ The 30 days and the order follow the same line.
   take longer than the 60 seconds keeps its mark also when it was mended. The age of a store is no
   reason for that.
 
-In a pull request and in the intake.
+In a pull request.
 
 - An entry is `unchecked` and fails when the end of the run came before a data file of its store
   was read, or when the check could not start. Run the check again, or change fewer entries in
   one pull request.
 - A store that was checked in part passes with its warning, such as a large one, one without a
   listing or a new one with no data.
-- The intake looks at the Collection only. Its `valid` says nothing about the store, and the pull
-  request it opens gets the check of the store.
 
 Run the same check yourself with Node.js 22 or newer and git.
 
@@ -388,11 +381,10 @@ them. Their check is the one above. CI does not run rashid.
 | npm registry | The packages of the scripts. Each run installs them with `npm ci` from the lock file | Runs stop until the packages come from somewhere else. The lock files name each one by hash |
 | Object stores | The data and the Collections. Each owner picks theirs. The store of Walkthru.Earth is on [Source Cooperative](https://source.coop) | The Things in that store become `unreachable` and the others stay. For the store of Walkthru.Earth, move the files, change the repository variables and the `collection` address of its entries. Another store also needs its own sign in step in `daily.yml` |
 | One Cloudflare Worker, free tier | Only the sign in of the form in `admin/` | The form stops. A pull request by hand still works, and so does the daily job |
-| One more Cloudflare Worker with D1 and Turnstile, free tier | The form for people who do not use GitHub, [docs/intake.md](docs/intake.md), and the page for guests, [docs/guest.md](docs/guest.md) | New registrations stop, and the contacts are lost unless they were exported. Listed Things stay, and everything else works |
+| One more Cloudflare Worker with Turnstile, free tier | The page that sends a Thing without a GitHub account, [docs/guest.md](docs/guest.md) | Nobody can send a Thing without an account. Listed Things stay, and everything else works |
 | Portolan browser, `browser.portolan-sdi.org` | Nothing the registry needs. The network page only links to it, so that people can explore the Catalog | The link leads nowhere. Take it out of `scripts/lib/network.mjs` |
 
-The only database is the queue of the intake Worker. It holds the private contacts and
-nothing the network pages need. They load nothing from another
+There is no database. The network pages load nothing from another
 host, and the STAC schemas the check needs are in `schema/vendor/`.
 
 ## Set up the repository, once
@@ -509,8 +501,8 @@ R=walkthru-earth/opensensor-registry
    they link to [CONTRIBUTING.md](CONTRIBUTING.md). `FORM_GUEST` is the switch of the form without an
    account, see [docs/cms.md](docs/cms.md#add-a-thing-without-an-account).
 10. The store Catalogs if you want them, see [docs/store-catalogs.md](docs/store-catalogs.md).
-11. The intake form if you want it, with its own two environments, App and variables, see
-    [Owner setup](docs/intake.md#owner-setup-once), and then the page for guests, see [docs/guest.md](docs/guest.md#owner-setup).
+11. The way without a GitHub account if you want it, with its own App and Worker, see
+    [Owner setup](docs/guest.md#owner-setup).
 
 In a public repository GitHub turns scheduled workflows off after 60 days with no
 repository activity [6]. Open **Actions**, choose **Daily** and click **Enable

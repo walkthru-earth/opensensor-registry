@@ -1,4 +1,4 @@
-// The real pages, index.html with form.js and guest.html with guest.js, with the few parts of a browser that they need. No package and no network.
+// The real page, guest.html with guest.js, with the few parts of a browser that it needs. No package and no network.
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 
@@ -22,7 +22,6 @@ export class Element {
   parent?: Element;
   on: Record<string, any> = {};
   value = '';
-  checked = false;
   disabled = false;
   hidden: boolean;
   dataset: Record<string, string>;
@@ -57,7 +56,6 @@ export class Element {
   scrollIntoView() {}
   focused = 0;
   focus() { this.focused += 1; }
-  checkValidity() { return this.value.includes('@'); }
 }
 for (const name of ['lang', 'dir', 'href']) {
   Object.defineProperty(Element.prototype, name, {
@@ -84,11 +82,11 @@ const parse = (html: string) => {
 export const settle = async () => { for (let i = 0; i < 5; i += 1) await new Promise((done) => { setImmediate(done); }); };
 
 // `files` gives the answer for a path, as JSON text, a promise of it or a function. Each other path is not found. `api` answers the Worker.
-export const openPage = ({ page = 'index', hash = '', languages = ['en'], files = {}, api = () => ({}) }:
-  { page?: 'index' | 'guest'; hash?: string; languages?: string[]; files?: Record<string, any>; api?: (options: any) => object } = {}) => {
-  const root = parse(read(`../public/${page}.html`));
+export const openPage = ({ hash = '', languages = ['en'], files = {}, api = () => ({}) }:
+  { hash?: string; languages?: string[]; files?: Record<string, any>; api?: (options: any) => object } = {}) => {
+  const root = parse(read('../public/guest.html'));
   const at = (id: string): any => root.all.find((e) => e.attributes.id === id);
-  // Every address the page asked for or put in the address bar.
+  // Every address the page asked for.
   const addresses: string[] = [];
   const sent: any[] = [];
   const widgets: any[] = [];
@@ -108,14 +106,13 @@ export const openPage = ({ page = 'index', hash = '', languages = ['en'], files 
     addEventListener: (name: string, run: () => void) => { if (name === 'load') loads.push(run); else events[name] = run; },
     turnstile: { render: (_: string, options: any) => widgets.push(options) - 1, remove: (id: unknown) => { removed.push(id); }, reset: () => {} },
   };
-  runInNewContext(read(`../public/${page === 'index' ? 'form' : page}.js`), {
+  runInNewContext(read('../public/guest.js'), {
     document: {
       documentElement: html, getElementById: at, createElement: (name: string) => new Element(name),
-      querySelector: () => root.all.find((e) => e.dataset.slot === 'path'),
-      querySelectorAll: (what: string) => root.all.filter((e) => (what === 'button' ? e.name === 'button' : 'data-text' in e.attributes)),
+      querySelectorAll: () => root.all.filter((e) => 'data-text' in e.attributes),
     },
-    location: { hash, pathname: '/', reload: () => { reloads.push(hash); } }, history: { replaceState: (_: unknown, __: unknown, path: string) => { addresses.push(path); } },
-    navigator: { languages }, window, URL, URLSearchParams, TextEncoder, crypto, btoa, AbortSignal: { timeout },
+    location: { hash, pathname: '/guest', reload: () => { reloads.push(hash); } },
+    navigator: { languages }, window, URL, URLSearchParams, TextEncoder, AbortSignal: { timeout },
     fetch: async (path: string, options: any) => {
       addresses.push(path);
       if (path.startsWith('/v1/')) { sent.push(options); const answer = api(options); return answer instanceof Response ? answer : Response.json(answer); }
