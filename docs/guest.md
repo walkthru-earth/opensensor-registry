@@ -211,7 +211,8 @@ You need the owner of the GitHub organization and access to Cloudflare on the fr
 - [ ] 5. **The settings in `wrangler.toml`.** All of them are public.
   - `HOSTNAME`, the host name of the Worker without `https://`. We use its `workers.dev` address, so no zone at Cloudflare is
     needed. For a host name of your own the zone must be at Cloudflare. Then set `workers_dev = false`, so that the page has one address,
-    and add this line below it [13]. Change the address in `admin/guest.js` too.
+    and add this line below it [13]. Change the address in `admin/guest.js` too, and in
+    the link and the commands of this page.
 
     ```toml
     routes = [{ pattern = "<host name>", custom_domain = true }]
