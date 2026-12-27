@@ -65,7 +65,7 @@ const [MAX_LINES, MAX_TEXT] = [20, 400];
 // still have been read. OST-CRL-008 with no path or with a folder is about more names than the validator looks at, and none
 // of these is a newest file that it found.
 // OST-NAM-004 names files that start after the check. They are the newest ones by their names and were left out, so it counts
-// also with a listing.
+// also with a listing. It can also name a folder that has only Catalogs left, when the validator could not tell that.
 // With listed false a full listing does not have the document. For a Catalog of the host that is a dead link, and the listing
 // has led to the files without it. tried has the documents of the host whose own read failed. OST-CRL-008 can also name the
 // first of many links that nobody looked at, and there may be File Items among those, so that one counts. A File Item
@@ -127,7 +127,7 @@ const pairsOf = (findings, counts) => {
 };
 
 // A report of the validator in a few entries, one for each rule and writer, with how often and the first place.
-// The report leaves findings out above 1000 of one rule and kind of document, and those count for the entry of that writer.
+// The report leaves findings out above a limit for each rule and kind of document, and those count for the entry of that writer.
 // Its kind board is also the one of a finding that is about no document, so such a rule can have no entry of the board.
 export const summaryOf = ({ findings, findings_left_out: more = {}, counts, listing }, RULES, thumbnail) => {
   // A full listing with no data file, or only with some that start after the check. Then only a Catalog of the host names a
@@ -135,11 +135,16 @@ export const summaryOf = ({ findings, findings_left_out: more = {}, counts, list
   // Some stores answer 403 for one that its owner deleted, which is no failed read of a document of the board. All other
   // rules stay with the board, such as those on a wrong name or on a File Item that came after the listing.
   const isEmpty = listing === true && findings.some(({ rule }) => rule === 'OST-CRL-009');
-  const writerIn = ({ rule, path }) => (isEmpty && ['OST-CRL-001', 'OST-CRL-008'].includes(rule) && path.includes('/day=') ? 'host' : writerOf(path, thumbnail));
+  // The same for a File Item that starts after the check and that the listing does not have. Only a Catalog left over by the
+  // host names it, and the check would not read it if it was there.
+  const ahead = findings.filter(({ rule }) => rule === 'OST-NAM-004').map(({ path }) => path.replace(/\.parquet$/, ''));
+  const isLeftover = ({ path, listed }) => listed === false && ahead.some((start) => path.startsWith(start));
+  const writerIn = (f) => (['OST-CRL-001', 'OST-CRL-008'].includes(f.rule) && f.path.includes('/day=') && (isEmpty || isLeftover(f)) ? 'host' : writerOf(f.path, thumbnail));
   const tried = triedOf(findings);
   const rules = new Map();
-  for (const { rule, severity, path, message } of findings) {
-    const writer = writerIn({ rule, path });
+  for (const finding of findings) {
+    const { rule, severity, path, message } = finding;
+    const writer = writerIn(finding);
     const key = `${rule} ${writer}`;
     const known = rules.get(key);
     if (known) known.count += 1;

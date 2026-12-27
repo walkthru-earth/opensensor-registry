@@ -451,6 +451,9 @@ test('one rule about documents of two writers gives two lines, and what a report
   const findings = Array.from({ length: 1000 }, (_, n) => finding('OST-LNK-002', { path: `${n}` }));
   const { rules: [rule, ...others] } = summaryOf({ findings, findings_left_out: { 'OST-LNK-002': { board: 3321 } }, counts: { data_files: 1 } }, real.RULES);
   assert.deepEqual([rule.count, rule.path, others], [4321, '0', []]);
+  // The report can hold more than 1000, and the number of those that are left out is taken as it is.
+  const more = summaryOf({ findings: [...findings, ...findings], findings_left_out: { 'OST-LNK-002': { board: 7 } }, counts: { data_files: 1 } }, real.RULES);
+  assert.deepEqual(more.rules.map((r) => r.count), [2007]);
   // Each kind counts for its own writer. A finding with no document has the kind board there.
   const kinds = { 'OST-DOC-001': { host: 5, board: 7 }, 'OST-CRL-001': { board: 9 } };
   const { rules } = summaryOf({ findings: [finding('OST-DOC-001', { path: `${ITEM}.json` }), finding('OST-DOC-001', { path: `${YEAR}/catalog.json` }), finding('OST-CRL-001', { path: '' })],
@@ -997,6 +1000,47 @@ test('files that start after the check never make a store look checked in full, 
     const ended = await run(3, some);
     assert.deepEqual([ended.status, ended.store_mark, ended.store_checked], ['valid', null, day(1)], `${listing}`);
   }
+});
+
+test('a Catalog left over in a folder after the check is checked, and neither it nor its dead links set or keep a mark', async () => {
+  const now = '2026-11-25T00:00:00Z';
+  const emptied = (at) => {
+    rmSync(join(at, `${AGE[0]}/day=20`), { recursive: true });
+    const { properties } = JSON.parse(readFileSync(join(at, `${fileOf(AGE[1], 1)}.json`), 'utf8'));
+    edit(join(at, 'collection.json'), (d) => { d.updated = properties.end_datetime; });
+  };
+  const unlinked = (at) => { emptied(at); edit(join(at, AGE[0], 'catalog.json'), (d) => { d.links = d.links.filter((l) => l.rel !== 'item'); }); };
+  // More links than the validator reads, so one more rule names the first of the others.
+  const counts = [25, 2, 2];
+  const broken = await checked({ root: manyMonths(counts, both(emptied, damage(fileOf(AGE[1], 1)))), now });
+  for (const [what, change, web, rules, complete] of [
+    ['no links', unlinked, {}, [], true],
+    ['dead links', emptied, {}, ['OST-LNK-001'], true],
+    ['links that cannot be read', emptied, { missing: 403 }, ['OST-CRL-001', 'OST-CRL-008', 'OST-NAM-004'], false],
+    ['no listing', emptied, { listing: false }, ['OST-NAM-004'], false],
+  ]) {
+    const good = await checked({ root: manyMonths(counts, change), now, ...web });
+    assert.deepEqual([good.status, good.errors, ids(good.warnings), good.complete, good.settled], ['valid', [], rules, complete, true], what);
+    const { run } = series();
+    assert.equal((await run(0, broken)).status, 'invalid', what);
+    const thing = await run(1, good);
+    assert.deepEqual([thing.status, thing.store_mark], ['valid', null], what);
+  }
+  // With no other file, only a listing that shows the folder empty ends a mark.
+  const alone = async (web) => { const { status, settled } = await checked({ root: manyMonths([2], (at) => rmSync(join(at, `${AGE[0]}/day=20`), { recursive: true })), now, ...web }); return [status, settled]; };
+  assert.deepEqual([await alone({}), await alone({ missing: 403 }), await alone({ listing: false })], [['valid', true], ['valid', false], ['valid', false]]);
+});
+
+test('only a File Item that a listing does not have and that starts after the check is one of a left over Catalog', () => {
+  const read = (named, path, more = { listed: false }) => {
+    const { rules, settled } = summaryOf({ findings: [finding('OST-CRL-001', { path, ...more }), finding('OST-NAM-004', { severity: 'warning', path: named })], counts: { items: 1, data_files: 1 }, listing: true }, real.RULES);
+    return [rules[0].writer, settled];
+  };
+  for (const named of ['year=2026/', `${MONTH}/`, `${MONTH}/day=23/`, `${ITEM}.parquet`]) assert.deepEqual(read(named, `${ITEM}.json`), ['host', true], named);
+  assert.deepEqual(read(`${MONTH}/`, `${ITEM}.json`, {}), ['board', false]);
+  assert.deepEqual(read('year=2027/', `${ITEM}.json`), ['board', false]);
+  assert.deepEqual(read(`${MONTH}/day=24/`, `${ITEM}.json`), ['board', false]);
+  assert.deepEqual(read(`${MONTH}/`, 'README.md'), ['board', false]);
 });
 
 test('a dead link of the host to a Catalog leaves a listed store checked in full, and any other failed read does not', async () => {
