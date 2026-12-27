@@ -33,8 +33,9 @@ request, see [docs/intake.md](docs/intake.md).
 | Field | Required | Meaning |
 | --- | --- | --- |
 | `collection` | Yes | The https address of the `collection.json`. No user, `?` or `#`, so a signed URL cannot slip in |
-| `contact` | Yes, or `contact_private` | The person who answers for the entry, as a GitHub username or an email address. **It is public**, here and in the git history |
+| `contact` | Yes, or one of the next two | The person who answers for the entry, as a GitHub username or an email address. **It is public**, here and in the git history |
 | `contact_private` | Instead of `contact` | Always `true`. For someone without a GitHub account. The address is not in this repository. The intake writes it, see below |
+| `guest` | Instead of `contact` | Always `true`. No contact was given. The Worker writes it for a person with no GitHub account, see [docs/guest.md](docs/guest.md) |
 | `notes` | No | At most 280 characters, no email address |
 
 An entry only points. The title, the place, the columns and the dates are read
@@ -60,6 +61,8 @@ The check compares the author of a pull request with the contact.
 | Add an entry with `contact_private` | The bot of the intake |
 | Remove an entry with `contact_private` | The bot of the intake, not in a pull request that also adds one |
 | Change an entry with `contact_private`, or make a contact private | Maintainers |
+| Add an entry with `guest` | The bot of the intake |
+| Change or remove an entry with `guest`, or take the contact out of an entry | Maintainers |
 | Any of these | Maintainers, the owner and members of the organization as GitHub reports them in `author_association` |
 
 [The intake](docs/intake.md) opens pull requests for people without a GitHub account.
@@ -68,7 +71,7 @@ The check compares the author of a pull request with the contact.
   GitHub App made for the intake alone, as in `name[bot]`. The check stops with an error
   for `github-actions[bot]`, since every workflow here would then count as the intake.
 - While the variable is not set, only maintainers can add or remove an entry with
-  `contact_private`. Any other bot is treated like a person. Then a maintainer has to open
+  `contact_private`, and only they can add one with `guest`. Any other bot is treated like a person. Then a maintainer has to open
   such a pull request, since an approval does not change its author.
 - The bot counts only for a branch of this repository. It cannot change an entry in one
   pull request. It could remove one and add it again in two, and a person reviews each.
@@ -385,7 +388,7 @@ them. Their check is the one above. CI does not run rashid.
 | npm registry | The packages of the scripts. Each run installs them with `npm ci` from the lock file | Runs stop until the packages come from somewhere else. The lock files name each one by hash |
 | Object stores | The data and the Collections. Each owner picks theirs. The store of Walkthru.Earth is on [Source Cooperative](https://source.coop) | The Things in that store become `unreachable` and the others stay. For the store of Walkthru.Earth, move the files, change the repository variables and the `collection` address of its entries. Another store also needs its own sign in step in `daily.yml` |
 | One Cloudflare Worker, free tier | Only the sign in of the form in `admin/` | The form stops. A pull request by hand still works, and so does the daily job |
-| One more Cloudflare Worker with D1 and Turnstile, free tier | The form for people who do not use GitHub, [docs/intake.md](docs/intake.md) | New registrations with that form stop, and the contacts are lost unless they were exported. Listed Things stay, and everything else works |
+| One more Cloudflare Worker with D1 and Turnstile, free tier | The form for people who do not use GitHub, [docs/intake.md](docs/intake.md), and the page for guests, [docs/guest.md](docs/guest.md) | New registrations stop, and the contacts are lost unless they were exported. Listed Things stay, and everything else works |
 | Portolan browser, `browser.portolan-sdi.org` | Nothing the registry needs. The network page only links to it, so that people can explore the Catalog | The link leads nowhere. Take it out of `scripts/lib/network.mjs` |
 
 The only database is the queue of the intake Worker. It holds the private contacts and
@@ -506,7 +509,7 @@ R=walkthru-earth/opensensor-registry
    they link to [CONTRIBUTING.md](CONTRIBUTING.md).
 10. The store Catalogs if you want them, see [docs/store-catalogs.md](docs/store-catalogs.md).
 11. The intake form if you want it, with its own two environments, App and variables, see
-    [Owner setup](docs/intake.md#owner-setup-once).
+    [Owner setup](docs/intake.md#owner-setup-once), and then the page for guests, see [docs/guest.md](docs/guest.md#owner-setup).
 
 In a public repository GitHub turns scheduled workflows off after 60 days with no
 repository activity [6]. Open **Actions**, choose **Daily** and click **Enable

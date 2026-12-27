@@ -25,13 +25,15 @@ another host, and the first entry holds that UUID. Before you merge a new entry
 5. With `contact_private` the entry names nobody. Only a maintainer or the bot of the
    intake may open that pull request. Look at the commits too, since anyone with
    write access can push to its branch, and merge only what the intake or you wrote.
+6. With `guest` nobody gave a contact, and the notes are the text of a stranger. The same rules
+   hold as in 5. Nobody can be asked, so close it when the host leaves a doubt.
 
 ### Remove a Thing
 
 - Your GitHub username is the contact. Open a pull request that deletes the file.
 - You registered with the intake form. Use your receipt there. Without it, see
   [docs/intake.md](docs/intake.md#remove-without-a-receipt).
-- The contact is an email address, or you are someone else with a reason, such as
+- The entry has `guest`, the contact is an email address, or you are someone else with a reason, such as
   the person who lives where the Thing stands. Open an issue with the form **Remove a
   Thing**. A maintainer checks it and opens the pull request that deletes the file.
 
