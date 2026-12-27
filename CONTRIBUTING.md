@@ -35,7 +35,7 @@ another host, and the first entry holds that UUID. Before you merge a new entry
   the person who lives where the Thing stands. Open an issue with the form **Remove a
   Thing**. A maintainer checks it and opens the pull request that deletes the file.
 
-The Thing leaves the page at the next daily run. The data stays in the store of its
+The Thing leaves the network pages at the next daily run. The data stays in the store of its
 owner and the file stays in the git history. If the history itself must be cleaned,
 say so in the issue.
 
@@ -45,8 +45,8 @@ ask a maintainer to run it again.
 ## A language
 
 The texts of the network page and of the intake form can be in your language with one file and no
-code. The form uses a language only when its consent text is approved.
-[docs/languages.md](docs/languages.md) says how.
+code. The file gives the network page a folder of its own, such as `/ar-EG/`. The form uses a
+language only when its consent text is approved. [docs/languages.md](docs/languages.md) says how.
 
 ## Code
 

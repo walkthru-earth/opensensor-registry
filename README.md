@@ -42,7 +42,7 @@ from the Collection at each build, so a renamed site or a moved Thing never leav
 an old copy here. [schema/entry.schema.json](schema/entry.schema.json) defines the
 fields.
 
-The contact stays in the entry file only. The network page and `index.json` do not
+The contact stays in the entry file only. The network pages and `index.json` do not
 show it, so an email address is not handed to address collectors there. The entry
 file itself can still be read by anyone. To take an entry out, see
 [CONTRIBUTING.md](CONTRIBUTING.md#remove-a-thing).
@@ -307,10 +307,15 @@ publishes to GitHub Pages. It runs once a day at 02:41 UTC, and once when a chan
 | --- | --- |
 | `catalog.json` | A STAC root Catalog with one absolute `child` link for each Thing, and a `self` link when `SITE_URL` is set |
 | `index.json` | Every registered Thing, valid or not |
-| `index.html` | A page that lists them |
-| `README.md`, `AGENTS.md` | The two guides the Portolan profile asks for beside a Catalog |
+| `index.html` | The network page, which lists them in English |
+| `ar-EG/index.html` | The same page in Egyptian Arabic, from right to left. Each other file in `intake/public/lang/` gives one such folder, [docs/languages.md](docs/languages.md) |
+| `README.md`, `AGENTS.md` | The two guides the Portolan profile asks for beside a Catalog, in English |
 | `admin/` | A copy of the form |
-| `brand/`, `favicon.ico` | The logo, icons and font of the page and the form, [docs/brand.md](docs/brand.md) |
+| `brand/`, `favicon.ico` | The logo, icons and fonts of the pages and the form, [docs/brand.md](docs/brand.md) |
+
+The pages link to each other, and nothing sends a reader to another language on its own. With
+`SITE_URL` set they also name each other for search engines, with English as the default, and
+link to the Catalog in the Portolan browser. Only the pages are translated.
 
 `index.json` has `generated`, `spec_commit`, `history` and `things`. Each Thing has
 these fields. The last two rows are `null` for a Thing that is neither valid nor
@@ -323,9 +328,9 @@ stale.
 | `unread_ms` | How much of the time since the first failure does not count to the 30 days, in milliseconds, since the runs had no time to read the Thing or to check its marked store. It is added at the next read, and is 0 while the Thing does not fail |
 | `stale` | `true` when it fails and is still linked with its last known data |
 | `status` | `valid`, `invalid` when a rule is broken, `unreachable` when the store gave no good answer, `unread` when no run had the time to read it and no usable earlier result is known, which is no fault of the Thing |
-| `errors` | What is wrong, at most 5 lines. `npm run validate` shows more |
+| `errors` | What is wrong, at most 5 lines, without control characters and those that change the direction of the text around the line. The marks LRM, RLM and ALM stay. `npm run validate` shows more |
 | `last_checked` | When the Thing was last read. Equal to `generated` when this run read it. An older date means that this run had no time for it, and all fields of the Thing are from that date. `null` while it is `unread` |
-| `warnings` | What the check of the store found that does not mark the Thing, at most 5 lines |
+| `warnings` | What the check of the store found that does not mark the Thing, at most 5 lines, written like `errors` |
 | `store_checked` | When the newest files of the store, at most 24 of its newest three months, were last all found and read, whatever was wrong with them, or `null`. A new address starts again |
 | `store_mark` | The `status` and `errors` that a check of the store set, until a later check clears them, or `null` |
 | `store_waiting_since` | Since when the store waits for its check, when the last read of the Thing left no time for it. Otherwise `null` |
@@ -371,9 +376,10 @@ them. Their check is the one above. CI does not run rashid.
 | Object stores | The data and the Collections. Each owner picks theirs. The store of Walkthru.Earth is on [Source Cooperative](https://source.coop) | The Things in that store become `unreachable` and the others stay. For the store of Walkthru.Earth, move the files, change the repository variables and the `collection` address of its entries. Another store also needs its own sign in step in `daily.yml` |
 | One Cloudflare Worker, free tier | Only the sign in of the form in `admin/` | The form stops. A pull request by hand still works, and so does the daily job |
 | One more Cloudflare Worker with D1 and Turnstile, free tier | The form for people who do not use GitHub, [docs/intake.md](docs/intake.md) | New registrations with that form stop, and the contacts are lost unless they were exported. Listed Things stay, and everything else works |
+| Portolan browser, `browser.portolan-sdi.org` | Nothing the registry needs. The network page only links to it, so that people can explore the Catalog | The link leads nowhere. Take it out of `scripts/lib/network.mjs` |
 
 The only database is the queue of the intake Worker. It holds the private contacts and
-nothing the network page needs. The network page loads nothing from another
+nothing the network pages need. They load nothing from another
 host, and the STAC schemas the check needs are in `schema/vendor/`.
 
 ## Set up the repository, once
@@ -428,7 +434,7 @@ R=walkthru-earth/opensensor-registry
    `gh api -X PUT "repos/$R/pages" -F https_enforced=true`. Use a host that serves
    nothing else. The form keeps the sign in token in the browser storage of its origin,
    and every page on that origin can read it. So the host comes **before** the sign in
-   of the form. The network page is on the same origin, so its policy allows no script.
+   of the form. The network pages are on the same origin, so their policy allows no script.
 5. **`SITE_URL`**, the https address of the site without a file name. It also switches
    publishing on, so set it last.
 
@@ -486,8 +492,8 @@ R=walkthru-earth/opensensor-registry
    uses the old event. Close and reopen the pull request, or push a commit, to get a
    new event.
 9. The form, see "Owner setup" in [docs/cms.md](docs/cms.md). When its sign in works, set
-   the variable `FORM_SIGN_IN` to `true`, and the network page links to it. Until then
-   it links to [CONTRIBUTING.md](CONTRIBUTING.md).
+   the variable `FORM_SIGN_IN` to `true`, and the network pages link to it. Until then
+   they link to [CONTRIBUTING.md](CONTRIBUTING.md).
 10. The store Catalogs if you want them, see [docs/store-catalogs.md](docs/store-catalogs.md).
 11. The intake form if you want it, with its own two environments, App and variables, see
     [Owner setup](docs/intake.md#owner-setup-once).

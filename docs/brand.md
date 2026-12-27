@@ -21,7 +21,7 @@ differs from `brand/`, or when `intake/public/` has any other file, except the
 | `apple-touch-icon.png` | 180 px with square corners, a phone rounds them |
 | `walkthru-earth.svg` | The mark of the maker, small, in the footer of the network page and of the intake form |
 | `quicksand.woff2` | The font of the brand, Latin only, with its licence beside it |
-| `cairo.woff2` | The font for Arabic, weights 200 to 1000, with its licence beside it. No page uses it yet |
+| `cairo.woff2` | The font for Arabic, weights 200 to 1000, with its licence beside it. The network pages, the intake form and the form in `admin/` use it |
 | `README.md` | Says that the open licence of this repository does not cover the names and logos |
 
 ## Rules
@@ -47,7 +47,7 @@ differs from `brand/`, or when `intake/public/` has any other file, except the
 ## The form in admin
 
 Sveltia CMS has the options `app_title`, `logo` and `theme`, and `admin/config.yml` uses
-only those. `admin/index.html` loads the font. The script is not changed.
+only those. `admin/index.html` loads the fonts. The script is not changed.
 
 - `theme.colors.background` is not set. With it the main button on the sign in page turns
   black or white.
@@ -80,7 +80,13 @@ only those. `admin/index.html` loads the font. The script is not changed.
 
 Latin text stays in Quicksand, also inside an Arabic sentence. So a page names Quicksand first and
 Cairo second, and gives Cairo this `unicode-range`, which is the one of the package. A page
-with no Arabic text then does not load the file.
+with no Arabic text then does not load the file. The network page in English has the name of the
+Arabic one in Arabic, so it loads the file too. `scripts/lib/network.mjs` repeats the range, and a
+test compares it with this one. Arabic letters are taller, so the headings of a page from right to
+left have a line height of 1.5.
+
+The form in `admin/` is the exception. The CMS takes one font name, so both files have the name
+Quicksand there and Cairo stands first, see [cms.md](cms.md#languages).
 
 ```text
 U+20, U+A0, U+60C-60D, U+615, U+61B, U+61F, U+621-63A, U+640-656, U+658, U+660-671, U+679,
