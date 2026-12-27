@@ -86,7 +86,7 @@ Anyone can write such a link by hand, so the Worker page must check each value a
 | --- | --- |
 | `guest.yml` | The config, with the `test-repo` backend of the CMS. The look and the shared fields are those of `config.yml`, a test compares them |
 | `guest.js` | Runs before the CMS. Opens the Worker page from the `postSave` event of the CMS |
-| `guest-entry.js` | Takes the place of Immutable.js, which the CMS wants from `unpkg.com` for each event. An import map in `guest.html` and `index.html` names it |
+| `guest-entry.js` | Takes the place of Immutable.js, which the CMS wants from `unpkg.com` for each event. An import map in `guest.html` names it |
 | `guest-texts.js` | Our texts, a block for each language |
 | `guest-start.js` | The link on the start page |
 
@@ -269,23 +269,22 @@ mode after it.
 
 To check the copy, run `shasum -a 256 -c SHA256SUMS` inside `admin/`.
 
-### What form.js does
+### The file name and the contact
 
-`admin/form.js` is our own small script for the form with a sign in. It uses the public interface of the CMS.
+Each entry has an address that ends in `/thing=<uuid>/collection.json`, the check asks for it. So nobody types the UUID.
+`admin/form.js` is our own small script. It uses the public interface of the CMS.
 
-- **The file name.** Each entry has an address that ends in `/thing=<uuid>/collection.json`, the check asks for it. So
-  `config.yml` takes the file name from the address with `thing_uuid`, and the script says how. It does not read the document.
-- **A Thing that has an entry.** The CMS adds `-1` to a file name that is taken. A `preSave` listener stops that save with a
-  message. It knows the entries on `main` and the pull requests the CMS shows to the person, not each open one.
-- **An address changed later.** The CMS keeps the file name of a saved draft and of an entry. An address with another UUID
-  is refused with a message.
-- **The contact.** The CMS has a tag for the username, but only for hidden fields. It also takes first values from the address of the form.
-  So the script adds `?contact=<username>` there. It reads the username from the sign in that the CMS keeps in the browser storage,
-  and nothing else of it. Without one the field is empty and the person types it.
+| Part | What it does | Without it |
+| --- | --- | --- |
+| `thing_uuid` in `form.js` | Gives `config.yml` the UUID at the end of the address as the file name | The CMS makes the file name from the whole address |
+| `fillIn` in `form.js` | Puts `?contact=<username>` in the address of the form, and the CMS takes first values from there. It reads only the username from the sign in that the CMS keeps in the browser storage | People type their username. The CMS has a tag for it, but only for hidden fields |
+| `validate` in `form.js` | Refuses an address of another Thing in a saved entry, since the CMS keeps the file name | It saves, and only the check of the pull request refuses it |
+| `CMS_MANUAL_INIT` in `index.html` | The CMS waits for `form.js` to start it, so there is no form when that file did not load | A wrong file name, as in the first row |
+| `unique` in `config.yml` | Refuses an address that is in the list | The CMS adds `-1` to the file name |
+| `allow_incomplete_drafts: false` | A draft must have a good address too | A draft with no address gets a random file name |
 
-A failure stops the save. The CMS skips its listeners when it cannot load `guest-entry.js`, so the script loads that file
-first and refuses the save without it. The CMS starts only when `form.js` calls it, see `CMS_MANUAL_INIT` in `index.html`, so
-without that script there is no form. The check of the pull request refuses a wrong file name too.
+Two people can still send the same Thing, and a Thing in the list can come again with another address. The CMS then adds
+`-1` to a name it knows. The check of the pull request refuses each file name that is not a UUID, and says so.
 
 ### Languages
 
@@ -299,7 +298,7 @@ The buttons and messages of the CMS are formal Arabic, as its authors wrote them
 texts in `config.yml` are Egyptian Arabic. The labels and hints of the fields have a text for
 each language, in `label_localized` and `hint_localized`. The CMS has no such option for the
 messages of the patterns, so these hold both languages, English
-first. The messages of `form.js` are in that file. The name and the description of the collection are in English only. The CMS shows the
+first. The one message of `form.js` is in that file. The name and the description of the collection are in English only. The CMS shows the
 description on one line and cuts the rest.
 
 Arabic letters are drawn in Cairo and all others in Quicksand. The CMS takes one font name, so
@@ -389,7 +388,7 @@ FONTS
 sri=sha384-$(openssl dgst -sha384 -binary admin/sveltia-cms.js | openssl base64 -A)
 V=$V SRI=$sri python3 - <<'PIN'
 import base64, hashlib, os, re
-# The version of Immutable.js that this CMS asks for. The policy of each page has the hash of the import map.
+# The version of Immutable.js that this CMS asks for. The policy of guest.html has the hash of the import map.
 library, = re.findall(r'[,{]immutable:`\^([0-9.]+)`', open('admin/sveltia-cms.js', encoding='utf-8').read())
 imports = '{"imports":{"https://unpkg.com/immutable@%s/dist/immutable.es.js":"./guest-entry.js"}}' % library
 digest = base64.b64encode(hashlib.sha256(imports.encode()).digest()).decode()
@@ -397,9 +396,9 @@ for path, pattern, new in [
     *[(page, pattern, new) for page in ('admin/index.html', 'admin/guest.html') for pattern, new in [
         (r'integrity="[^"]*"', f'integrity="{os.environ["SRI"]}"'),
         (r'Sveltia CMS [0-9.]+,', f'Sveltia CMS {os.environ["V"]},'),
-        (r'(?<=<script type="importmap">)[^<]*', imports),
-        (r"'sha256-[^']*'", f"'sha256-{digest}'"),
     ]],
+    ('admin/guest.html', r'(?<=<script type="importmap">)[^<]*', imports),
+    ('admin/guest.html', r"'sha256-[^']*'", f"'sha256-{digest}'"),
     ('admin/guest.yml', r'@sveltia/cms@[0-9.]+/schema', f'@sveltia/cms@{os.environ["V"]}/schema'),
     ('admin/locales.js', r'@sveltia/cms@[0-9.]+/locales', f'@sveltia/cms@{os.environ["V"]}/locales'),
     ('admin/config.yml', r'@sveltia/cms@[0-9.]+/schema', f'@sveltia/cms@{os.environ["V"]}/schema'),

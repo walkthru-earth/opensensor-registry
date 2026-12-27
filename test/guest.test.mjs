@@ -62,8 +62,6 @@ test('the page without an account talks to no other host, and runs the same copy
   // The CMS skips an event listener when this import fails, and then Save would lead nowhere.
   const version = /[,{]immutable:`\^([0-9.]+)`/.exec(cms)[1];
   assert.match(cms, /`immutable`,`dist\/immutable\.es\.js`/);
-  // The form with a sign in needs it too, for form.js.
-  assert.ok(other.includes(`<script type="importmap">${map}</script>`) && other.includes(`script-src 'self' 'sha256-${hash}';`));
   assert.deepEqual(JSON.parse(map), { imports: { [`https://unpkg.com/immutable@${version}/dist/immutable.es.js`]: './guest-entry.js' } });
 
   const same = (pattern) => assert.equal(pattern.exec(html)[0], pattern.exec(other)[0]);
@@ -280,8 +278,7 @@ test('the start page links to the form without an account only when the switch i
   assert.equal(readFileSync(join(off, 'admin/index.html'), 'utf8'), read('index.html'));
   const pages = readdirSync(off, { recursive: true }).filter((name) => name.endsWith('.html') && name !== join('admin', 'guest.html'));
   assert.ok(pages.length > 2);
-  // The form with a sign in uses guest-entry.js too. It is no link to the other form.
-  for (const name of pages) assert.doesNotMatch(readFileSync(join(off, name), 'utf8'), /guest(?!-entry\.js)/, name);
+  for (const name of pages) assert.doesNotMatch(readFileSync(join(off, name), 'utf8'), /guest/, name);
 
   const on = await site('on', { form: true, guest: true });
   const added = readFileSync(join(on, 'admin/index.html'), 'utf8');

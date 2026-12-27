@@ -1,10 +1,12 @@
 // The form with a GitHub sign in, admin/form.js. Runs offline. What a browser does with it is in docs/cms.md.
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { constants, runInNewContext } from 'node:vm';
+import { runInNewContext } from 'node:vm';
 import YAML from 'yaml';
+import { readEntry } from '../scripts/lib/entry.mjs';
 import { ROOT } from '../scripts/lib/spec.mjs';
 
 const read = (path) => readFileSync(join(ROOT, 'admin', path), 'utf8');
@@ -12,9 +14,9 @@ const THING = '123e4567-e89b-12d3-a456-426614174000';
 const collection = `https://data.example.org/thing=${THING}/collection.json`;
 const other = collection.replace('123e', '223e');
 const FORM = '#/collections/things/new';
-const NAMES = ['registerStringTransformation', 'registerValidator', 'registerEventListener'];
+const NAMES = ['registerStringTransformation', 'registerValidator'];
 
-const open = ({ lang = 'en-US', hash = FORM, user = '{"token":"made-up","login":"octocat"}', broken, folder = 'admin' } = {}) => {
+const open = ({ lang = 'en-US', hash = FORM, user = '{"token":"made-up","login":"octocat"}', broken } = {}) => {
   const page = { calls: [], went: [], errors: 0 };
   const add = (name) => (...args) => {
     if (name === broken) throw new Error('test');
@@ -26,7 +28,7 @@ const open = ({ lang = 'en-US', hash = FORM, user = '{"token":"made-up","login":
   const history = { state: { from: 'x' }, replaceState: (state, title, to) => { page.went.push([state, to]); location.hash = to; } };
   const context = { window, location, history, document: { documentElement: { lang } }, localStorage: { getItem: (name) => (name === 'sveltia-cms.user' ? user : null) },
     console: { error: () => { page.errors += 1; } } };
-  const run = () => runInNewContext(read('form.js'), context, { filename: join(ROOT, folder, 'form.js'), importModuleDynamically: constants.USE_MAIN_CONTEXT_DEFAULT_LOADER });
+  const run = () => runInNewContext(read('form.js'), context);
   if (broken) assert.throws(run, /test/);
   else run();
   return page;
@@ -37,6 +39,8 @@ test('the file name comes from the address, and a draft with no address cannot b
   assert.deepEqual(slug, { template: '{{fields.collection | thing_uuid}}', editable: false });
   // Without the last one the CMS skips each check of a draft, and an empty address gets a random file name.
   assert.deepEqual(mode, { type: 'editorial_workflow', allow_incomplete_drafts: false });
+  // A Thing with an entry has its address in the list, and the CMS refuses it with this.
+  assert.equal(fields.find((f) => f.name === 'collection').unique, true);
   const [name, thingOf] = open().registerStringTransformation;
   assert.equal(name, 'thing_uuid');
   assert.equal(thingOf(collection), THING);
@@ -59,35 +63,26 @@ test('the CMS starts only after form.js has done all its work', () => {
   for (const name of NAMES) assert.ok(!open({ broken: name }).calls.includes('init'), name);
 });
 
-const letters = { 'en-US': /^[ -~]+$/, ar: /[\u0621-\u064a]/ };
-const fine = (message, lang) => {
-  assert.match(message, letters[lang]);
-  assert.doesNotMatch(message, /[;:\u2014\u064b-\u065f\u0660-\u0669]/);
-};
-
-test('the address of an entry that exists stays the one of its file name', async () => {
-  for (const lang of ['en-US', 'ar']) {
+test('the address of an entry that exists stays the one of its file name', () => {
+  for (const [lang, letters] of [['en-US', /^[ -~]+$/], ['ar', /[\u0621-\u064a]/]]) {
     const [{ collection: name, validate }] = open({ lang }).registerValidator;
     assert.equal(name, 'things');
     for (const args of [{ data: { collection }, isNew: true, slug: '' }, { data: { collection }, isNew: false, slug: THING },
       // The pattern speaks for these.
-      { data: {}, isNew: true, slug: '' }, { data: { collection: 'x' }, isNew: false, slug: THING }]) assert.equal(await validate(args), undefined);
-    fine((await validate({ data: { collection: other }, isNew: false, slug: THING })).collection, lang);
-    // The CMS skips its listeners without guest-entry.js, so nothing may be saved then.
-    const [{ validate: alone }] = open({ lang, folder: 'docs' }).registerValidator;
-    fine((await alone({ data: { collection }, isNew: true, slug: '' })).collection, lang);
+      { data: {}, isNew: true, slug: '' }, { data: { collection: 'x' }, isNew: false, slug: THING }]) assert.equal(validate(args), undefined);
+    const message = validate({ data: { collection: other }, isNew: false, slug: THING }).collection;
+    assert.match(message, letters);
+    assert.doesNotMatch(message, /[;:\u2014\u064b-\u065f\u0660-\u0669]/);
   }
 });
 
-test('a Thing that has an entry is not saved again', () => {
-  for (const lang of ['en-US', 'ar']) {
-    const [{ name, handler }] = open({ lang }).registerEventListener;
-    assert.equal(name, 'preSave');
-    const run = (slug, address = collection) => handler({ entry: { data: { collection: address }, slug } });
-    assert.equal(run(THING), undefined);
-    for (const [slug, address] of [[`${THING}-1`], ['a1b2c3'], [undefined], [THING, other]]) {
-      assert.throws(() => run(slug, address), (error) => { fine(error.message, lang); return true; });
-    }
+test('the check refuses each file name the CMS can make up, with a text that says why', (t) => {
+  const folder = mkdtempSync(join(tmpdir(), 'form-test-'));
+  t.after(() => rmSync(folder, { recursive: true, force: true }));
+  // A number after a name that is taken, a random name for an empty address, and the address itself without thing_uuid.
+  for (const name of [`${THING}-1.yaml`, '3f9a2b1c4d5e.yaml', 'https-data-example-org-thing.yaml']) {
+    writeFileSync(join(folder, name), `collection: ${collection}\ncontact: octocat\n`);
+    assert.deepEqual(readEntry(folder, name).errors, ['the file name is not a lower case UUID with .yaml'], name);
   }
 });
 

@@ -1415,7 +1415,7 @@ test('the CMS gets its translations from this site, and no other request changes
   sent('config.yml');
 
   // It must run before the CMS, so neither script may wait.
-  const scripts = [...read('index.html').matchAll(/<script\s+([^>]*)>/g)].map(([, attributes]) => attributes).filter((text) => text.includes('src='));
+  const scripts = [...read('index.html').matchAll(/<script\s+([^>]*)>/g)].map(([, attributes]) => attributes);
   assert.deepEqual(scripts.map((text) => /src="([^"]*)"/.exec(text)[1]), ['locales.js', 'sveltia-cms.js', 'form.js']);
   for (const text of scripts) assert.doesNotMatch(text, /async|defer|type=/);
 });

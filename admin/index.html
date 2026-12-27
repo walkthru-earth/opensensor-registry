@@ -2,11 +2,10 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <!-- The page may load from this site and talk to GitHub and the sign in Worker. Nothing else. The hash is the one
-         of the import map below. See docs/cms.md. -->
+    <!-- The page may load from this site and talk to GitHub and the sign in Worker. Nothing else. See docs/cms.md. -->
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'self'; script-src 'self' 'sha256-J45GDmTdMsM1xl1iQqwPzS5xcisaZhHj2eL3Kr48rpA='; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' blob: data: https://avatars.githubusercontent.com; media-src blob:; frame-src blob:; manifest-src blob:; connect-src 'self' blob: data: https://api.github.com https://sveltia-cms-auth.walkthru-earth.workers.dev; object-src 'none'; base-uri 'self'; form-action 'none'"
+      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' blob: data: https://avatars.githubusercontent.com; media-src blob:; frame-src blob:; manifest-src blob:; connect-src 'self' blob: data: https://api.github.com https://sveltia-cms-auth.walkthru-earth.workers.dev; object-src 'none'; base-uri 'self'; form-action 'none'"
     />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="robots" content="noindex" />
@@ -46,8 +45,6 @@
     </style>
   </head>
   <body>
-    <!-- The CMS imports this address before it calls an event listener. See guest-entry.js. -->
-    <script type="importmap">{"imports":{"https://unpkg.com/immutable@5.2.1/dist/immutable.es.js":"./guest-entry.js"}}</script>
     <!-- The browser makes this id a value of window. With it the CMS waits for form.js to start it, so there is no
          form when that file is missing. -->
     <template id="CMS_MANUAL_INIT"></template>
