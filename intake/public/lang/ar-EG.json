@@ -221,7 +221,7 @@
     },
     "wrong_token": {
       "en": "If the check against robots shows a box, tick it. If not, wait a moment. Then send again.",
-      "text": "لو فحص الروبوتات فيه مربع، علّم عليه. لو مفيش، استنى لحظة. وبعدين ابعت تاني."
+      "text": "لو فحص الروبوتات فيه مربع، علم عليه. لو مفيش، استنى لحظة. وبعدين ابعت تاني."
     },
     "error_origin": {
       "en": "This page was opened from a wrong address. Open it again from the form.",

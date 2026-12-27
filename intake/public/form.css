@@ -30,7 +30,8 @@ a { color: var(--link); text-decoration-color: var(--line); text-decoration-thic
 a:hover { text-decoration-thickness: 3px; }
 :focus-visible { outline: 3px solid var(--link); outline-offset: 2px; }
 code { font-family: ui-monospace, monospace; font-size: 0.9375em; overflow-wrap: anywhere; }
-.error { margin: 0.375rem 0 0; font-size: 0.9375rem; line-height: 1.5; padding: 0.375rem 1rem; background: var(--bad); color: var(--ink); font-weight: 700; border-radius: 1rem; }
+.hint, .error { margin: 0.375rem 0 0; font-size: 0.9375rem; line-height: 1.5; }
+.error { padding: 0.375rem 1rem; background: var(--bad); color: var(--ink); font-weight: 700; border-radius: 1rem; }
 .error:empty { display: none; }
 .note, #message:not(:empty) { padding: 1rem; background: var(--card); border: 1px solid var(--line); border-radius: 1rem; }
 .note { margin: 1.5rem 0 0; }

@@ -202,6 +202,9 @@ test('the limit, the origin, the shape and Turnstile come before GitHub and the 
   for (const origin of ['https://evil.example', 'null', '', `http://${HOST}`]) assert.deepEqual(await w.send('{', { origin }), [403, { error: 'origin' }]);
   assert.deepEqual(await w.send('{'), [400, { error: 'input', fields: ['body'] }]);
   assert.deepEqual(await w.send(`${JSON.stringify(good)}${' '.repeat(9000)}`), [400, { error: 'input', fields: ['body'] }]);
+  // The length alone is enough to stop it, before the body is read.
+  const large = { method: 'POST', url: `https://${HOST}/v1/guest`, headers: new Headers({ origin: `https://${HOST}`, 'content-length': '8193' }), get body() { return assert.fail('read'); } };
+  assert.equal((await handle(large as any, w.env, w.fetcher, () => NOW)).status, 400);
   for (const method of ['GET', 'DELETE', 'PUT']) assert.equal((await w.send(good, { method }))[0], 404);
   silent();
   for (const person of [{ success: false }, { ...PERSON, success: 'true' }, { ...PERSON, hostname: 'evil.example' }, { ...PERSON, action: 'register' }, {}]) {
@@ -722,7 +725,7 @@ test('the page is in the language of the link, with each answer in both language
 });
 
 test('Send before the answer of Turnstile says to tick the box or to wait, in both languages, and sends nothing', async () => {
-  for (const [lang, words] of [['en', ['shows a box, tick it', 'wait a moment', 'send again']], ['ar', ['مربع، علّم عليه', 'استنى لحظة', 'ابعت تاني']]] as [string, string[]][]) {
+  for (const [lang, words] of [['en', ['shows a box, tick it', 'wait a moment', 'send again']], ['ar', ['مربع، علم عليه', 'استنى لحظة', 'ابعت تاني']]] as [string, string[]][]) {
     const page = await open({ ...VALUES, lang });
     await press(page);
     for (const word of words) assert.ok(page.at('message').textContent.includes(word), word);

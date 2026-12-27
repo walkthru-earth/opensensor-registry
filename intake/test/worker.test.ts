@@ -53,6 +53,40 @@ test('the page runs no script of its own in the HTML and allows no host but Turn
   assert.match(read('../public/_headers'), /Content-Security-Policy: [^\n]*; frame-ancestors 'none'/);
 });
 
+test('the files of the page have exactly these headers', () => {
+  assert.equal(read('../public/_headers'), `/*
+  Content-Security-Policy: default-src 'none'; script-src 'self' https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com; connect-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
+  Referrer-Policy: strict-origin
+  X-Content-Type-Options: nosniff
+  X-Frame-Options: DENY
+  Cross-Origin-Opener-Policy: same-origin
+  Permissions-Policy: camera=(), geolocation=(), microphone=()
+`);
+});
+
+test('an answer of the Worker is JSON that is not stored and not taken for another type', async () => {
+  const { env, limit } = setup();
+  const answers = [await handle(ask('/x'), env, never), await handle(ask('/v1/guest', { method: 'POST', body: '{}' }), env, never)];
+  limit.success = false;
+  answers.push(await handle(ask('/v1/guest', { method: 'POST', body: '{}' }), env, never));
+  assert.deepEqual(answers.map(({ status }) => status), [404, 503, 429]);
+  for (const { headers } of answers) {
+    assert.deepEqual(['content-type', 'cache-control', 'x-content-type-options'].map((name) => headers.get(name)), ['application/json', 'no-store', 'nosniff']);
+  }
+});
+
+test('each class of the page has a rule in its style', () => {
+  const script = read('../public/guest.js');
+  // A script can set a class in three ways. Another way must be added here first.
+  const set = [...script.matchAll(/\.className\s*=\s*'([^']+)'|\.classList\.\w+\('([^']+)'|setAttribute\('class',\s*'([^']+)'/g)];
+  assert.equal(set.length, [...script.matchAll(/\bclass(?:Name|List)?\b/g)].length);
+  const used = new Set([...read('../public/guest.html').matchAll(/\sclass="([^"]+)"/g), ...set].flatMap((m) => (m[1] ?? m[2] ?? m[3]).split(/\s+/)));
+  assert.ok(used.has('hint'));
+  const selectors = read('../public/form.css').replace(/\/\*[^]*?\*\//g, '').replace(/\{[^{}]*\}/g, '{}');
+  const styled = new Set([...selectors.matchAll(/\.([a-z][\w-]*)/g)].map((m) => m[1]));
+  assert.deepEqual([...used].filter((name) => !styled.has(name)), []);
+});
+
 test('a deploy stops while a placeholder is left', () => {
   const { status, stderr } = spawnSync(process.execPath, [fileURLToPath(new URL('../ready.mjs', import.meta.url))], { encoding: 'utf8' });
   // A table of TOML starts with [[ too, so only the capital letters of a placeholder count.

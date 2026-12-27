@@ -1451,7 +1451,7 @@ test('the validate command fails a pull request with a bad entry, and passes one
   const env = { INTAKE_BOT_LOGIN: 'registry[bot]' };
   const other = GUEST.replace(FIXED, MOVING);
   // No run changes a file, so they go side by side.
-  const [same, bad, gone, stolen, member, taken, outside, boss, swap, botAdds, unnamed, guestLost, guestKept, guestFake, old, shared, blind] = await inTurns([
+  const [same, bad, gone, stolen, member, taken, outside, boss, swap, botAdds, unnamed, guestLost, guestKept, guestFake, old, seized, shared, blind] = await inTurns([
     [base, tree({ [`${FIXED}.yaml`]: yamlOf(FIXED) })],
     [base, tree({ [`${FIXED}.yaml`]: yamlOf(FIXED), '$(touch x)\n::error::.yaml': 'x' })],
     [base, tree({})],
@@ -1469,6 +1469,8 @@ test('the validate command fails a pull request with a bad entry, and passes one
     [guestBase, tree({}), eventOf('boss', 'MEMBER')],
     [tree({}), guestBase, eventOf('mallory', 'NONE'), env],
     [tree({}), tree({ [`${FIXED}.yaml`]: GUEST.replace('guest', 'contact_private') }), bot, env],
+    // What nobody can read on main is not a new entry, so nobody takes it over with a contact of their own.
+    [tree({ [`${FIXED}.yaml`]: GUEST.replace('guest', 'contact_private') }), tree({ [`${FIXED}.yaml`]: yamlOf(FIXED).replace('octocat', 'mallory') }), eventOf('mallory', 'NONE'), env],
     [...wide, undefined, { INTAKE_BOT_LOGIN: 'github-actions[bot]' }],
   ], (args) => run(...args)).then(async (runs) => [...runs,
     // Without the list of paths the check would pass what it did not look at.
@@ -1496,6 +1498,8 @@ test('the validate command fails a pull request with a bad entry, and passes one
   assert.match(unnamed.stdout, /only the bot of this registry or a maintainer can add an entry with guest/);
   assert.equal(old.status, 1);
   assert.match(old.stdout, /additional properties "contact_private"/);
+  assert.equal(seized.status, 1);
+  assert.match(seized.stdout, /only a maintainer can change or remove this entry/);
   assert.deepEqual([guestLost.status, guestKept.status, guestFake.status], [1, 0, 1]);
   assert.match(guestLost.stdout, /the bot can only add an entry with guest/);
   assert.match(guestFake.stdout, /only the bot of this registry or a maintainer can add an entry with guest/);
