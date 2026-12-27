@@ -138,8 +138,8 @@ const world = (t: any, { person = PERSON as any, store = () => Response.json(DOC
   const send = async (body: any = good, { origin = `https://${HOST}`, method = 'POST', now = NOW, from = fetcher } = {} as any) => {
     github.clock.now = now;
     const response = await handle(new Request(`https://${HOST}/v1/guest`, {
-      method, headers: { origin, 'cf-connecting-ip': '192.0.2.1' }, ...(method === 'POST' ? { body: typeof body === 'string' ? body : JSON.stringify(body) } : {}),
-    }), env, from, now);
+      method, headers: { origin, 'cf-connecting-ip': '192.0.2.1' }, ...(body instanceof ReadableStream ? { duplex: 'half' } : {}), ...(method === 'POST' ? { body: typeof body === 'string' || body instanceof ReadableStream ? body : JSON.stringify(body) } : {}),
+    }), env, from, now, undefined, () => github.clock.now);
     return [response.status, await response.json()] as [number, any];
   };
   return { env: env as Env, asked, limit, github, visited, asks, log, send, fetcher };
@@ -451,7 +451,7 @@ test('a left over branch is used again only while it is young, and then left as 
 });
 
 // All of request A runs before one call of request B, and that for each call of B. So the two meet at every point.
-const LONGEST = 240;
+const LONGEST = 280;
 for (const [what, age, a, b, later = 0] of [
   ['nothing was sent before', undefined, 'A', 'B'], ['nothing was sent before and the values are the same', undefined, 'A', 'A'],
   ['an old branch is left over', LEFT_OVER, 'A', 'B'], ['an old branch is left over and the values are the same', LEFT_OVER, 'A', 'A'],
@@ -530,16 +530,60 @@ test('a branch another request made first is not used, and a pull request that i
 });
 
 test('the limits on time of one request together are shorter than the gap in which nobody takes a branch', async (t) => {
-  const w = world(t);
   const limits: number[] = [];
   const real = AbortSignal.timeout;
   t.mock.method(AbortSignal, 'timeout', (ms: number) => { limits.push(ms); return real(ms); });
-  // As many pages as it reads, and a branch it goes on with.
-  for (let i = 0; i < 450; i += 1) w.github.open(`x-${i}`, 43);
-  w.github.branches.set(branch(THING), w.github.commit({ [file(THING)]: entryText({ thing: THING, collection: good.collection, notes: '' }) }, [], NOW - GO_ON + 1));
-  assert.equal((await w.send())[0], 201);
-  const total = limits.reduce((sum, ms) => sum + ms, 0) / 1000;
-  assert.ok(limits.length > 20 && total <= LONGEST && LONGEST < LEFT_OVER - GO_ON, String(total));
+  // It goes on with a branch, or makes a new one.
+  for (const age of [GO_ON - 1, LEFT_OVER]) {
+    const w = world(t);
+    limits.length = 0;
+    // As many pages as it reads.
+    for (let i = 0; i < 450; i += 1) w.github.open(`x-${i}`, 43);
+    w.github.branches.set(branch(THING), w.github.commit({ [file(THING)]: entryText({ thing: THING, collection: good.collection, notes: '' }) }, [], NOW - age));
+    assert.equal((await w.send())[0], 201);
+    // The body, Turnstile, the store and each call of GitHub.
+    assert.equal(limits.length, 3 + w.github.calls.length);
+    const total = limits.reduce((sum, ms) => sum + ms, 0) / 1000;
+    assert.ok(limits.length > 20 && total <= LONGEST && LONGEST < LEFT_OVER - GO_ON, String(total));
+  }
+});
+
+test('a slow request looks at the age of a branch when it decides, not when it started', async (t) => {
+  // It starts a second before a limit and is past it when it decides. The time goes by in the store or in the last call before.
+  for (const [age, status, last] of [[GO_ON - 1, 409, 1], [LEFT_OVER - 1, 201, 2]]) {
+    for (const where of ['store', 'pulls']) {
+      const w = world(t, { store: () => { if (where === 'store') w.github.clock.now += 5; return Response.json(DOCUMENT); } });
+      w.github.branches.set(branch(THING), w.github.commit({ [file(THING)]: entryText({ thing: THING, collection: good.collection, notes: '' }) }, [], NOW - age));
+      let looks = 0;
+      w.github.hook.before = (method, path) => {
+        if (where === 'pulls' && method === 'GET' && path.endsWith('/pulls')) { looks += 1; if (looks === 2) w.github.clock.now += 5; }
+      };
+      assert.deepEqual([(await w.send())[0], w.github.branches.has(branch(THING, 2))], [status, last === 2], `${age} ${where}`);
+    }
+  }
+});
+
+test('the time in the proof for GitHub is the time of signing, after a slow start', async (t) => {
+  const w = world(t);
+  const from = (async (url: any, init: any) => {
+    if (String(url).startsWith('https://challenges.cloudflare.com')) w.github.clock.now += 200;
+    return w.fetcher(url, init);
+  }) as typeof fetch;
+  // The stand in for GitHub compares the time in it with its own clock.
+  assert.equal((await w.send(good, { from }))[0], 201);
+  assert.equal(w.github.clock.now, NOW + 200);
+});
+
+test('a body that never ends is given up', { timeout: 20_000 }, async (t) => {
+  const limits: number[] = [];
+  const real = AbortSignal.timeout;
+  t.mock.method(AbortSignal, 'timeout', (ms: number) => { limits.push(ms); return real(ms / 200); });
+  const w = world(t);
+  const awake = setInterval(() => {}, 1000);
+  try {
+    const body = new ReadableStream({ start(c) { c.enqueue(new TextEncoder().encode('{')); } });
+    assert.deepEqual([await w.send(body), limits, w.asks.length], [[400, { error: 'input', fields: ['body'] }], [10_000], 0]);
+  } finally { clearInterval(awake); }
 });
 
 test('after a maintainer closed the pull request the Thing can be sent again, on a branch of its own', async (t) => {
@@ -613,7 +657,10 @@ test('the page shows the values as text and sends exactly them, once per token',
   assert.deepEqual([page.at('no-notes').hidden, page.at('look').href, page.at('send').hidden], [true, good.collection, false]);
   assert.deepEqual(page.widgets.map((w: any) => w.action), ['guest']);
   await press(page);
-  assert.deepEqual([page.sent.length, page.at('token-error').textContent], [0, en.guest.wrong_token]);
+  // A screen reader reads it out only from a live region that was on the page before, and .error:empty is not.
+  const message = page.at('message');
+  assert.deepEqual([page.sent.length, message.textContent, message.attributes['aria-live'], message.attributes.class], [0, en.guest.wrong_token, 'polite', undefined]);
+  assert.doesNotMatch(read('../public/form.css'), /#message:empty/);
   page.widgets[0].callback('token');
   await press(page);
   assert.deepEqual(JSON.parse(page.sent[0].body), { ...VALUES, notes: notes.replace('\n', ' '), token: 'token' });
@@ -675,7 +722,17 @@ test('the page is in the language of the link, with each answer in both language
   page.choose('ar-EG');
   await settle();
   await press(page);
-  assert.deepEqual([page.sent.length, page.at('token-error').textContent, page.widgets.at(-1).language], [0, ar.guest.wrong_token, 'ar-eg']);
+  assert.deepEqual([page.sent.length, page.at('message').textContent, page.widgets.at(-1).language], [0, ar.guest.wrong_token, 'ar-eg']);
+});
+
+test('a long address with many emoji is shown in full, as it is sent', async () => {
+  const collection = good.collection.replace('net', '\u{1f6f0}'.repeat(850));
+  assert.ok(checkGuest({ ...good, collection }).ok && collection.length > 1700);
+  const page = await open({ ...VALUES, collection }, { api: () => Response.json({ pull_url: urlOf(3) }, { status: 201 }) });
+  assert.equal(page.at('collection').textContent, collection);
+  page.widgets[0].callback('token');
+  await press(page);
+  assert.equal(JSON.parse(page.sent[0].body).collection, collection);
 });
 
 test('the page says what is public, the licence and where to ask for a removal, before and after sending', async () => {

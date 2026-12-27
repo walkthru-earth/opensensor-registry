@@ -61,9 +61,9 @@ const bad = [
     || !entry.collection.endsWith(`/thing=${entry.thing}/collection.json`) || !isPublic(entry.collection) || bytes > 4096) && 'collection',
   ([...entry.notes].length > 280 || HIDDEN_IN_NOTES.test(entry.notes) || (entry.notes !== '' && !SEEN.test(entry.notes)) || EMAIL_IN_NOTES.test(entry.notes)) && 'notes',
 ].filter(Boolean);
-// Anyone can make a link to this page. So a value is text only, not too long, and a hidden character is one the person sees.
+// Anyone can make a link to this page. So a value is text only, not too long, counted in characters as the limits above, and a hidden character is one the person sees.
 for (const name of ['thing', 'collection', 'notes']) {
-  at(name).textContent = entry[name].slice(0, 1200).replace(new RegExp((name === 'notes' ? HIDDEN_IN_NOTES : HIDDEN).source, 'gu'), '\ufffd');
+  at(name).textContent = [...entry[name]].slice(0, 1200).join('').replace(new RegExp((name === 'notes' ? HIDDEN_IN_NOTES : HIDDEN).source, 'gu'), '\ufffd');
 }
 at('no-notes').hidden = entry.notes !== '';
 at('guest').hidden = isEmpty;
@@ -110,7 +110,7 @@ const putMessage = (element, key) => put(element, `guest.${key}`, {
   path: code(`/thing=${UUID.test(entry.thing) ? entry.thing : 'id'}/collection.json`), at: code('@'), host: code('challenges.cloudflare.com'), id: code('id'),
 });
 
-const FIELDS = ['thing', 'collection', 'notes', 'token'];
+const FIELDS = ['thing', 'collection', 'notes'];
 // What is on screen, as keys, so that another language can show it again.
 let said;
 let wrong = [];
@@ -161,8 +161,9 @@ else if (bad.length > 0) {
 at('guest').addEventListener('submit', async (event) => {
   event.preventDefault();
   if (bad.length > 0) return;
-  mark(token === '' ? ['token'] : []);
-  if (token === '') return;
+  mark([]);
+  // In the message, since a screen reader reads that one out. An empty error of a field is not on the page, so it would not.
+  if (token === '') return void say('wrong_token');
   at('send').disabled = true;
   say('say_wait');
   try {
@@ -178,7 +179,7 @@ at('guest').addEventListener('submit', async (event) => {
       at(at('pull').hidden ? 'message' : 'pull').focus();
     } else if (answer.error === 'input') {
       mark(FIELDS.filter((name) => Array.isArray(answer.fields) && answer.fields.includes(name)));
-      say(wrong.join() === 'token' ? 'error_challenge' : 'say_bad_link');
+      say(answer.fields?.join?.() === 'token' ? 'error_challenge' : 'say_bad_link');
     } else say(Object.hasOwn(MESSAGES, error) ? error : 'error_other', answer.pull_url);
   } catch {
     say('error_no_answer');

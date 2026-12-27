@@ -17,10 +17,13 @@ export type GuestEntry = { thing: string; collection: string; notes: string };
 // Open pull requests of the bot, those of the old way too. Each one costs a maintainer time.
 export const MAX_OPEN = 20;
 // Seconds. A branch with no pull request and the same values is used again while it is younger than GO_ON, and a new
-// attempt starts only when the last one is as old as LEFT_OVER. All limits on time of one request together are below the
-// gap between the two, so a request that goes on with a branch has ended before another one gives it up.
+// attempt starts only when the last one is as old as LEFT_OVER. The clock is read at that decision. All limits on time of one
+// request together are below the gap between the two, so a request that goes on with a branch has ended before another
+// one gives it up.
 export const GO_ON = 300;
 export const LEFT_OVER = 600;
+// Milliseconds for the body, which has at most 8 KiB.
+const BODY_MS = 10_000;
 // The same limit as in scripts/lib/entry.mjs.
 const MAX_ENTRY_BYTES = 4096;
 
@@ -60,10 +63,10 @@ The entry has no contact, so nobody can be asked about it. Look at the host of t
 
 Merge to list the Thing. Close without merging to refuse it. docs/guest.md says more.`;
 
-const propose = async (entry: GuestEntry, app: App, fetcher: typeof fetch, now: number) => {
+const propose = async (entry: GuestEntry, app: App, fetcher: typeof fetch, clock: () => number) => {
   const { thing, collection } = entry;
   const urlOf = (number: number) => `https://github.com/${app.repository}/pull/${number}`;
-  const github = await signIn(app, fetcher, now);
+  const github = await signIn(app, fetcher, clock);
   const pending = (number: number) => reply(409, { error: 'pending', pull_url: urlOf(number) });
 
   const main = await github.main();
@@ -85,10 +88,10 @@ const propose = async (entry: GuestEntry, app: App, fetcher: typeof fetch, now: 
   if (last) {
     // From a request that runs now, from one that stopped before its pull request, or from a pull request that is closed.
     const { made, text: left } = await github.look(thing, last.commit);
-    const age = now - made;
     // Again, since reading the store takes time and another request can be done by now.
     const other = mine(await github.pulls());
     if (other) return pending(other.number);
+    const age = clock() - made;
     if (age < GO_ON && left === content) attempt = last.number;
     else if (age < LEFT_OVER) return reply(409, { error: 'busy' });
   }
@@ -106,15 +109,20 @@ const propose = async (entry: GuestEntry, app: App, fetcher: typeof fetch, now: 
   return pending(winner.number);
 };
 
-export const guest = async (request: Request, env: GuestEnv, fetcher: typeof fetch, now: number) => {
+// A body that does not arrive in time counts as none.
+const bodyOf = (request: Request) => Promise.race([readJson(request), new Promise<undefined>((done) => {
+  AbortSignal.timeout(BODY_MS).addEventListener('abort', () => done(undefined));
+})]);
+
+export const guest = async (request: Request, env: GuestEnv, fetcher: typeof fetch, clock: () => number) => {
   if (request.headers.get('origin') !== `https://${env.HOSTNAME}`) return reply(403, { error: 'origin' });
   const { REPOSITORY: repository, REPOSITORY_ID: repositoryId, GUEST_APP_CLIENT_ID: clientId, GUEST_APP_PRIVATE_KEY: key } = env;
   if (!repository || !repositoryId || !clientId || !key) return reply(503, { error: 'closed' });
-  const checked = checkGuest(await readJson(request));
+  const checked = checkGuest(await bodyOf(request));
   if (!checked.ok) return reply(400, { error: 'input', fields: checked.fields });
   if (!await isPerson(checked.token, 'guest', env, fetcher)) return reply(403, { error: 'challenge' });
   try {
-    return await propose(checked.entry, { repository, repositoryId, clientId, key }, fetcher, now);
+    return await propose(checked.entry, { repository, repositoryId, clientId, key }, fetcher, clock);
   } catch {
     // The error can hold a part of a key or an answer, so it goes nowhere.
     console.error('guest failed');

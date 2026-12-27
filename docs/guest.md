@@ -103,7 +103,8 @@ age of the last branch.
 | 5 to 10 minutes | `busy` | `busy` |
 | 10 minutes or more | A new branch with the next number | The same |
 
-All limits on time of one request together are at most 4 minutes. So a request that goes on with a branch has ended before another
+The age counts at the moment of this decision. All limits on time of one request together, from its body to its last write, are
+less than 5 minutes. So a request that goes on with a branch has ended before another
 one starts a new attempt. The one case that is left is GitHub itself doing a request minutes after the Worker gave up on it. Then
 two pull requests for one Thing can be open, each with its own values. Merge one and close the other. After
 the merge the other one has a conflict or no change left.

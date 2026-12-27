@@ -27,9 +27,11 @@ export const pkcs8Of = (pem: string): Uint8Array<ArrayBuffer> => {
   return old ? Uint8Array.from(der(0x30, RSA, der(4, bytes))) : bytes;
 };
 
-const jwtOf = async ({ clientId, key }: App, now: number) => {
+const jwtOf = async ({ clientId, key }: App, clock: () => number) => {
   const algorithm = { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' };
   const signer = await crypto.subtle.importKey('pkcs8', pkcs8Of(key), algorithm, false, ['sign']);
+  // Read here and not at the start of the request, since the body and Turnstile can take a while.
+  const now = clock();
   // A minute back, as GitHub asks, since clocks differ. The end may be at most 10 minutes ahead, and 2 are enough.
   const body = `${base64url('{"alg":"RS256","typ":"JWT"}')}.${base64url(JSON.stringify({ iat: now - 60, exp: now + 120, iss: clientId }))}`;
   return `${body}.${base64url(new Uint8Array(await crypto.subtle.sign(algorithm, signer, new TextEncoder().encode(body))))}`;
@@ -71,8 +73,8 @@ export const attemptOf = (thing: string, branch: unknown): number => {
 };
 const fileOf = (thing: string) => `things/${thing}.yaml`;
 
-export const signIn = async (app: App, fetcher: typeof fetch, now: number) => {
-  const asApp = caller(await jwtOf(app, now), fetcher);
+export const signIn = async (app: App, fetcher: typeof fetch, clock: () => number) => {
+  const asApp = caller(await jwtOf(app, clock), fetcher);
   const installation = numberOf((await asApp('GET', `repos/${app.repository}/installation`)).body.id);
   // For this repository only and with these two permissions, whatever else the App has.
   const { body } = await asApp('POST', `app/installations/${installation}/access_tokens`, {
