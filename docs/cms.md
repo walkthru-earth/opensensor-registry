@@ -71,12 +71,13 @@ Back on that page shows the form again with the values in it. The arrow of the f
 two scripts to `admin/index.html`, and without it that file is the one of this repository. Set the
 repository variable `FORM_GUEST` after a test of the Worker page by hand. `daily.yml` hands it to the build step
 like `FORM_SIGN_IN`. The page itself is on the site also without the switch, and nothing links to it.
+The home page leads to the start page only with `FORM_SIGN_IN`, so a guest who comes from there needs both switches on.
 
 **The address.** The form sends nothing by script. It opens this address, and a browser never sends the part
 after `#` to a server.
 
 ```text
-https://opensensor-intake.walkthru-earth.workers.dev/guest#thing=<uuid>&collection=<encoded>&notes=<encoded>&lang=<en or ar-EG>
+https://opensensor-intake.walkthru-earth.workers.dev/guest#thing=<uuid>&collection=<encoded>&notes=<encoded, optional>&lang=<en or ar-EG, or left out>
 ```
 
 Anyone can write such a link by hand, so the Worker page must check each value again.
@@ -95,6 +96,13 @@ Anyone can write such a link by hand, so the Worker page must check each value a
   this site share one browser storage. So `guest.js` gives the CMS of a guest a storage in the memory of
   the page. It never sees the real one, and nothing a guest types stays in the browser storage. The typed values are
   in the address of the page in the browser history after **Save**, for Back.
+- **Which address it takes.** The form takes only an address that ends in `/thing=<uuid>/collection.json`, in lower case and with the
+  UUID of the first field, since the Worker takes no other. `guest.yml` has the rule and `guest.js` compares the two.
+- **When the next page does not open.** The CMS closes the form after **Save** and calls it saved. When the event did not come by
+  then, `guest.js` says that nothing was sent, and shows a link to the next page and one back to the form, both with the values.
+- **Another language.** For a browser whose first language has no block in `guest-texts.js`, `guest.js` tells the CMS
+  English, and leaves `lang` out of the address. The Worker page then chooses by itself.
+- **Save as Template** stays in the menu of the form. It saves nothing for a guest. Hiding it with CSS stops the arrow keys in that menu.
 - **The policy is stricter.** `guest.html` may talk to this site only, not to GitHub.
 - The words Save and Creating are of the CMS and cannot be changed in the config.
 
@@ -282,7 +290,8 @@ English that is the slug hint and the messages that hold both languages.
 
 To add a language, run this from the repository root with the name of its file in the package.
 Then add the labels and hints of the fields to `config.yml` and `guest.yml`, add a block to `guest-texts.js`, and run the
-headless check below with it. `locales.js` needs no change.
+headless check below with it. The `lang` of that block is the tag of `intake/public/lang/<tag>.json`, and a test fails when that file
+is not there, so add it first, see [languages.md](languages.md#add-a-language). `locales.js` needs no change.
 
 ```sh
 V=5.22.0 L=fr bash -euo pipefail <<'LANGUAGE'
@@ -539,8 +548,8 @@ test compares them.
 | Form and Editorial Workflow board on a copy with the `test-repo` backend | Entry saves, board loads from the local chunks, no outside request |
 | Form rules, same setup, before the move to a local copy | A bad URL and an email in notes are refused, an upper case UUID is saved lower case |
 | Contact field on the local copy with the `test-repo` backend | `@yharby` is refused, `owner@example.org` is saved |
-| The form without an account, 2026-12-27, headless Chrome at 1280 and 390 px in English and Arabic, and in German and dark mode at 1280 px, with a stand in for the Worker page | Bad values are refused. Save opens the address in the same tab with the values unchanged. Back shows them again. A made up sign in in the browser storage stays as it was |
-| The same in Firefox 162 at 1280 px, in English and Arabic | As in Chrome. Refused values were not tried |
+| The form without an account, 2026-12-27, headless Chrome at 1280 and 390 px in English and Arabic, and in German and dark mode at 1280 px, with a stand in for the Worker page | Bad values are refused. Save opens the address in the same tab with the values unchanged. Back shows them again. A made up sign in in the browser storage stays as it was. An address of another Thing is refused. With the event stopped by hand the message and its link work |
+| The way of a guest in Firefox 162 at 1280 px, in English, Arabic and German | As in Chrome. Refused values and the message were not tried |
 | The same in Safari, on a phone, with a screen reader, and with the real Worker page | **Not tested** |
 | GitHub sign in, fork, pull request, review board, and the hosts used after sign in | **Not tested** |
 | Sign in popup and renewal with a made up token, 2026-12-26, in Chrome, with the code of [10] on a local server in the place of the sign in Worker | The popup hands its message back. The `POST` to `/auth` passes the policy and shows the error of the stand in. Without the origin in `connect-src` the browser blocks it |

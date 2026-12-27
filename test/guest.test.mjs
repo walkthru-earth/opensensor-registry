@@ -35,7 +35,20 @@ test('the form without an account has the rules and the look of the other one, a
   const [{ fields }] = guest.collections;
   assert.deepEqual(fields.map((f) => f.name), ['thing', 'collection', 'notes']);
   const [{ fields: theirs, slug }] = form.collections;
-  for (const name of ['collection', 'notes']) assert.deepEqual(fields.find((f) => f.name === name), theirs.find((f) => f.name === name));
+  const [of, other] = [fields, theirs].map((list) => (name) => list.find((f) => f.name === name));
+  assert.deepEqual(of('notes'), other('notes'));
+  // Only the address may differ, in what the Worker asks for on top of the schema. So its rule, hint and message differ.
+  const rest = ({ pattern, hint, hint_localized: local, ...field }) => field;
+  assert.deepEqual(rest(of('collection')), rest(other('collection')));
+  const uuid = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
+  const [[rule, message], [loose]] = [of('collection').pattern, other('collection').pattern];
+  assert.equal(rule.replace(`thing=${uuid}/`, ''), loose);
+  for (const text of [message, of('collection').hint, of('collection').hint_localized.ar]) assert.match(text, /thing/);
+  assert.match(message, /lower case[^]*[\u0621-\u064a]/);
+  const good = (address) => new RegExp(rule).test(address);
+  assert.deepEqual([COLLECTION, `https://data.example.org/thing=${THING}/collection.json`, `https://data.example.org/a/b/thing=${THING}/collection.json`].map(good), [true, true, true]);
+  for (const bad of ['https://data.example.org/collection.json', COLLECTION.replace(THING, THING.toUpperCase()), COLLECTION.replace('thing=', 'xthing='),
+    COLLECTION.replace('thing=', ''), COLLECTION.replace('/collection', '/x/collection'), `${COLLECTION}?x`, COLLECTION.replace('https', 'http')]) assert.equal(good(bad), false, bad);
   assert.deepEqual(fields[0].pattern, slug.pattern);
   for (const option of ['label_localized', 'hint_localized']) assert.match(fields[0][option].ar, /[\u0621-\u064a]/);
   assert.equal([guest.collections[0].slug, guest.collections[0].name].join(), '{{fields.thing}},things');
@@ -72,9 +85,9 @@ test('the page without an account talks to no other host, and runs the same copy
 });
 
 // Runs guest.js with a stand in for the browser.
-const open = (lang = 'en-US', hash = '') => {
+const open = (lang = 'en-US', hash = '', languages = [lang]) => {
   const real = () => { throw new Error('the real storage was used'); };
-  const page = { went: [], history: [], listeners: {}, hooks: {}, reloads: 0 };
+  const page = { went: [], history: [], listeners: {}, hooks: {}, parts: {}, reloads: 0, logged: 0 };
   const location = {
     href: `https://site.example/admin/guest.html${hash}`,
     assign: (to) => page.went.push(to),
@@ -85,13 +98,20 @@ const open = (lang = 'en-US', hash = '') => {
     if (to) location.href = new URL(to, location.href).href;
   };
   const listen = (name, handler) => { page.listeners[name] = handler; };
-  const window = { addEventListener: listen, CMS: { registerEventListener: ({ name, handler }) => { page.hooks[name] = handler; } } };
+  const window = {
+    addEventListener: listen,
+    CMS: {
+      registerEventListener: ({ name, handler }) => { page.hooks[name] = handler; },
+      registerValidator: ({ collection, validate }) => { page.hooks[collection] = validate; },
+    },
+  };
+  const part = (id) => { page.parts[id] ??= { addEventListener: (name, handler) => { page.parts[id][name] = handler; }, querySelectorAll: () => [] }; return page.parts[id]; };
   for (const name of ['localStorage', 'sessionStorage', 'indexedDB']) Object.defineProperty(window, name, { get: real, configurable: true });
   window.FileSystemFileHandle = class {};
-  const navigator = { storage: { getDirectory: real } };
-  const document = { documentElement: { lang }, addEventListener: listen, getElementById: () => ({ addEventListener() {} }) };
+  const navigator = { storage: { getDirectory: real }, language: languages[0], languages };
+  const document = { documentElement: { lang }, addEventListener: listen, getElementById: part };
   const history = { state: null, pushState: move, replaceState: move };
-  const context = { window, navigator, document, history, location, URL, MutationObserver: class { observe() {} } };
+  const context = { window, navigator, document, history, location, URL, MutationObserver: class { observe() {} }, console: { error: () => { page.logged += 1; } } };
   runInNewContext(read('guest-texts.js'), context);
   runInNewContext(read('guest.js'), context);
   page.listeners.DOMContentLoaded();
@@ -135,7 +155,66 @@ test('Save opens the page of the Worker with the values in the fragment, once', 
 
   const plain = await save('en-US', { thing: THING, collection: COLLECTION, notes: '  ' });
   assert.equal(plain.page.went[0], `https://opensensor-intake.walkthru-earth.workers.dev/guest#thing=${THING}&collection=${encodeURIComponent(COLLECTION)}&lang=en`);
-  assert.match((await save('de', { thing: THING, collection: COLLECTION })).page.went[0], /&lang=en$/);
+});
+
+test('a browser in a language with no texts here gets English, and the Worker page is not told a language', async () => {
+  for (const [languages, now, sent] of [[['de-DE', 'de', 'en'], ['en-US'], null], [['fr'], ['en-US'], null], [[], ['en-US'], null],
+    [['en-GB', 'de'], ['en-GB', 'de'], 'en'], [['ar-SA', 'de'], ['ar-SA', 'de'], 'ar-EG']]) {
+    // The CMS sets lang of the page to its own language.
+    const { page, navigator } = open(languages[0]?.startsWith('ar') ? 'ar' : 'en-US', '', languages);
+    assert.deepEqual([...navigator.languages], now);
+    assert.equal(navigator.language, now[0]);
+    await page.hooks.postSave({ entry: { data: { thing: THING, collection: COLLECTION } } });
+    assert.equal(new URLSearchParams(new URL(page.went[0]).hash.slice(1)).get('lang'), sent, languages[0]);
+  }
+});
+
+test('an address of another Thing is refused before the next page opens', () => {
+  const other = COLLECTION.replace(THING, THING.replace('123e', '223e'));
+  for (const lang of ['en-US', 'ar']) {
+    const { page } = open(lang);
+    const ask = (thing, collection) => page.hooks.things({ data: { thing, collection } });
+    assert.equal(ask(THING, other).collection, textsOf(lang).guestTexts().other_thing);
+    assert.equal(ask(THING, COLLECTION), undefined);
+    assert.equal(ask(THING.toUpperCase(), COLLECTION), undefined);
+    // The patterns speak for these.
+    for (const [thing, collection] of [['', other], [undefined, undefined], [THING, 'x'], ['123', other]]) assert.equal(ask(thing, collection), undefined);
+  }
+});
+
+test('a Save that opens no page says so and keeps the values', async () => {
+  const data = { thing: THING, collection: COLLECTION, notes: 'a & b' };
+  const next = `https://opensensor-intake.walkthru-earth.workers.dev/guest#thing=${THING}&collection=${encodeURIComponent(COLLECTION)}&notes=a%20%26%20b&lang=en`;
+  const broken = { entry: { get data() { throw new Error('test'); } } };
+  // The event did not come, the event had an entry that cannot be read, and the browser refused to open the page.
+  for (const way of ['none', 'entry', 'refused']) {
+    const { page, history, location } = open();
+    page.hooks.things({ data });
+    if (way === 'entry') await page.hooks.postSave(broken);
+    if (way === 'refused') {
+      location.assign = () => { throw new Error('test'); };
+      await page.hooks.postSave({ entry: { data } });
+    }
+    history.replaceState({}, '', `#/collections/things/entries/${THING}`);
+    history.pushState({}, '', '#/collections/things');
+    assert.deepEqual(page.went, [], way);
+    assert.equal(page.logged, way === 'none' ? 0 : 1);
+    assert.deepEqual([page.parts['nc-root'].hidden, page.parts['guest-note'].hidden, page.parts['guest-failed'].hidden], [true, true, false], way);
+    assert.equal(page.parts['guest-next'].href, next);
+    assert.ok(location.href.endsWith(`${FORM}?${next.split('#')[1].replace('&lang=en', '')}`), way);
+    page.parts['guest-form'].click();
+    assert.equal(page.reloads, 1);
+  }
+  // A Save that worked shows nothing of it, and the arrow of the form is no Save.
+  const { page, history } = open();
+  page.hooks.things({ data });
+  await page.hooks.postSave({ entry: { data } });
+  history.replaceState({}, '', `#/collections/things/entries/${THING}`);
+  assert.deepEqual([page.went, page.parts['guest-next']], [[next], undefined]);
+  const back = open();
+  back.page.hooks.things({ data });
+  back.history.pushState({}, '', '#/collections/things');
+  assert.deepEqual([back.page.went, back.page.parts['guest-next']], [['./'], undefined]);
 });
 
 test('a guest sees only the form, and each way out of it leads to the start page', () => {
