@@ -8,7 +8,7 @@
 // It never fetches the submitted URL, holds no GitHub credential and logs only fixed words.
 // The order for registrations is the rate limit, for POST the origin, shape and size, then the proof of a person or the
 // receipt, then the database. /v1/job has no rate limit step. It checks the token of the job first.
-import { check, COLLECTION, CONSENT, LIMITS, RECEIPT, UUID } from './check.ts';
+import { check, COLLECTION, LIMITS, RECEIPT, UUID } from './check.ts';
 import { MAX_WAITING, WITH_CONTACT } from './config.ts';
 import { isDailyJob, type Keys } from './oidc.ts';
 
@@ -102,7 +102,7 @@ const register = async (request: Request, env: Env, fetcher: typeof fetch, now: 
   if (!checked.ok) return reply(400, { error: 'input', fields: checked.fields });
   // Before the first look at the database, so no answer about a stored row goes to a script.
   if (!await isPerson(checked.token, env, fetcher)) return reply(403, { error: 'challenge' });
-  const { thing, collection, contact, notes, receipt, receiptHash } = checked.entry;
+  const { thing, collection, contact, notes, consent, receipt, receiptHash } = checked.entry;
   const hash = receiptHash ?? await sha256(receipt ?? '');
   const old = await find(env, thing);
   if (old && !same(old.receipt, hash)) return reply(409, { error: 'registered' });
@@ -116,7 +116,7 @@ const register = async (request: Request, env: Env, fetcher: typeof fetch, now: 
     ON CONFLICT (thing) DO UPDATE SET collection = excluded.collection, contact = excluded.contact, notes = excluded.notes,
       consent = excluded.consent, state = 'waiting', pull = NULL, silent = 0, invalid_day = 0, version = excluded.version, sent = excluded.sent, changed = excluded.changed
       WHERE receipt = excluded.receipt AND state IN ('waiting', 'refused')`)
-    .bind(thing, collection, contact, notes, CONSENT, hash, now).run();
+    .bind(thing, collection, contact, notes, consent, hash, now).run();
   return meta.changes === 1 ? reply(202, stateOf(env, thing, { state: 'waiting', pull: null, invalid_day: 0 })) : reply(503, { error: 'full' });
 };
 

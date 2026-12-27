@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { inspect } from 'node:util';
 import YAML from 'yaml';
-import { CONSENT } from '../intake/src/check.ts';
+import { CONSENTS } from '../intake/src/consent.ts';
 import { MAX_WAITING } from '../intake/src/config.ts';
 import { handle } from '../intake/src/index.ts';
 import { HOST, PASS, jwk, setup, sign } from '../intake/test/support.ts';
@@ -148,7 +148,7 @@ const world = (t) => {
   };
   w.register = async (thing, extra = {}) => {
     w.later();
-    const body = { thing, collection: urlOf(thing), contact: EMAIL, consent: CONSENT, receipt: RECEIPT, token: 'x', ...extra };
+    const body = { thing, collection: urlOf(thing), contact: EMAIL, consent: Object.keys(CONSENTS)[0], receipt: RECEIPT, token: 'x', ...extra };
     const response = await handle(new Request(`https://${HOST}/v1/registrations`, { method: 'POST', headers: { origin: `https://${HOST}` }, body: JSON.stringify(body) }), env, inside);
     return response.status;
   };

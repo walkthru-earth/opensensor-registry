@@ -1,3 +1,5 @@
+import { CONSENTS } from './consent.ts';
+
 // The same rules as schema/entry.schema.json for the public fields. The address must end in the folder of the Thing,
 // as the registry asks. The registry checks an entry again before it opens a pull request.
 // The contact is an email address and stays private.
@@ -13,10 +15,8 @@ export const RECEIPT = /^osr_[A-Za-z0-9_-]{43}$/;
 // SHA-256 of the receipt text, from a client that keeps the receipt.
 const RECEIPT_HASH = /^[0-9a-f]{64}$/;
 const HIDDEN = /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u;
-// The version of the consent text in public/index.html. A new text needs a new version here and there.
-export const CONSENT = '2026-12-25';
 
-export type Entry = { thing: string; collection: string; contact: string; notes: string | null; receipt: string | null; receiptHash: string | null };
+export type Entry = { thing: string; collection: string; contact: string; notes: string | null; consent: string; receipt: string | null; receiptHash: string | null };
 export type Checked = { ok: true; entry: Entry; token: string } | { ok: false; fields: string[] };
 
 const FIELDS = ['thing', 'collection', 'contact', 'notes', 'consent', 'receipt', 'receipt_hash', 'token'];
@@ -39,7 +39,8 @@ export const check = (body: unknown): Checked => {
   if (contact.length > LIMITS.contact || !EMAIL.test(contact)) fields.push('contact');
   if ((b.notes !== undefined && b.notes !== null && typeof b.notes !== 'string') || notes.length > LIMITS.notes
     || HIDDEN.test(notes) || EMAIL_IN_NOTES.test(notes)) fields.push('notes');
-  if (b.consent !== CONSENT) fields.push('consent');
+  // The version of the text the person read. Each language has its own.
+  if (typeof b.consent !== 'string' || !Object.hasOwn(CONSENTS, b.consent)) fields.push('consent');
   // Exactly one of the two. They are not trimmed or changed, since a wrong hash would lock the owner out.
   const [receipt, receiptHash] = [b.receipt, b.receipt_hash];
   if (receipt !== undefined && receiptHash !== undefined) fields.push('receipt', 'receipt_hash');
@@ -47,5 +48,5 @@ export const check = (body: unknown): Checked => {
   else if (typeof receipt !== 'string' || !RECEIPT.test(receipt)) fields.push('receipt');
   if (token === '' || token.length > LIMITS.token) fields.push('token');
   if (fields.length > 0) return { ok: false, fields };
-  return { ok: true, token, entry: { thing, collection, contact, notes: notes || null, receipt: (receipt as string | undefined) ?? null, receiptHash: (receiptHash as string | undefined) ?? null } };
+  return { ok: true, token, entry: { thing, collection, contact, notes: notes || null, consent: b.consent as string, receipt: (receipt as string | undefined) ?? null, receiptHash: (receiptHash as string | undefined) ?? null } };
 };

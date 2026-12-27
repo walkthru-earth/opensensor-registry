@@ -1,18 +1,28 @@
 /* The look of the network page, docs/brand.md. Ink text on the light colors, and on dark Main lines on Night. */
 @font-face { font-family: Quicksand; src: url(brand/quicksand.woff2) format("woff2"); font-weight: 500 700; font-display: swap; }
+/* The range is the one of docs/brand.md, so a page with no Arabic does not load the file. */
+@font-face { font-family: Cairo; src: url(brand/cairo.woff2) format("woff2"); font-weight: 200 1000; font-display: swap; unicode-range: U+20, U+A0, U+60C-60D, U+615, U+61B, U+61F, U+621-63A, U+640-656, U+658, U+660-671, U+679, U+67E, U+686, U+688, U+691, U+698, U+6A1, U+6A4, U+6A9, U+6AF, U+6BA, U+6BE, U+6C1-6C3, U+6CC, U+6D2-6D4, U+6F0-6F9, U+FB51, U+FB57-FB59, U+FB67-FB69, U+FB6B-FB6D, U+FB7B-FB7D, U+FB89, U+FB8B, U+FB8D, U+FB8F-FB91, U+FB93-FB95, U+FB9F, U+FBA7-FBA9, U+FBAB-FBAD, U+FBAF, U+FBB1-FBB9, U+FBBD-FBBE, U+FBE8-FBE9, U+FBFD-FBFF, U+FC43-FC44, U+FC64-FC65, U+FC67-FC6B, U+FC6D-FC71, U+FC73-FC77, U+FC79-FC7B, U+FC86-FC87, U+FC8A-FC8B, U+FC8D-FC8F, U+FC91-FC92, U+FC94, U+FC96, U+FCFB-FCFE, U+FD05-FD08, U+FD0D-FD10, U+FD17-FD1A, U+FD21-FD24, U+FD29-FD2C, U+FD3E-FD3F, U+FDF2, U+FE82, U+FE84, U+FE86, U+FE88, U+FE8A-FE8C, U+FE8E, U+FE90-FE92, U+FE94, U+FE96-FE98, U+FE9A-FE9C, U+FE9E-FEA0, U+FEA2-FEA4, U+FEA6-FEA8, U+FEAA, U+FEAC, U+FEAE, U+FEB0, U+FEB2-FEB4, U+FEB6-FEB8, U+FEBA-FEBC, U+FEBE-FEC0, U+FEC2-FEC4, U+FEC6-FEC8, U+FECA-FECC, U+FECE-FED0, U+FED2-FED4, U+FED6-FED8, U+FEDA-FEDC, U+FEDE-FEE0, U+FEE2-FEE4, U+FEE6-FEE8, U+FEEA-FEEC, U+FEEE, U+FEF0, U+FEF2-FEFC; }
 :root { color-scheme: light dark; --main: #9adde7; --ink: #102f48; --bad: #e79add; --ground: #fff; --text: #102f48; --card: #f4faff; --line: #69ccdb; --link: #102f48; --off: #4f6475; }
 @media (prefers-color-scheme: dark) {
   :root { --ground: #121212; --text: #f4faff; --card: #121212; --line: #9adde7; --link: #9adde7; --off: #a3adb3; }
   .maker img { filter: invert(1); }
 }
 * { box-sizing: border-box; }
-body { font: 500 1rem/1.6 Quicksand, system-ui, sans-serif; max-width: 40rem; margin: 0 auto; padding: 1.5rem min(1rem, 5vw) 2rem; background: var(--ground); color: var(--text); overflow-wrap: anywhere; }
-header { display: flex; align-items: center; gap: min(0.75rem, 4vw); font-size: min(1.125rem, 7vw); font-weight: 700; line-height: 1.2; }
+body { font: 500 1rem/1.6 Quicksand, Cairo, system-ui, sans-serif; max-width: 40rem; margin: 0 auto; padding: 1.5rem min(1rem, 5vw) 2rem; background: var(--ground); color: var(--text); overflow-wrap: anywhere; }
+header { display: flex; flex-wrap: wrap; align-items: center; gap: min(0.75rem, 4vw); font-size: min(1.125rem, 7vw); font-weight: 700; line-height: 1.2; }
 header img { flex: none; }
+#languages:not([hidden]) { display: flex; align-items: center; gap: 0.5rem; margin: 0; margin-inline-start: auto; font-size: 1rem; }
+#languages label { margin: 0; white-space: nowrap; }
+header > span { flex: 1; min-width: min(14rem, 60%); }
 h1 { font-size: clamp(2rem, 6vw, 3rem); font-weight: 700; line-height: 1.1; margin: 2rem 0 1rem; }
 h2 { font-size: 1.25rem; font-weight: 700; line-height: 1.2; margin: 2rem 0 0.5rem; }
+/* Other scripts have marks above and below the letters. */
+html:not([lang="en"]) :is(header, h1, h2) { line-height: 1.6; }
 label { display: block; margin: 1.25rem 0 0.25rem; font-weight: 700; }
-input, textarea { width: 100%; padding: 0.625rem; font: inherit; color: var(--text); background: var(--ground); border: 1px solid var(--link); border-radius: 1rem; }
+input, textarea, select { width: 100%; padding: 0.625rem; font: inherit; color: var(--text); background: var(--ground); border: 1px solid var(--link); border-radius: 1rem; }
+select { width: auto; min-height: 2.75rem; padding: 0.25rem 0.625rem; }
+/* The closed menu shows one name. So Cairo loads only when a person goes to the menu or the page is in Arabic. */
+html:not([dir="rtl"]) select:not(:focus, :hover) { font-family: Quicksand, system-ui, sans-serif; }
 textarea { display: block; resize: vertical; }
 button { min-height: 2.75rem; padding: 0.5rem 1.25rem; font: inherit; font-weight: 600; color: var(--link); background: transparent; border: 2px solid var(--link); border-radius: 99rem; cursor: pointer; }
 button:hover { text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 0.2em; }
@@ -24,6 +34,9 @@ a:hover { text-decoration-thickness: 3px; }
 output, code { font-family: ui-monospace, monospace; font-size: 0.9375em; overflow-wrap: anywhere; }
 [aria-invalid="true"] { box-shadow: 0 0 0 3px var(--bad); }
 [aria-invalid="true"]:focus-visible { outline-offset: 4px; }
+/* A name for the id inside of an address. */
+[data-slot="path"] { display: inline-block; max-width: 100%; }
+code bdi { font-family: Quicksand, Cairo, system-ui, sans-serif; }
 .hint, .error { margin: 0.375rem 0 0; font-size: 0.9375rem; line-height: 1.5; }
 .error { padding: 0.375rem 1rem; background: var(--bad); color: var(--ink); font-weight: 700; border-radius: 1rem; }
 .error:empty { display: none; }
