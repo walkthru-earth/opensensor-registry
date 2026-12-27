@@ -46,8 +46,8 @@
   const FORM = '#/collections/things/new';
   const fillIn = () => {
     const [path, ...query] = location.hash.split('?');
-    // The CMS opens the form also with a slash at the end.
-    if (path.replace(/\/+$/, '') !== FORM) return;
+    // The CMS opens the form also without the first slash and with more at the end.
+    if (path.replace(/^#\/?/, '#/').replace(/\/+$/, '') !== FORM) return;
     const values = new URLSearchParams(query.join('?'));
     values.delete('contact');
     try {

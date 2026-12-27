@@ -160,7 +160,7 @@ test('the form gets the GitHub username as the first value of the contact', () =
 
   // The contact of another person in a link, or from before a change of person, goes. The other values stay.
   for (const [hash, next] of [[`${FORM}?contact=owner`, filled], [`${FORM}?contact=owner&contact=x`, filled], [`${FORM}?notes=roof`, `${FORM}?notes=roof&contact=octocat`],
-    [`${FORM}/?contact=owner`, filled], [`${FORM}//`, filled],
+    [`${FORM}/?contact=owner`, filled], [`${FORM}//`, filled], ['#collections/things/new?contact=owner', filled],
     [`${FORM}?notes=a%26b?&contact=owner`, `${FORM}?notes=a%26b%3F&contact=octocat`]]) assert.equal(open({ hash }).location.hash, next, hash);
   page.user = '{"login":"hubot"}';
   page.changed();
