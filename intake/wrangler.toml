@@ -18,7 +18,7 @@ READ_ENVIRONMENT = "intake-read"
 # For guests, docs/guest.md. The repository of the entries, and the client ID of the GitHub App. A client ID is public.
 # While it is empty, or the secret is not set, /v1/guest answers 503 and nothing else changes.
 REPOSITORY = "walkthru-earth/opensensor-registry"
-GUEST_APP_CLIENT_ID = ""
+GUEST_APP_CLIENT_ID = "Iv23liM0UCKTNlh16e50"
 
 # The form page and guest.html, which is served at /guest. The API only answers paths that are not a file here.
 [assets]
