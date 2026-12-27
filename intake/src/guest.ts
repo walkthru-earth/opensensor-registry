@@ -4,8 +4,8 @@
 // The order is the rate limit in index.ts, the origin, the settings, the shape and size, the proof of a person, then GitHub
 // and last the store the guest names. So a script reaches neither GitHub nor a store.
 import { isPerson, readJson, reply } from './common.ts';
-import { branchOf, signIn, type App } from './github.ts';
-import { COLLECTION, EMAIL_IN_NOTES, HIDDEN, PUBLIC_LIMITS, UUID } from './rules.ts';
+import { attemptOf, signIn, type App, type Pull } from './github.ts';
+import { COLLECTION, EMAIL_IN_NOTES, HIDDEN, HIDDEN_IN_NOTES, PUBLIC_LIMITS, SEEN, UUID } from './rules.ts';
 import { isPublic, lookAt } from './store.ts';
 
 export type GuestEnv = {
@@ -16,7 +16,10 @@ export type GuestEnv = {
 export type GuestEntry = { thing: string; collection: string; notes: string };
 // Open pull requests of the bot, those of the old way too. Each one costs a maintainer time.
 export const MAX_OPEN = 20;
-// A branch that is younger can belong to a request that still runs. No request runs this long.
+// Seconds. A branch with no pull request and the same values is used again while it is younger than GO_ON, and a new
+// attempt starts only when the last one is as old as LEFT_OVER. All limits on time of one request together are below the
+// gap between the two, so a request that goes on with a branch has ended before another one gives it up.
+export const GO_ON = 300;
 export const LEFT_OVER = 600;
 // The same limit as in scripts/lib/entry.mjs.
 const MAX_ENTRY_BYTES = 4096;
@@ -35,7 +38,8 @@ export const checkGuest = (body: unknown): { ok: true; entry: GuestEntry; token:
   const thing = text(b.thing).toLowerCase();
   const collection = text(b.collection);
   // The field of the CMS can have more than one line. The entry gets one, and the page shows it so.
-  const notes = text(b.notes).replace(/\s*[\r\n\t]+\s*/g, ' ');
+  // In linear time, since a request can hold thousands of spaces.
+  const notes = text(b.notes).split(/[\r\n\t]+/).map((line) => line.trim()).filter(Boolean).join(' ');
   const token = text(b.token);
   const fields: string[] = [];
   if (Object.keys(b).some((key) => !FIELDS.includes(key))) fields.push('body');
@@ -43,7 +47,7 @@ export const checkGuest = (body: unknown): { ok: true; entry: GuestEntry; token:
   if ([...collection].length > PUBLIC_LIMITS.collection || HIDDEN.test(collection) || !COLLECTION.test(collection)
     || !collection.endsWith(`/thing=${thing}/collection.json`) || !isPublic(collection)) fields.push('collection');
   if ((b.notes !== undefined && b.notes !== null && typeof b.notes !== 'string') || [...notes].length > PUBLIC_LIMITS.notes
-    || HIDDEN.test(notes) || EMAIL_IN_NOTES.test(notes)) fields.push('notes');
+    || HIDDEN_IN_NOTES.test(notes) || (notes !== '' && !SEEN.test(notes)) || EMAIL_IN_NOTES.test(notes)) fields.push('notes');
   if (token === '' || token.length > PUBLIC_LIMITS.token) fields.push('token');
   const entry = { thing, collection, notes };
   if (fields.length === 0 && new TextEncoder().encode(entryText(entry)).length > MAX_ENTRY_BYTES) fields.push('collection');
@@ -65,7 +69,8 @@ const propose = async (entry: GuestEntry, app: App, fetcher: typeof fetch, now: 
   const main = await github.main();
   if (await github.isListed(thing, main)) return reply(409, { error: 'listed' });
   const pulls = await github.pulls();
-  const open = pulls?.find(({ branch }) => [branchOf(thing), `intake/add-${thing}`].includes(branch));
+  const mine = (all?: Pull[]) => all?.find(({ branch }) => attemptOf(thing, branch) > 0 || branch === `intake/add-${thing}`);
+  const open = mine(pulls);
   if (open) return pending(open.number);
   if (!pulls || pulls.filter(({ branch }) => /^(guest|intake)\//.test(branch)).length >= MAX_OPEN) return reply(503, { error: 'full' });
 
@@ -74,20 +79,27 @@ const propose = async (entry: GuestEntry, app: App, fetcher: typeof fetch, now: 
   if (found !== 'good') return reply(422, { error: found });
 
   const content = entryText(entry);
-  let commit = await github.commit(thing, main, content);
-  if (!await github.addBranch(thing, commit)) {
-    // The branch is from a request that runs now, from one that stopped before its pull request, or from a closed one.
-    const old = await github.branch(thing);
-    if (!(now - old.made < LEFT_OVER)) await github.moveBranch(thing, commit);
-    else if (old.text === content) commit = old.commit;
-    else return reply(409, { error: 'busy' });
+  const commit = await github.commit(thing, main, content);
+  const last = await github.lastAttempt(thing);
+  let attempt = (last?.number ?? 0) + 1;
+  if (last) {
+    // From a request that runs now, from one that stopped before its pull request, or from a pull request that is closed.
+    const { made, text: left } = await github.look(thing, last.commit);
+    const age = now - made;
+    // Again, since reading the store takes time and another request can be done by now.
+    const other = mine(await github.pulls());
+    if (other) return pending(other.number);
+    if (age < GO_ON && left === content) attempt = last.number;
+    else if (age < LEFT_OVER) return reply(409, { error: 'busy' });
   }
-  const pull = await github.openPull(thing, `Add Thing ${thing}`, BODY(thing));
-  // Another request can win at each step. Then its pull request is the one, and this answer says so.
-  if (pull) return pull.commit === commit ? reply(201, { pull_url: urlOf(pull.number) }) : pending(pull.number);
-  const other = (await github.pulls())?.find(({ branch }) => branch === branchOf(thing));
-  if (!other) throw new Error('GitHub refused the pull request');
-  return pending(other.number);
+  // A branch is written once and never again, so a pull request always shows what its own request checked.
+  if (attempt !== last?.number && !await github.addBranch(thing, attempt, commit)) return reply(409, { error: 'busy' });
+  const number = await github.openPull(thing, attempt, `Add Thing ${thing}`, BODY(thing));
+  if (number) return reply(201, { pull_url: urlOf(number) });
+  // Two requests went on with the same branch, and the other one was first.
+  const winner = mine(await github.pulls());
+  if (!winner) throw new Error('GitHub refused the pull request');
+  return pending(winner.number);
 };
 
 export const guest = async (request: Request, env: GuestEnv, fetcher: typeof fetch, now: number) => {

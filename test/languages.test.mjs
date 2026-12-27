@@ -80,7 +80,8 @@ test('the English texts are those of the page for guests', () => {
   const g = en.guest;
   assert.deepEqual(blocksOf(read('intake/public/guest.html')), [
     g.page_title, en.shared.header, en.shared.language, g.title, g.intro, fill(g.no_script, { registry_link: g.registry_link }),
-    g.thing, g.collection, g.look_link, g.notes, g.no_notes, g.change, g.public_title, g.public_text, g.no_contact, g.send, g.pull_link, fill(en.shared.made_by, MAKER),
+    g.thing, g.collection, g.look_link, g.notes, g.no_notes, g.change, g.public_title, g.public_text, g.public_place, fill(g.licence, { licence: 'CC BY 4.0' }), g.no_contact, g.send, g.pull_link,
+    g.removal_title, fill(g.removal_text, { email: 'hi@walkthru.earth' }), fill(en.shared.made_by, MAKER),
   ]);
   const script = read('intake/public/guest.js');
   const table = script.slice(script.indexOf('const MESSAGES'), script.indexOf('// The part after #'));

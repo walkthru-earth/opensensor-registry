@@ -7,6 +7,8 @@ const COLLECTION = /^https:\/\/[A-Za-z0-9.-]+(:[0-9]+)?\/([^\s?#@\\<>"]+\/)?coll
 const EMAIL_IN_NOTES = /[^\s@]@[^\s@]/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const HIDDEN = /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u;
+const HIDDEN_IN_NOTES = /(?![\u200c-\u200f]|\p{Variation_Selector})[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/u;
+const SEEN = /(?!\p{Default_Ignorable_Code_Point})\S/u;
 // The English of each message, as in lang/en.json. The rest of the English is in guest.html.
 const MESSAGES = {
   say_wait: 'One moment. We read your collection.json and open the pull request.',
@@ -24,7 +26,7 @@ const MESSAGES = {
   error_slow: 'Too many requests from your network. Wait a minute, then try again.',
   error_listed: 'This Thing is in the registry already. Nothing was sent.',
   error_pending: 'A pull request for this Thing is open already. It can have other values than yours. Look at it on GitHub.',
-  error_busy: 'This Thing was sent a moment ago with other values. Try again in 10 minutes.',
+  error_busy: 'This Thing was sent a few minutes ago, and that is not done yet. Try again in 10 minutes.',
   error_full: 'Too many Things are waiting for a maintainer. Please send it again in a day or two.',
   error_store: 'We could not read your collection.json. It must open for everyone at this address, in 10 seconds and with at most 1 MiB. Then send again.',
   error_collection: 'The file at this address is not the STAC 1.1.0 Collection of this Thing. Its {id} must be the Thing id.',
@@ -41,18 +43,27 @@ const entry = {
   thing: (given.get('thing') ?? '').trim().toLowerCase(),
   collection: (given.get('collection') ?? '').trim(),
   // One line, as the Worker writes it.
-  notes: (given.get('notes') ?? '').trim().replace(/\s*[\r\n\t]+\s*/g, ' '),
+  notes: (given.get('notes') ?? '').trim().split(/[\r\n\t]+/).map((line) => line.trim()).filter(Boolean).join(' '),
 };
+// The same as isPublic in src/store.ts, a host with a public name. A test compares them.
+const isPublic = (address) => {
+  if (!URL.canParse(address)) return false;
+  const labels = new URL(address).hostname.replace(/\.$/, '').split('.');
+  const last = labels.at(-1);
+  return labels.length > 1 && labels.every(Boolean) && /^[a-z][a-z0-9-]*$/.test(last) && !['localhost', 'local', 'internal', 'arpa'].includes(last);
+};
+// The size of the entry as the Worker writes it, which may have 4096 bytes.
+const bytes = new TextEncoder().encode(`collection: ${JSON.stringify(entry.collection)}\nguest: true\n${entry.notes === '' ? '' : `notes: ${JSON.stringify(entry.notes)}\n`}`).length;
 const isEmpty = entry.thing === '' && entry.collection === '';
 const bad = [
   !UUID.test(entry.thing) && 'thing',
   ([...entry.collection].length > 1000 || HIDDEN.test(entry.collection) || !COLLECTION.test(entry.collection)
-    || !entry.collection.endsWith(`/thing=${entry.thing}/collection.json`)) && 'collection',
-  ([...entry.notes].length > 280 || HIDDEN.test(entry.notes) || EMAIL_IN_NOTES.test(entry.notes)) && 'notes',
+    || !entry.collection.endsWith(`/thing=${entry.thing}/collection.json`) || !isPublic(entry.collection) || bytes > 4096) && 'collection',
+  ([...entry.notes].length > 280 || HIDDEN_IN_NOTES.test(entry.notes) || (entry.notes !== '' && !SEEN.test(entry.notes)) || EMAIL_IN_NOTES.test(entry.notes)) && 'notes',
 ].filter(Boolean);
 // Anyone can make a link to this page. So a value is text only, not too long, and a hidden character is one the person sees.
 for (const name of ['thing', 'collection', 'notes']) {
-  at(name).textContent = entry[name].slice(0, 1200).replace(new RegExp(HIDDEN.source, 'gu'), '\ufffd');
+  at(name).textContent = entry[name].slice(0, 1200).replace(new RegExp((name === 'notes' ? HIDDEN_IN_NOTES : HIDDEN).source, 'gu'), '\ufffd');
 }
 at('no-notes').hidden = entry.notes !== '';
 at('guest').hidden = isEmpty;
@@ -163,6 +174,8 @@ at('guest').addEventListener('submit', async (event) => {
     if (response.ok) {
       at('guest').hidden = true;
       say('say_sent', answer.pull_url);
+      // The button that had the focus is gone.
+      at(at('pull').hidden ? 'message' : 'pull').focus();
     } else if (answer.error === 'input') {
       mark(FIELDS.filter((name) => Array.isArray(answer.fields) && answer.fields.includes(name)));
       say(wrong.join() === 'token' ? 'error_challenge' : 'say_bad_link');

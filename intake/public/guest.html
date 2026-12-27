@@ -34,8 +34,10 @@
 
   <section class="note" aria-labelledby="public-title">
     <h2 id="public-title" data-text="guest.public_title">This will be public</h2>
-    <p data-text="guest.public_text">Everyone can read the entry and the notes. They stay in the history on GitHub, also after a removal. So the notes must have no name, email or street address.</p>
-    <p data-text="guest.no_contact">We do not ask who you are, so we cannot write to you. Keep the link you get after sending. Later only a maintainer can change or remove the entry.</p>
+    <p data-text="guest.public_text">Everyone can read the entry, the notes, the Collection and all its data. The entry and the notes stay in the history on GitHub, also after a removal. So the notes must have no name, email or street address.</p>
+    <p data-text="guest.public_place">The place your Collection names is public too, and it can be your home.</p>
+    <p data-text="guest.licence">The data of a registered Thing is published under <a dir="ltr" data-slot="licence" href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener noreferrer">CC BY 4.0</a>. Anyone may use it and must name the source.</p>
+    <p data-text="guest.no_contact">We do not ask who you are, so we cannot write to you. Keep the link you get after sending.</p>
   </section>
 
   <!-- The public site key of the Turnstile widget, the same one as in index.html. The secret key never goes in this file. -->
@@ -45,8 +47,14 @@
   <p><button type="submit" id="send" data-text="guest.send">Send</button></p>
 </form>
 
-<p id="message" role="status" aria-live="polite"></p>
+<p id="message" role="status" aria-live="polite" tabindex="-1"></p>
 <p><a id="pull" data-text="guest.pull_link" target="_blank" rel="noopener noreferrer" hidden>Open the pull request on GitHub</a></p>
+
+<!-- Outside of the form, so it is there before and after sending. -->
+<section class="note" aria-labelledby="removal-title">
+  <h2 id="removal-title" data-text="guest.removal_title">Change or removal</h2>
+  <p data-text="guest.removal_text">You need no GitHub account for this. Write to <strong dir="ltr" data-slot="email"><a href="mailto:hi@walkthru.earth">hi@walkthru.earth</a></strong> and give the Thing id. A maintainer changes the entry or takes it out.</p>
+</section>
 </main>
 <footer data-text="shared.made_by">Made by <span class="maker" dir="ltr" data-slot="maker"><img src="brand/walkthru-earth.svg" alt="" width="18" height="22"> walkthru.earth</span></footer>
 </body>

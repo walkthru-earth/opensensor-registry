@@ -386,12 +386,20 @@
       "text": "الكلام ده هيبقى علني"
     },
     "public_text": {
-      "en": "Everyone can read the entry and the notes. They stay in the history on GitHub, also after a removal. So the notes must have no name, email or street address.",
-      "text": "أي حد يقدر يقرا التسجيل والملاحظات. وهيفضلوا في التاريخ على GitHub حتى بعد الإزالة. عشان كده الملاحظات لازم ميبقاش فيها اسم ولا إيميل ولا عنوان سكن."
+      "en": "Everyone can read the entry, the notes, the Collection and all its data. The entry and the notes stay in the history on GitHub, also after a removal. So the notes must have no name, email or street address.",
+      "text": "أي حد يقدر يقرا التسجيل والملاحظات والـ Collection وكل البيانات اللي فيها. والتسجيل والملاحظات هيفضلوا في التاريخ على GitHub حتى بعد الإزالة. عشان كده الملاحظات لازم ميبقاش فيها اسم ولا إيميل ولا عنوان سكن."
+    },
+    "public_place": {
+      "en": "The place your Collection names is public too, and it can be your home.",
+      "text": "المكان المكتوب في الـ Collection بتاعك علني كمان، وممكن يكون بيتك."
+    },
+    "licence": {
+      "en": "The data of a registered Thing is published under {licence}. Anyone may use it and must name the source.",
+      "text": "بيانات الجهاز المتسجل بتتنشر برخصة {licence}. أي حد من حقه يستخدمها ولازم يذكر المصدر."
     },
     "no_contact": {
-      "en": "We do not ask who you are, so we cannot write to you. Keep the link you get after sending. Later only a maintainer can change or remove the entry.",
-      "text": "إحنا مش بنسألك إنت مين، فمش هنقدر نكتب لك. احتفظ باللينك اللي هيظهر لك بعد ما تبعت. بعد كده مسؤولين السجل بس هما اللي يقدروا يغيروا التسجيل أو يشيلوه."
+      "en": "We do not ask who you are, so we cannot write to you. Keep the link you get after sending.",
+      "text": "إحنا مش بنسألك إنت مين، فمش هنقدر نكتب لك. احتفظ باللينك اللي هيظهر لك بعد ما تبعت."
     },
     "change": {
       "en": "To change something, go back to the form.",
@@ -404,6 +412,14 @@
     "pull_link": {
       "en": "Open the pull request on GitHub",
       "text": "افتح الـ pull request على GitHub"
+    },
+    "removal_title": {
+      "en": "Change or removal",
+      "text": "التغيير والإزالة"
+    },
+    "removal_text": {
+      "en": "You need no GitHub account for this. Write to {email} and give the Thing id. A maintainer changes the entry or takes it out.",
+      "text": "مش محتاج حساب GitHub عشان ده. ابعت لـ {email} واكتب كود الجهاز. حد من مسؤولين السجل هيغير التسجيل أو يشيله."
     },
     "say_wait": {
       "en": "One moment. We read your collection.json and open the pull request.",
@@ -466,8 +482,8 @@
       "text": "فيه pull request مفتوح للجهاز ده بالفعل. ممكن تكون القيم اللي فيه غير قيمك. بص عليه على GitHub."
     },
     "error_busy": {
-      "en": "This Thing was sent a moment ago with other values. Try again in 10 minutes.",
-      "text": "الجهاز ده اتبعت من شوية بقيم تانية. جرب تاني بعد 10 دقايق."
+      "en": "This Thing was sent a few minutes ago, and that is not done yet. Try again in 10 minutes.",
+      "text": "الجهاز ده اتبعت من كام دقيقة، ولسه مخلصش. جرب تاني بعد 10 دقايق."
     },
     "error_full": {
       "en": "Too many Things are waiting for a maintainer. Please send it again in a day or two.",

@@ -1,6 +1,6 @@
 // Signs in as the GitHub App and has the few calls the way for guests needs. The key and the token never leave this file.
-// Each write names a branch guest/add-<uuid> or goes to no branch at all. Nothing here can write to main, delete anything or
-// change a file that is there. docs/guest.md has the sources in the GitHub docs.
+// The only write to a branch makes a new one, guest/add-<uuid>-<number>. Nothing here can move or delete a branch, write to
+// main or change a file that is there. docs/guest.md has the sources in the GitHub docs.
 const API = 'https://api.github.com';
 const MS = 10_000;
 const PAGES = 5;
@@ -62,7 +62,13 @@ const numberOf = (value: unknown): number => {
 };
 
 export type Pull = { branch: string; number: number };
-export const branchOf = (thing: string) => `guest/add-${thing}`;
+export type Attempt = { number: number; commit: string };
+// Each attempt to add a Thing has a branch of its own, counted from 1.
+export const branchOf = (thing: string, attempt: number) => `guest/add-${thing}-${attempt}`;
+export const attemptOf = (thing: string, branch: unknown): number => {
+  const [, number] = /^guest\/add-[0-9a-f-]{36}-([1-9][0-9]{0,8})$/.exec(String(branch)) ?? [];
+  return number && branch === branchOf(thing, Number(number)) ? Number(number) : 0;
+};
 const fileOf = (thing: string) => `things/${thing}.yaml`;
 
 export const signIn = async (app: App, fetcher: typeof fetch, now: number) => {
@@ -97,24 +103,32 @@ export const signIn = async (app: App, fetcher: typeof fetch, now: number) => {
       const next = await call('POST', 'git/trees', { base_tree: tree, tree: [{ path: fileOf(thing), mode: '100644', type: 'blob', content: text }] });
       return shaOf((await call('POST', 'git/commits', { message: `Add Thing ${thing}`, tree: shaOf(next.body.sha), parents: [main] })).body.sha);
     },
-    // false when the branch is there already. This call can only make a branch and never move one.
-    addBranch: async (thing: string, commit: string) =>
-      (await call('POST', 'git/refs', { ref: `refs/heads/${branchOf(thing)}`, sha: commit }, [422])).status !== 422,
-    // The last commit of the branch, its time in seconds and the text of the entry in it.
-    branch: async (thing: string) => {
-      const commit = shaOf((await call('GET', `git/ref/heads/${branchOf(thing)}`)).body.object?.sha);
+    // The last attempt to add this Thing, or undefined when there was none.
+    lastAttempt: async (thing: string): Promise<Attempt | undefined> => {
+      let last: Attempt | undefined;
+      for (const { ref, object } of (await call('GET', `git/matching-refs/heads/guest/add-${thing}-`)).body) {
+        const number = attemptOf(thing, String(ref).replace('refs/heads/', ''));
+        if (number > (last?.number ?? 0)) last = { number, commit: shaOf(object?.sha) };
+      }
+      return last;
+    },
+    // false when the branch is there already. GitHub makes a branch only once, so of two requests only one gets the number.
+    addBranch: async (thing: string, attempt: number, commit: string) =>
+      (await call('POST', 'git/refs', { ref: `refs/heads/${branchOf(thing, attempt)}`, sha: commit }, [422])).status !== 422,
+    // The time of a commit in seconds and the text of the entry in it.
+    look: async (thing: string, commit: string) => {
       const { body: { committer } } = await call('GET', `git/commits/${commit}`);
       const { status, body: file } = await call('GET', `contents/${fileOf(thing)}?ref=${commit}`, undefined, [404]);
       const text = status !== 404 && typeof file.content === 'string'
         ? new TextDecoder().decode(Uint8Array.from(atob(file.content.replace(/\s+/g, '')), (c) => c.charCodeAt(0))) : undefined;
-      return { commit, made: Date.parse(committer?.date) / 1000, text };
+      const made = Date.parse(committer?.date) / 1000;
+      if (!Number.isFinite(made)) throw new Error('GitHub sent no time');
+      return { made, text };
     },
-    // Puts a new commit on a branch that was left over.
-    moveBranch: async (thing: string, commit: string) => { await call('PATCH', `git/refs/heads/${branchOf(thing)}`, { sha: commit, force: true }); },
-    // The number and the commit it shows, or undefined when GitHub refuses it, for example since there is one.
-    openPull: async (thing: string, title: string, text: string) => {
-      const { status, body: pull } = await call('POST', 'pulls', { title, body: text, head: branchOf(thing), base: 'main', maintainer_can_modify: false }, [422]);
-      return status === 422 ? undefined : { number: numberOf(pull.number), commit: shaOf(pull.head?.sha) };
+    // The number, or undefined when GitHub refuses it, for example since this branch has one.
+    openPull: async (thing: string, attempt: number, title: string, text: string) => {
+      const { status, body: pull } = await call('POST', 'pulls', { title, body: text, head: branchOf(thing, attempt), base: 'main', maintainer_can_modify: false }, [422]);
+      return status === 422 ? undefined : numberOf(pull.number);
     },
   };
 };

@@ -55,7 +55,8 @@ export class Element {
   get all(): Element[] { return this.childNodes.flatMap((node) => (node instanceof Element ? [node, ...node.all] : [])); }
   addEventListener(name: string, run: unknown) { this.on[name] = run; }
   scrollIntoView() {}
-  focus() {}
+  focused = 0;
+  focus() { this.focused += 1; }
   checkValidity() { return this.value.includes('@'); }
 }
 for (const name of ['lang', 'dir', 'href']) {
@@ -114,7 +115,7 @@ export const openPage = ({ page = 'index', hash = '', languages = ['en'], files 
       querySelectorAll: (what: string) => root.all.filter((e) => (what === 'button' ? e.name === 'button' : 'data-text' in e.attributes)),
     },
     location: { hash, pathname: '/', reload: () => { reloads.push(hash); } }, history: { replaceState: (_: unknown, __: unknown, path: string) => { addresses.push(path); } },
-    navigator: { languages }, window, URL, URLSearchParams, crypto, btoa, AbortSignal: { timeout },
+    navigator: { languages }, window, URL, URLSearchParams, TextEncoder, crypto, btoa, AbortSignal: { timeout },
     fetch: async (path: string, options: any) => {
       addresses.push(path);
       if (path.startsWith('/v1/')) { sent.push(options); const answer = api(options); return answer instanceof Response ? answer : Response.json(answer); }

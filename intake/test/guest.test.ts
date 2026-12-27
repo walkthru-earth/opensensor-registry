@@ -5,9 +5,10 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { inspect } from 'node:util';
 import { parseEntry } from '../../scripts/lib/entry.mjs';
+import { readSimpleEntry } from '../../scripts/lib/entry-reader.mjs';
 import { formList, readLanguages } from '../../scripts/lib/languages.mjs';
 import { pkcs8Of } from '../src/github.ts';
-import { checkGuest, entryText, LEFT_OVER, MAX_OPEN } from '../src/guest.ts';
+import { checkGuest, entryText, GO_ON, LEFT_OVER, MAX_OPEN } from '../src/guest.ts';
 import { handle, type Env } from '../src/index.ts';
 import * as rules from '../src/rules.ts';
 import { isPublic } from '../src/store.ts';
@@ -29,7 +30,7 @@ const PKCS1 = privateKey.export({ type: 'pkcs1', format: 'pem' }) as string;
 const PKCS8 = privateKey.export({ type: 'pkcs8', format: 'pem' }) as string;
 const read = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8');
 const file = (thing: string) => `things/${thing}.yaml`;
-const branch = (thing: string) => `guest/add-${thing}`;
+const branch = (thing: string, attempt = 1) => `guest/add-${thing}-${attempt}`;
 
 // The calls of the GitHub API that the Worker makes, on real commits, trees and branches. Any other call fails the test.
 const fakeGitHub = () => {
@@ -37,7 +38,7 @@ const fakeGitHub = () => {
   const pulls: any[] = [];
   const calls: { method: string; path: string; body: any }[] = [];
   // Runs before the answer to a call, as another request could.
-  const hook: { before?: (method: string, path: string) => Response | void } = {};
+  const hook: { before?: (method: string, path: string) => Response | void | Promise<void> } = {};
   const clock = { now: NOW };
   let count = 0;
   const sha = () => { count += 1; return String(count).padStart(40, '0'); };
@@ -64,10 +65,11 @@ const fakeGitHub = () => {
     const path = url.pathname.slice(1);
     calls.push({ method, path, body });
     assert.equal(init.redirect, 'manual');
+    assert.ok(init.signal instanceof AbortSignal);
     assert.equal(init.headers['x-github-api-version'], '2026-03-10');
     assert.ok(init.headers['user-agent']);
     const bearer = init.headers.authorization.replace('Bearer ', '');
-    const early = hook.before?.(method, path);
+    const early = await hook.before?.(method, path);
     if (early) return early;
     if (path === `repos/${REPOSITORY}/installation`) return isJwt(bearer) ? json(200, { id: 7 }) : json(401);
     if (path === 'app/installations/7/access_tokens') {
@@ -78,6 +80,7 @@ const fakeGitHub = () => {
     const at = path.replace(`repos/${REPOSITORY}/`, '');
     if (method === 'GET') {
       if (at.startsWith('git/ref/heads/')) { const id = branches.get(at.slice(14)); return id ? json(200, { object: { sha: id } }) : json(404); }
+      if (at.startsWith('git/matching-refs/heads/')) return json(200, [...branches].filter(([name]) => name.startsWith(at.slice(24))).map(([name, id]) => ({ ref: `refs/heads/${name}`, object: { sha: id } })));
       if (at.startsWith('git/commits/')) return json(200, commits.get(at.slice(12)));
       if (at.startsWith('contents/')) {
         const text = filesOf(url.searchParams.get('ref')!)[at.slice(9)];
@@ -105,11 +108,8 @@ const fakeGitHub = () => {
       branches.set(name, body.sha);
       return json(201, {});
     }
-    if (method === 'PATCH' && at.startsWith('git/refs/heads/')) {
-      branches.set(at.slice(15), body.sha);
-      return json(200, {});
-    }
     if (method === 'POST' && at === 'pulls') {
+      assert.equal(body.maintainer_can_modify, false);
       if (body.base !== 'main' || !branches.has(body.head) || pulls.some((p) => p.state === 'open' && p.head.ref === body.head && p.head.repo?.id === 42)) return json(422);
       return json(201, Object.assign(open(body.head), { title: body.title, body: body.body }));
     }
@@ -131,6 +131,7 @@ const world = (t: any, { person = PERSON as any, store = () => Response.json(DOC
     if (to.host === 'api.github.com') return github.answer(to, init);
     if (to.host === 'challenges.cloudflare.com') { asks.push(JSON.parse(init.body)); return Response.json(person); }
     visited.push(to.href);
+    assert.ok(init.signal instanceof AbortSignal);
     assert.deepEqual([init.redirect, init.headers.authorization, init.method, init.body], ['manual', undefined, undefined, undefined]);
     return store(to.href, init);
   }) as typeof fetch;
@@ -247,7 +248,41 @@ test('the rules are those of the entry schema', () => {
   assert.deepEqual([rules.PUBLIC_LIMITS.collection, rules.PUBLIC_LIMITS.notes], [properties.collection.maxLength, properties.notes.maxLength]);
   // The page says the same before a person sends.
   const script = read('../public/guest.js');
-  for (const name of ['COLLECTION', 'EMAIL_IN_NOTES', 'UUID', 'HIDDEN'] as const) assert.ok(script.includes(`const ${name} = ${rules[name]};`), name);
+  for (const name of ['COLLECTION', 'EMAIL_IN_NOTES', 'UUID', 'HIDDEN', 'HIDDEN_IN_NOTES', 'SEEN'] as const) assert.ok(script.includes(`const ${name} = ${rules[name]};`), name);
+});
+
+const FAMILY = '\u{1f468}\u200d\u{1f469}\u200d\u{1f467} \u2764\ufe0f';
+const PERSIAN = '\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645';
+const MARKED = '\u200f\u0633\u0637\u062d A\u200e';
+test('an emoji of a family, Persian and a mark of the direction go through the whole way', async (t) => {
+  for (const notes of [FAMILY, PERSIAN, MARKED]) {
+    const w = world(t);
+    assert.equal((await w.send({ ...good, notes }))[0], 201);
+    const text = w.github.filesOf(branch(THING))[file(THING)];
+    assert.deepEqual(parseEntry(text), { entry: { collection: good.collection, guest: true, notes }, errors: [] });
+    assert.deepEqual(readSimpleEntry(text), { collection: good.collection, notes, hidden: false });
+    const page = await open({ ...VALUES, notes });
+    assert.deepEqual([page.at('notes').textContent, page.at('notes').name, page.at('send').hidden], [notes, 'bdi', false]);
+  }
+});
+
+test('what turns the text around it or hides in it is refused, by the Worker and by the page', async () => {
+  for (const code of [0x202a, 0x202b, 0x202c, 0x202d, 0x202e, 0x2066, 0x2067, 0x2068, 0x2069, 0x061c, 0x200b, 0x2060, 0xfeff, 0xad, 0x34f, 0x3164, 0xe0041, 0x7, 0x1b, 0x85, 0x2028, 0x2029, 0xd800]) {
+    const notes = `a${String.fromCodePoint(code)}b`;
+    const name = code.toString(16);
+    assert.deepEqual(checkGuest({ ...good, notes }), { ok: false, fields: ['notes'] }, name);
+    // A link cannot hold half of a pair.
+    if (code === 0xd800) continue;
+    const page = await open({ ...VALUES, notes });
+    assert.deepEqual([page.at('send').hidden, page.at('notes').textContent], [true, 'a\ufffdb'], name);
+  }
+  // Notes that nobody can see.
+  for (const notes of ['\u200d', '\u200e \u200f']) {
+    assert.deepEqual(checkGuest({ ...good, notes }), { ok: false, fields: ['notes'] });
+    assert.equal((await open({ ...VALUES, notes })).at('send').hidden, true);
+  }
+  // An address has none of the four.
+  assert.deepEqual(checkGuest({ ...good, collection: good.collection.replace('net', 'n\u200det') }), { ok: false, fields: ['collection'] });
 });
 
 test('no note can add a field or a line, and the check of the registry reads back what was sent', () => {
@@ -296,10 +331,6 @@ const redirect = (location: string, status = 302) => new Response(null, { status
 for (const [what, store, error] of [
   ['a store that says no', () => new Response(STORE_TEXT, { status: 404 }), 'store'],
   ['a store that fails', () => { throw new Error(STORE_TEXT); }, 'store'],
-  ['a redirect to http', () => redirect('http://data.example.org/x'), 'store'],
-  ['a redirect to a machine', () => redirect('https://169.254.169.254/latest'), 'store'],
-  ['a redirect to IPv6', () => redirect('https://[::1]/'), 'store'],
-  ['a redirect with a user', () => redirect('https://a:b@data.example.org/'), 'store'],
   ['a redirect to nowhere', () => new Response(null, { status: 302 }), 'store'],
   ['redirects without end', () => redirect('https://data.example.org/again'), 'store'],
   ['a document that is too large', () => new Response('x'.repeat(1024 * 1024 + 1)), 'store'],
@@ -318,6 +349,39 @@ for (const [what, store, error] of [
     assert.ok(!w.log.join().includes(STORE_TEXT));
   });
 }
+
+test('a redirect to an address that is not public is not followed', async (t) => {
+  for (const location of ['http://data.example.org/x', 'https://169.254.169.254/latest', 'https://[::1]/', 'https://a:b@data.example.org/', 'https://nas.local/', '//localhost/']) {
+    // It would get a good document there.
+    const w = world(t, { store: (url) => (url === good.collection ? redirect(location) : Response.json(DOCUMENT)) });
+    assert.deepEqual([await w.send(), w.visited], [[422, { error: 'store' }], [good.collection]], location);
+  }
+});
+
+test('a store or a GitHub that never ends its answer is given up', { timeout: 20_000 }, async (t) => {
+  const limits: number[] = [];
+  const real = AbortSignal.timeout;
+  t.mock.method(AbortSignal, 'timeout', (ms: number) => { limits.push(ms); return real(ms / 200); });
+  // As fetch does it, the signal ends the body too.
+  const endless = (_: string, { signal }: any) => new Response(new ReadableStream({ start(c) { c.enqueue(new Uint8Array([32])); signal?.addEventListener('abort', () => c.error(signal.reason)); } }));
+  const w = world(t, { store: endless });
+  // The timer of AbortSignal does not keep Node running.
+  const awake = setInterval(() => {}, 1000);
+  try {
+    assert.deepEqual(await w.send(), [422, { error: 'store' }]);
+    const from = (async (url: any, init: any) => (String(url).startsWith('https://api.github.com') ? endless('', init) : w.fetcher(url, init))) as typeof fetch;
+    assert.deepEqual(await w.send(good, { from }), [502, { error: 'github' }]);
+  } finally { clearInterval(awake); }
+  assert.ok(limits.every((ms) => ms === 10_000));
+});
+
+test('thousands of spaces in the notes take no time', () => {
+  const start = performance.now();
+  const checked = checkGuest({ ...good, notes: `a${' '.repeat(500_000)}\u00a0b` });
+  assert.deepEqual(checked, { ok: false, fields: ['notes'] });
+  assert.ok(checkGuest({ ...good, notes: `a${' '.repeat(500_000)}\n${'\t '.repeat(100_000)}b` }).ok);
+  assert.ok(performance.now() - start < 2000);
+});
 
 test('a good redirect is followed, and a store without an end is stopped by size and by time', async (t) => {
   const moved = world(t, { store: (url) => (url.includes('/net/') ? redirect('https://cdn.example.org/c.json', 307) : Response.json(DOCUMENT)) });
@@ -355,72 +419,133 @@ test('a request that stopped before its pull request is finished by the next one
   w.github.hook.before = undefined;
   // Other values must wait, since the first request could still run.
   assert.deepEqual(await w.send({ ...good, notes: 'Other' }), [409, { error: 'busy' }]);
-  assert.deepEqual([w.github.branches.get(branch(THING)), w.github.pulls.length], [first, 0]);
+  assert.equal(w.github.pulls.length, 0);
   // The same values go on with the branch as it is.
   assert.deepEqual(await w.send({ ...good, notes: undefined }), [201, { pull_url: urlOf(1) }]);
+  assert.deepEqual([...w.github.branches.keys()], ['main', branch(THING)]);
   assert.equal(w.github.branches.get(branch(THING)), first);
 });
 
-test('a branch that is left over gets the new values on top of main, and no other branch moves', async (t) => {
-  const w = world(t);
-  const main = w.github.branches.get('main')!;
-  w.github.branches.set(branch(THING), w.github.commit({ 'old.txt': 'x', [file(THING)]: 'x' }, [main], NOW - LEFT_OVER));
-  w.github.branches.set(branch(OTHER), 'untouched');
-  assert.equal((await w.send())[0], 201);
-  const id = w.github.branches.get(branch(THING))!;
-  assert.deepEqual([w.github.commits.get(id).parents, w.github.pulls[0].head.sha, w.github.filesOf(id)['old.txt']], [[main], id, undefined]);
-  assert.deepEqual([w.github.branches.get('main'), w.github.branches.get(branch(OTHER))], [main, 'untouched']);
-  // A branch with no entry in it, and one second younger, is not taken.
-  const v = world(t);
-  v.github.branches.set(branch(THING), v.github.commit({}, [], NOW - LEFT_OVER + 1));
-  assert.deepEqual(await v.send(), [409, { error: 'busy' }]);
-});
-
-test('two requests at once give one pull request, and each answer names it', async (t) => {
-  for (const notes of [undefined, 'Other']) {
+test('a left over branch is used again only while it is young, and then left as it is for a new one', async (t) => {
+  for (const [age, notes, status, last] of [
+    [GO_ON - 1, undefined, 201, 1], [GO_ON, undefined, 409, 1], [LEFT_OVER - 1, undefined, 409, 1], [LEFT_OVER, undefined, 201, 2],
+    [0, 'Other', 409, 1], [LEFT_OVER - 1, 'Other', 409, 1], [LEFT_OVER, 'Other', 201, 2],
+  ] as [number, string | undefined, number, number][]) {
     const w = world(t);
-    const answers = await Promise.all([w.send(), w.send({ ...good, notes })]);
-    assert.equal(w.github.pulls.length, 1);
-    assert.equal(answers.filter(([status]) => status === 201).length, 1, inspect(answers));
-    const [, other] = answers.sort(([a], [b]) => a - b);
-    assert.ok([409].includes(other[0]) && ['pending', 'busy'].includes(other[1].error), inspect(other));
-    if (other[1].error === 'pending') assert.equal(other[1].pull_url, urlOf(1));
+    const main = w.github.branches.get('main')!;
+    const old = w.github.commit({ [file(THING)]: entryText({ thing: THING, collection: good.collection, notes: '' }) }, [main], NOW - age);
+    w.github.branches.set(branch(THING), old);
+    // The branch of another Thing, and one that only looks like an attempt.
+    w.github.branches.set(branch(OTHER, 9), old);
+    w.github.branches.set(`${branch(THING, 9)}x`, old);
+    const [found, body] = await w.send({ ...good, notes });
+    assert.deepEqual([found, body.error, w.github.pulls.map((p) => p.head.ref)], [status, status === 201 ? undefined : 'busy', status === 201 ? [branch(THING, last)] : []], `${age} ${notes}`);
+    assert.deepEqual([w.github.branches.get('main'), w.github.branches.get(branch(THING)), w.github.branches.has(branch(THING, 2))], [main, old, last === 2]);
+    if (last === 2) assert.deepEqual(w.github.commits.get(w.github.branches.get(branch(THING, 2))!).parents, [main]);
   }
-  // Another request moved the branch just before the pull request. It has checked values, but not these.
+  // Ten comes after nine.
   const w = world(t);
-  w.github.hook.before = (method, path) => {
-    if (method === 'POST' && path.endsWith('/pulls')) w.github.branches.set(branch(THING), w.github.commit({ [file(THING)]: 'x' }));
-  };
-  assert.deepEqual(await w.send(), [409, { error: 'pending', pull_url: urlOf(1) }]);
+  for (let n = 1; n <= 10; n += 1) w.github.branches.set(branch(THING, n), w.github.commit({}, [], NOW - LEFT_OVER));
+  await w.send();
+  assert.equal(w.github.pulls[0].head.ref, branch(THING, 11));
 });
 
-test('after a maintainer closed the pull request the Thing can be sent again', async (t) => {
+// All of request A runs before one call of request B, and that for each call of B. So the two meet at every point.
+const LONGEST = 240;
+for (const [what, age, a, b, later = 0] of [
+  ['nothing was sent before', undefined, 'A', 'B'], ['nothing was sent before and the values are the same', undefined, 'A', 'A'],
+  ['an old branch is left over', LEFT_OVER, 'A', 'B'], ['an old branch is left over and the values are the same', LEFT_OVER, 'A', 'A'],
+  ['a branch of 599 seconds is left over with the values of B', LEFT_OVER - 1, 'A', 'B'], ['a young branch is left over with the values of B', GO_ON - 1, 'A', 'B'],
+  ['a young branch is left over and the values are the same', GO_ON - 1, 'B', 'B'],
+  // B goes on with the branch and is slow, and A comes as late as B can last.
+  ['a request goes on with a branch for as long as it can', GO_ON - 1, 'A', 'B', LONGEST],
+] as [string, number | undefined, string, string, number?][]) {
+  test(`two requests give one pull request that shows what its own request sent, when ${what}`, async (t) => {
+    let met = 0;
+    for (let at = 0, more = true; more; at += 1) {
+      const w = world(t);
+      if (age !== undefined) w.github.branches.set(branch(THING), w.github.commit({ [file(THING)]: entryText({ thing: THING, collection: good.collection, notes: 'B' }) }, [w.github.branches.get('main')!], NOW - age));
+      let calls = 0;
+      let inner: [number, any] | undefined;
+      let shown: string | undefined;
+      const head = () => w.github.branches.get(w.github.pulls[0].head.ref);
+      w.github.hook.before = async () => {
+        calls += 1;
+        if (calls !== at + 1) return;
+        w.github.hook.before = undefined;
+        inner = await w.send({ ...good, notes: a }, { now: NOW + later });
+        w.github.clock.now = NOW;
+        if (inner[0] === 201) shown = head();
+      };
+      const outer = await w.send({ ...good, notes: b });
+      more = inner !== undefined;
+      if (!inner) break;
+      met += 1;
+      const wins = [[inner, a], [outer, b]].filter(([answer]) => (answer as any)[0] === 201) as [[number, any], string][];
+      const why = `before call ${at + 1} ${inspect([inner, outer])}`;
+      assert.ok(w.github.pulls.length <= 1 && wins.length === w.github.pulls.length, why);
+      for (const [, notes] of wins) assert.match(w.github.filesOf(w.github.pulls[0].head.ref)[file(THING)], new RegExp(`"${notes}"`), why);
+      // The branch of a pull request never changes.
+      if (shown) assert.equal(head(), shown, why);
+      for (const [status, { error }] of [inner, outer]) assert.ok(status === 201 || ['pending', 'busy'].includes(error), why);
+    }
+    assert.ok(met > 8, String(met));
+  });
+}
+
+test('a branch another request made first is not used, and a pull request that is open again stops a new attempt', async (t) => {
+  // The other request has its branch and not yet its pull request.
+  const w = world(t);
+  w.github.hook.before = (_, path) => { if (path.endsWith('/git/refs')) w.github.branches.set(branch(THING), w.github.commit({ [file(THING)]: 'x' })); };
+  assert.deepEqual([await w.send(), w.github.pulls.length], [[409, { error: 'busy' }], 0]);
+  // A maintainer opens a closed one again while the store is read.
+  const v = world(t, { store: () => { v.github.pulls[0].state = 'open'; return Response.json(DOCUMENT); } });
+  v.github.branches.set(branch(THING), v.github.commit({ [file(THING)]: 'x' }, [], NOW - LEFT_OVER));
+  v.github.open(branch(THING)).state = 'closed';
+  assert.deepEqual([await v.send(), v.github.branches.has(branch(THING, 2))], [[409, { error: 'pending', pull_url: urlOf(1) }], false]);
+});
+
+test('the limits on time of one request together are shorter than the gap in which nobody takes a branch', async (t) => {
+  const w = world(t);
+  const limits: number[] = [];
+  const real = AbortSignal.timeout;
+  t.mock.method(AbortSignal, 'timeout', (ms: number) => { limits.push(ms); return real(ms); });
+  // As many pages as it reads, and a branch it goes on with.
+  for (let i = 0; i < 450; i += 1) w.github.open(`x-${i}`, 43);
+  w.github.branches.set(branch(THING), w.github.commit({ [file(THING)]: entryText({ thing: THING, collection: good.collection, notes: '' }) }, [], NOW - GO_ON + 1));
+  assert.equal((await w.send())[0], 201);
+  const total = limits.reduce((sum, ms) => sum + ms, 0) / 1000;
+  assert.ok(limits.length > 20 && total <= LONGEST && LONGEST < LEFT_OVER - GO_ON, String(total));
+});
+
+test('after a maintainer closed the pull request the Thing can be sent again, on a branch of its own', async (t) => {
   const w = world(t);
   await w.send();
   w.github.pulls[0].state = 'closed';
+  const old = w.github.branches.get(branch(THING));
   assert.deepEqual(await w.send({ ...good, notes: 'New' }, { now: NOW + LEFT_OVER }), [201, { pull_url: urlOf(2) }]);
-  assert.match(w.github.filesOf(branch(THING))[file(THING)], /New/);
+  assert.match(w.github.filesOf(branch(THING, 2))[file(THING)], /New/);
+  assert.equal(w.github.branches.get(branch(THING)), old);
 });
 
-test('the Worker writes only new objects, its own branch and a pull request, whatever happens', async (t) => {
+test('the Worker writes only new objects, new branches of its own and a pull request', async (t) => {
   const w = world(t);
   await w.send();
   w.github.pulls[0].state = 'closed';
   await w.send({ ...good, notes: 'New' }, { now: NOW + LEFT_OVER });
-  const writes = w.github.writes();
   const base = `repos/${REPOSITORY}`;
+  const writes = w.github.writes();
+  assert.equal(writes.length, 8);
   for (const { method, path, body } of writes) {
-    const known = method === 'POST' ? [`${base}/git/trees`, `${base}/git/commits`, `${base}/git/refs`, `${base}/pulls`] : [`${base}/git/refs/heads/${branch(THING)}`];
-    assert.ok(known.includes(path), `${method} ${path}`);
-    if (path.endsWith('/git/refs')) assert.equal(body.ref, `refs/heads/${branch(THING)}`);
+    assert.ok(method === 'POST' && [`${base}/git/trees`, `${base}/git/commits`, `${base}/git/refs`, `${base}/pulls`].includes(path), `${method} ${path}`);
+    if (path.endsWith('/git/refs')) assert.ok(body.ref.startsWith(`refs/heads/guest/add-${THING}-`));
     if (path.endsWith('/git/trees')) assert.deepEqual(body.tree.map((e: any) => [e.path, e.mode, e.type, typeof e.content, 'sha' in e]), [[file(THING), '100644', 'blob', 'string', false]]);
   }
-  assert.equal(writes.filter(({ method }) => method === 'PATCH').length, 1);
-  assert.doesNotMatch(read('../src/github.ts') + read('../src/guest.ts'), /'(?:DELETE|PUT)'/);
+  assert.doesNotMatch(read('../src/github.ts') + read('../src/guest.ts'), /'(?:DELETE|PUT|PATCH)'|force/);
 });
 
 test('each failure of GitHub gives the same answer, and no key, token or text reaches an answer or a log', async (t) => {
-  const steps = ['installation', 'access_tokens', 'git/ref/heads/main', `contents/${file(THING)}`, 'pulls', 'git/trees', 'git/commits', 'git/refs'];
+  const steps = ['installation', 'access_tokens', 'git/ref/heads/main', `contents/${file(THING)}`, 'pulls', 'git/trees', 'git/commits', `git/matching-refs/heads/guest/add-${THING}-`, 'git/refs'];
   for (const step of steps) {
     for (const answer of [() => Response.json({ message: TOKEN }, { status: 403 }), () => Response.json({}), () => redirect('https://evil.example/'), () => new Response(TOKEN), () => { throw new Error(`${TOKEN} ${PKCS1}`); }]) {
       const w = world(t);
@@ -470,6 +595,8 @@ test('the page shows the values as text and sends exactly them, once per token',
   assert.deepEqual(JSON.parse(page.sent[0].body), { ...VALUES, notes: notes.replace('\n', ' '), token: 'token' });
   assert.ok(checkGuest(JSON.parse(page.sent[0].body)).ok);
   assert.deepEqual([page.at('message').textContent, page.at('pull').href, page.at('pull').hidden, page.at('guest').hidden], [en.guest.say_sent, urlOf(3), false, true]);
+  // The button is gone, so the focus goes to the link.
+  assert.deepEqual([page.at('pull').focused, page.at('message').focused], [1, 0]);
   await press(page);
   assert.equal(page.sent.length, 1);
   // Nothing of the person got into an address.
@@ -479,9 +606,12 @@ test('the page shows the values as text and sends exactly them, once per token',
 test('the page has no button and asks nothing for values the Worker would refuse', async () => {
   for (const [change, field] of [
     [{ thing: 'x' }, 'thing'], [{ collection: 'javascript:alert(1)//' }, 'collection'], [{ collection: `${good.collection}?a` }, 'collection'], [{ collection: addressOf(OTHER) }, 'collection'],
+    ...['nas.local', '127.0.0.1', '2130706433', 'localhost', 'a..example.org', 'x.internal', 'a.1'].map((host) => [{ collection: good.collection.replace('data.example.org', host) }, 'collection']),
+    [{ collection: good.collection.replace('net', '\u{1f6f0}'.repeat(900)), notes: '\u{1f6f0}'.repeat(200) }, 'collection'],
     [{ notes: 'a@example.org' }, 'notes'], [{ notes: 'x'.repeat(281) }, 'notes'], [{ notes: 'a\u202eb' }, 'notes'],
   ] as [any, string][]) {
     const page = await open({ ...VALUES, ...change });
+    assert.deepEqual(checkGuest({ ...VALUES, ...change, token: 'x' }), { ok: false, fields: field === 'thing' ? ['thing', 'collection'] : [field] });
     assert.deepEqual([page.at('send').hidden, page.widgets.length, page.at('message').textContent], [true, 0, en.guest.say_bad_link], field);
     assert.notEqual(page.at(`${field}-error`).textContent, '');
     assert.doesNotMatch(page.at(field).textContent, /\u202e/);
@@ -524,6 +654,26 @@ test('the page is in the language of the link, with each answer in both language
   assert.deepEqual([page.sent.length, page.at('token-error').textContent, page.widgets.at(-1).language], [0, ar.guest.wrong_token, 'ar-eg']);
 });
 
+test('the page says what is public, the licence and where to ask for a removal, before and after sending', async () => {
+  const html = read('../public/guest.html');
+  // The removal is outside of the form, which goes away after sending.
+  assert.ok(html.indexOf('</form>') < html.indexOf('guest.removal_text'));
+  assert.doesNotMatch(html, /type="checkbox"|data-version|consent\./);
+  for (const [lang, l] of [['en', en], ['ar', ar]] as [string, any][]) {
+    const page = await open({ ...VALUES, lang }, { api: () => Response.json({ pull_url: urlOf(3) }, { status: 201 }) });
+    const link = (slot: string) => page.root.all.find((e) => e.dataset.slot === slot)!;
+    const says = () => {
+      for (const key of ['public_text', 'public_place', 'licence', 'removal_text']) for (const piece of l.guest[key].split(/\{[a-z_]+\}/)) assert.ok(page.root.textContent.includes(piece), key);
+      assert.deepEqual([link('email').textContent, link('email').all[0].attributes.href, link('licence').attributes.href], ['hi@walkthru.earth', 'mailto:hi@walkthru.earth', 'https://creativecommons.org/licenses/by/4.0/']);
+    };
+    says();
+    page.widgets.at(-1).callback('token');
+    await press(page);
+    assert.equal(page.at('guest').hidden, true);
+    says();
+  }
+});
+
 test('every error code of the Worker has a text', () => {
   const codes = [...(read('../src/guest.ts') + read('../src/store.ts')).matchAll(/error: '([a-z]+)'|: '(store|collection)'|return '(store|collection)'/g)].map((m) => m[1] ?? m[2] ?? m[3]);
   assert.deepEqual([...new Set(codes)].filter((code) => code !== 'input').sort(), ['busy', 'challenge', 'closed', 'collection', 'full', 'github', 'listed', 'origin', 'pending', 'store']);
@@ -533,7 +683,7 @@ test('every error code of the Worker has a text', () => {
 test('the page keeps the strict policy, stores nothing and never writes HTML', () => {
   const [page, script] = [read('../public/guest.html'), read('../public/guest.js')];
   assert.doesNotMatch(page, /<script(?![^>]*\ssrc=)|\son[a-z]+=|\sstyle=/i);
-  assert.deepEqual([...new Set([...page.matchAll(/(?:src|href)="https:\/\/([^/"]+)/g)].map((m) => m[1]))].sort(), ['challenges.cloudflare.com', 'github.com']);
+  assert.deepEqual([...new Set([...page.matchAll(/(?:src|href)="https:\/\/([^/"]+)/g)].map((m) => m[1]))].sort(), ['challenges.cloudflare.com', 'creativecommons.org', 'github.com']);
   assert.doesNotMatch(script, /localStorage|sessionStorage|indexedDB|cookie|innerHTML|outerHTML|insertAdjacent|document\.write|DOMParser|console\./);
   const key = (text: string) => /data-sitekey="([^"]+)"/.exec(text)![1];
   assert.equal(key(page), key(read('../public/index.html')));
