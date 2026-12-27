@@ -14,7 +14,7 @@ export type GuestEnv = {
   REPOSITORY?: string; GUEST_APP_CLIENT_ID?: string; GUEST_APP_PRIVATE_KEY?: string;
 };
 export type GuestEntry = { thing: string; collection: string; notes: string };
-// Open pull requests of the bot, those of the old way too. Each one costs a maintainer time.
+// Open pull requests of the bot, on branches that start with guest/ or intake/. Each one costs a maintainer time.
 export const MAX_OPEN = 20;
 // Seconds. A branch with no pull request and the same values is used again while it is younger than GO_ON, and a new
 // attempt starts only when the last one is as old as LEFT_OVER. The clock is read at that decision. All limits on time of one
@@ -120,7 +120,7 @@ export const guest = async (request: Request, env: GuestEnv, fetcher: typeof fet
   if (!repository || !repositoryId || !clientId || !key) return reply(503, { error: 'closed' });
   const checked = checkGuest(await bodyOf(request));
   if (!checked.ok) return reply(400, { error: 'input', fields: checked.fields });
-  if (!await isPerson(checked.token, 'guest', env, fetcher)) return reply(403, { error: 'challenge' });
+  if (!await isPerson(checked.token, env, fetcher)) return reply(403, { error: 'challenge' });
   try {
     return await propose(checked.entry, { repository, repositoryId, clientId, key }, fetcher, clock);
   } catch {

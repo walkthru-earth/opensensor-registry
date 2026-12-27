@@ -12,7 +12,7 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { checkThings } from './lib/collection.mjs';
 import { changedNames, entryNames, readEntry } from './lib/entry.mjs';
-import { authorOf, mixErrors, ownershipErrors, pathErrors } from './lib/ownership.mjs';
+import { authorOf, ownershipErrors, pathErrors } from './lib/ownership.mjs';
 import { ROOT, loadSpec } from './lib/spec.mjs';
 import { selfTest } from './lib/store.mjs';
 import { complain, say } from './lib/text.mjs';
@@ -44,11 +44,8 @@ const selection = () => {
         const entry = readEntry(head, name);
         return { ...entry, errors: [...entry.errors, ...owner(name, { after: entry.entry })] };
       }),
-      refused: author ? [
-        ...pathErrors(author, readFileSync(resolve(from, values.paths), 'utf8').split('\0').filter(Boolean)),
-        ...mixErrors(author, { added: changed.filter((name) => !before.includes(name)), removed }),
-      ] : [],
-      removed: removed.map((name) => ({ name, errors: owner(name, { removed: true }) })),
+      refused: author ? pathErrors(author, readFileSync(resolve(from, values.paths), 'utf8').split('\0').filter(Boolean)) : [],
+      removed: removed.map((name) => ({ name, errors: owner(name) })),
     };
   }
   if (positionals.length > 0) {

@@ -126,9 +126,9 @@ const readThing = async ({ name, id, entry, errors }, spec, options) => {
   if (result.errors.length === 0 && factsError) result.errors.push(factsError);
   if (result.errors.length > 0) return result;
   // The deeper check of the store, its File Items and Parquet files. The pull request check and the daily build use it.
-  // It has its own process and time limit. options.store is false in the intake, and a stand in in most tests.
+  // It has its own process and time limit. options.store is a stand in in most tests.
   const store = options?.store ?? checkStore;
-  const { status, errors: broken, warnings, ...how } = store ? await storeOf(store, entry.collection, spec, options, collection) : { status: 'valid', errors: [], warnings: [] };
+  const { status, errors: broken, warnings, ...how } = await storeOf(store, entry.collection, spec, options, collection);
   const checked = { ...result, status, errors: broken, warnings, storeChecked: how.complete === true, store: how };
   return status === 'valid' ? { ...checked, collection, facts, notes } : checked;
 };
@@ -150,7 +150,7 @@ export const checkThing = async (entry, spec, options) => {
 };
 
 export const BUDGET_MS = 10 * 60_000;
-export const PARALLEL = 8;
+const PARALLEL = 8;
 
 // Checks all entries, a few at a time. No read of a Collection goes on after the budget. The checks of one read just
 // before that can still add ms and stacMs of CHECK_LIMITS. A check of a store that runs at that time ends within graceMs

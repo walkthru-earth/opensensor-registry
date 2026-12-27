@@ -39,7 +39,6 @@ const urlOf = (id) => `https://store.example/net/thing=${id}/collection.json`;
 const yamlOf = (id) => `collection: ${urlOf(id)}\ncontact: octocat\n`;
 
 const GUEST = `collection: ${urlOf(FIXED)}\nguest: true\n`;
-const PRIVATE = `collection: ${urlOf(FIXED)}\ncontact_private: true\n`;
 
 // spawnSync that lets other processes run at the same time.
 const node = (args, env = process.env) => new Promise((done) => {
@@ -74,8 +73,8 @@ const changed = (id, change) => {
   return JSON.stringify(doc);
 };
 
-test('a good entry passes, with and without notes, with a username and with an email address', () => {
-  assert.deepEqual(parseEntry(PRIVATE).errors, []);
+test('a good entry passes, with and without notes, with a username, with an email address and of a guest', () => {
+  assert.deepEqual(parseEntry(GUEST).errors, []);
   assert.deepEqual(parseEntry(yamlOf(FIXED).replace('octocat', 'me.too+things@mail.example.org')).errors, []);
   assert.deepEqual(parseEntry(yamlOf(FIXED)).errors, []);
   assert.deepEqual(parseEntry(`${yamlOf(FIXED)}notes: ${'x'.repeat(280)}\n`).errors, []);
@@ -93,16 +92,15 @@ for (const [what, text, wanted] of [
   ['an email in notes', `${yamlOf(FIXED)}notes: write to me@example.org\n`, /notes must NOT/],
   ['notes that are too long', `${yamlOf(FIXED)}notes: ${'x'.repeat(281)}\n`, /notes must NOT have more than 280/],
   ['a contact that is not a username', yamlOf(FIXED).replace('octocat', '-a--b'), /contact must match/],
-  ['no contact', `collection: ${urlOf(FIXED)}\n`, /needs one of contact, contact_private and guest, and not more than one/],
-  ['both contacts', `${yamlOf(FIXED)}contact_private: true\n`, /needs one of contact, contact_private and guest, and not more than one/],
-  ['a contact and guest', `${yamlOf(FIXED)}guest: true\n`, /needs one of contact, contact_private and guest/],
-  ['contact_private and guest', `${PRIVATE}guest: true\n`, /needs one of contact, contact_private and guest/],
+  ['no contact', `collection: ${urlOf(FIXED)}\n`, /needs one of contact and guest, and not both/],
+  ['a contact and guest', `${yamlOf(FIXED)}guest: true\n`, /needs one of contact and guest, and not both/],
+  // The mark of an older form. No entry may have it.
+  ['contact_private', `collection: ${urlOf(FIXED)}\ncontact_private: true\n`, /additional properties "contact_private"/],
+  ['contact_private beside guest', `${GUEST}contact_private: true\n`, /additional properties "contact_private"/],
+  ['contact_private beside a contact', `${yamlOf(FIXED)}contact_private: true\n`, /additional properties "contact_private"/],
   ['guest false', GUEST.replace('true', 'false'), /guest must be equal to constant/],
   ['guest as text', GUEST.replace('true', '"true"'), /guest must be/],
   ['a name in guest', GUEST.replace('true', 'Someone'), /guest must be/],
-  ['contact_private false', PRIVATE.replace('true', 'false'), /contact_private must be equal to constant/],
-  ['contact_private as text', PRIVATE.replace('true', '"true"'), /contact_private must be/],
-  ['an email in contact_private', PRIVATE.replace('true', 'me@example.org'), /contact_private must be/],
   ['a list', '- a\n', /must be object/],
   ['an empty file', '', /must be object/],
   ['a duplicate key', `${yamlOf(FIXED)}contact: other\n`, /not valid YAML/],
@@ -808,7 +806,7 @@ test('a store that gives no answer in its own time is unreachable, and one that 
   const limits = { bytes: 1000, ms: 50, redirects: 3 };
   try {
     for (const fetcher of [hang, halfway, busy]) assert.equal((await one({ fetcher, limits, budgetMs: 10_000 })).status, 'unreachable');
-    // Cut off in the first try, in the only try as in the intake, between two tries, and before any try.
+    // Cut off in the first try, in the only try, between two tries, and before any try.
     for (const options of [{ fetcher: hang, budgetMs: 100, tries: 1 }, { fetcher: halfway, budgetMs: 100, tries: 1 }, { fetcher: hang, budgetMs: 100 }, { fetcher: halfway, budgetMs: 100 }, { fetcher: busy, budgetMs: 100, waitMs: 200 }, { fetcher: slowly, budgetMs: 150 }, { fetcher: hang, budgetMs: 0 }]) {
       const { status, errors } = await one(options);
       assert.deepEqual([status, errors.length], ['unread', 1]);
@@ -1082,7 +1080,7 @@ test('the page links to the form only when its sign in works', () => {
 test('only a maintainer can change a path outside things/', () => {
   const paths = ['things/a.yaml', 'things', '.github/workflows/validate.yml', 'thingsx/a', '.npmrc'];
   assert.equal(pathErrors({ login: 'octocat' }, paths).length, 4);
-  assert.equal(pathErrors({ login: 'intake[bot]', intake: true }, paths).length, 4);
+  assert.equal(pathErrors({ login: 'registry[bot]', bot: true }, paths).length, 4);
   assert.deepEqual(pathErrors({ login: 'boss', maintainer: true }, paths), []);
 });
 
@@ -1094,31 +1092,24 @@ test('the jobs that can sign in run no package and no check, and the settings th
   for (const name of ['store', 'deploy']) assert.doesNotMatch(JSON.stringify(jobs[name]), /npm |npx |build\.mjs|validate\.mjs|store-catalog\.mjs|scripts\/lib|validator/);
   // The setup fetches and installs the pinned validator, so only a job that cannot sign in runs it.
   assert.match(JSON.stringify(jobs.build), /npm run setup/);
+  assert.deepEqual(Object.keys(jobs), ['build', 'store', 'deploy']);
   assert.deepEqual(Object.keys(jobs).filter((name) => jobs[name].environment === 'catalog'), ['store']);
   // Each job that can sign in. It installs nothing, checks out only this repository and runs only the named scripts.
-  const scripts = {
-    store: ['scripts/store-upload.mjs'], deploy: [], 'intake-read': ['scripts/intake.mjs read'], 'intake-publish': ['scripts/intake.mjs publish'],
-  };
+  const scripts = { store: ['scripts/store-upload.mjs'], deploy: [] };
   assert.deepEqual(Object.keys(jobs).filter((name) => jobs[name].permissions['id-token'] || jobs[name].environment), Object.keys(scripts));
   for (const [name, wanted] of Object.entries(scripts)) {
     const { steps } = jobs[name];
     const runs = steps.flatMap(({ run }) => run ?? []).join('\n');
-    assert.deepEqual([...runs.matchAll(/\bnode (scripts\/intake\.mjs \S+|\S+)/g)].map((m) => m[1]), wanted, name);
+    assert.deepEqual([...runs.matchAll(/\bnode (\S+)/g)].map((m) => m[1]), wanted, name);
     assert.doesNotMatch(runs, /\b(npm|npx|pnpm|yarn|corepack|pip|pipx|uv|pixi|apt|apt-get|brew|curl|wget|gh|git|docker)\b/, name);
     for (const { uses = '', with: input } of steps) {
       assert.doesNotMatch(uses, /^(actions\/(setup-|cache)|\.|docker:)/, name);
       if (uses.startsWith('actions/checkout@')) assert.deepEqual(input, { 'persist-credentials': false }, name);
     }
   }
-  // What the two intake jobs load. The parts that read a Collection are not there, and check loads its own later.
-  const loads = (path) => [...read(path).matchAll(/^import [^;]*?'([^']+)';/gms)].map((m) => m[1]).filter((from) => !from.startsWith('node:'));
-  assert.deepEqual(loads('scripts/intake.mjs'), ['./lib/intake.mjs', './lib/spec.mjs', './lib/text.mjs']);
-  assert.deepEqual(loads('scripts/lib/intake.mjs'), ['./entry-reader.mjs', './text.mjs']);
-  assert.deepEqual(loads('scripts/lib/entry-reader.mjs'), ['./spec.mjs']);
-  assert.deepEqual([loads('scripts/lib/spec.mjs'), loads('scripts/lib/text.mjs')], [[], []]);
-  for (const name of ['intake', 'entry-reader']) assert.doesNotMatch(read(`scripts/lib/${name}.mjs`), /import\(/);
-  assert.equal(read('scripts/intake.mjs').split('import(').length, 3);
-  assert.match(read('scripts/intake.mjs'), /if \(command === 'check'\) \{\n[^\n]*import\('\.\/lib\/intake-check\.mjs'\), import\('\.\/lib\/spec\.mjs'\)/);
+  // No workflow names a secret, and the check knows the bot from a variable.
+  for (const name of ['daily', 'test', 'validate']) assert.doesNotMatch(read(`.github/workflows/${name}.yml`), /\bsecrets\b/, name);
+  assert.deepEqual(YAML.parse(read('.github/workflows/validate.yml')).jobs.entries.steps.at(-1).env, { INTAKE_BOT_LOGIN: '${{ vars.INTAKE_BOT_LOGIN }}' });
   assert.ok(YAML.parse(read('.github/workflows/validate.yml')).on.pull_request.types.includes('edited'));
   // The last rule that matches a path wins, and one without an owner frees it.
   assert.deepEqual(read('.github/CODEOWNERS').split('\n').filter((l) => l && !l.startsWith('#')).map((l) => l.split(/\s+/).filter(Boolean)),
@@ -1149,20 +1140,18 @@ test('no backup and no key is in the repository, and git ignores one that is put
     assert.match(name, secret);
     assert.equal(git('check-ignore', '--no-index', '-q', name).status, 0, name);
   }
-  assert.deepEqual(stdout.split('\0').filter((path) => secret.test(path)), ['intake/schema.sql']);
-  assert.equal(git('check-ignore', '--no-index', '-q', 'intake/schema.sql').status, 1);
-  // The commands in the docs write a backup and read a key outside of any repository.
-  const docs = readFileSync(join(ROOT, 'docs/intake.md'), 'utf8');
-  const paths = [...docs.matchAll(/--output (\S+)|< (\S*\.pem\S*)|\brm (\S+)/g)].map((m) => m[1] ?? m[2] ?? m[3]);
-  assert.ok(paths.length >= 3);
+  assert.deepEqual(stdout.split('\0').filter((path) => secret.test(path)), []);
+  // The commands in the docs read a key and write private rows outside of any repository.
+  const docs = readFileSync(join(ROOT, 'docs/guest.md'), 'utf8');
+  const paths = [...docs.matchAll(/--output (\S+)|< ("[^"]*\.pem")|\brm ("[^"]*"|\S+)/g)].map((m) => m[1] ?? m[2] ?? m[3]);
+  assert.ok(paths.length >= 2);
   for (const path of paths) assert.match(path, /^"\$HOME\//);
 });
 
 test('the store plan is kept out of the checkout and uploaded from where it was put', () => {
   const { jobs } = YAML.parse(readFileSync(join(ROOT, '.github/workflows/daily.yml'), 'utf8'));
   const downloads = Object.values(jobs).flatMap(({ steps }) => steps).filter((s) => s.uses?.startsWith('actions/download-artifact@'));
-  assert.deepEqual(downloads.map((s) => s.with), ['store-plan', 'intake-queue', 'intake-result']
-    .map((name) => ({ name, path: `\${{ runner.temp }}/${name}` })), 'nothing is downloaded into the checkout');
+  assert.deepEqual(downloads.map((s) => s.with), [{ name: 'store-plan', path: '${{ runner.temp }}/store-plan' }], 'nothing is downloaded into the checkout');
   const { steps } = jobs.store;
   assert.ok(steps.includes(downloads[0]));
   const uploads = steps.filter((s) => s.run?.includes('store-upload.mjs')).map((s) => s.run.trim());
@@ -1225,51 +1214,40 @@ test('the upload needs https and no npm package, and stops at the first failed w
   assert.match(stderr, /usage/);
 });
 
-const [someone, boss, bot] = [{ login: 'octocat' }, { login: 'boss', maintainer: true }, { login: 'intake[bot]', intake: true }];
+const [someone, boss, bot] = [{ login: 'octocat' }, { login: 'boss', maintainer: true }, { login: 'registry[bot]', bot: true }];
 const by = (contact) => ({ contact });
-const hidden = { contact_private: true };
 const visitor = { guest: true };
 for (const [what, author, change, allowed] of [
   ['add an entry with the own username', someone, { after: by('OctoCat') }, true],
   ['add an entry with an email address', someone, { after: by('me@example.org') }, true],
   ['add an entry for another user', someone, { after: by('hubot') }, false],
-  ['add a private entry', someone, { after: hidden }, false],
   ['change the own entry', someone, { before: by('Octocat'), after: by('octocat') }, true],
   ['hand the own entry over', someone, { before: by('octocat'), after: by('hubot') }, true],
-  ['make the own entry private', someone, { before: by('octocat'), after: hidden }, false],
   ['take the entry of another user', someone, { before: by('hubot'), after: by('octocat') }, false],
-  ['make the entry of another user private', someone, { before: by('hubot'), after: hidden }, false],
   ['change an entry with an email address', someone, { before: by('me@example.org'), after: by('octocat') }, false],
-  ['take a private entry', someone, { before: hidden, after: by('octocat') }, false],
-  ['remove a private entry', someone, { before: hidden, removed: true }, false],
   ['change an entry nobody can read', someone, { before: null, after: by('octocat') }, false],
   ['break an entry of another user', someone, { before: by('hubot') }, false],
-  ['remove the own entry', someone, { before: by('octocat'), removed: true }, true],
-  ['remove the entry of another user', someone, { before: by('hubot'), removed: true }, false],
-  ['change a private entry as a maintainer', boss, { before: hidden, after: by('hubot') }, true],
-  ['add a private entry as a maintainer', boss, { after: hidden }, true],
-  ['add a private entry as the intake', bot, { after: hidden }, true],
-  ['remove a private entry as the intake', bot, { before: hidden, removed: true }, true],
-  ['change a private entry as the intake', bot, { before: hidden, after: hidden }, false],
-  ['break a private entry as the intake', bot, { before: hidden }, false],
-  ['remove an entry of a user as the intake', bot, { before: by('hubot'), removed: true }, false],
-  ['remove an entry with an email address as the intake', bot, { before: by('me@example.org'), removed: true }, false],
-  ['remove an entry nobody can read as the intake', bot, { before: null, removed: true }, false],
-  ['add an entry for a user as the intake', bot, { after: by('hubot') }, false],
+  ['remove the own entry', someone, { before: by('octocat') }, true],
+  ['remove the entry of another user', someone, { before: by('hubot') }, false],
+  ['remove an entry of a user as the bot', bot, { before: by('hubot') }, false],
+  ['remove an entry with an email address as the bot', bot, { before: by('me@example.org') }, false],
+  ['remove an entry nobody can read as the bot', bot, { before: null }, false],
+  ['change an entry of a user as the bot', bot, { before: by('hubot'), after: by('hubot') }, false],
+  ['add an entry for a user as the bot', bot, { after: by('hubot') }, false],
+  ['add an entry with an email address as the bot', bot, { after: by('me@example.org') }, false],
   ['add an entry of a guest', someone, { after: visitor }, false],
-  ['add an entry of a guest as the intake', bot, { after: visitor }, true],
+  ['add an entry of a guest as the bot', bot, { after: visitor }, true],
   ['add an entry of a guest as a maintainer', boss, { after: visitor }, true],
   ['take an entry of a guest', someone, { before: visitor, after: by('octocat') }, false],
   ['change an entry of a guest', someone, { before: visitor, after: visitor }, false],
-  ['remove an entry of a guest', someone, { before: visitor, removed: true }, false],
-  ['change an entry of a guest as the intake', bot, { before: visitor, after: visitor }, false],
-  ['make an entry of a guest private as the intake', bot, { before: visitor, after: hidden }, false],
-  ['remove an entry of a guest as the intake', bot, { before: visitor, removed: true }, false],
-  ['break an entry of a guest as the intake', bot, { before: visitor }, false],
-  ['turn a private entry into one of a guest as the intake', bot, { before: hidden, after: visitor }, false],
-  ['turn an entry of a user into one of a guest as the intake', bot, { before: by('hubot'), after: visitor }, false],
+  ['remove an entry of a guest', someone, { before: visitor }, false],
+  ['change an entry of a guest as the bot', bot, { before: visitor, after: visitor }, false],
+  ['remove an entry of a guest as the bot', bot, { before: visitor }, false],
+  ['break an entry of a guest as the bot', bot, { before: visitor }, false],
+  ['turn an entry of a user into one of a guest as the bot', bot, { before: by('hubot'), after: visitor }, false],
+  ['give an entry of a guest a contact as the bot', bot, { before: visitor, after: by('hubot') }, false],
   ['change an entry of a guest as a maintainer', boss, { before: visitor, after: by('hubot') }, true],
-  ['remove an entry of a guest as a maintainer', boss, { before: visitor, removed: true }, true],
+  ['remove an entry of a guest as a maintainer', boss, { before: visitor }, true],
   ['take the contact out of the own entry', someone, { before: by('octocat'), after: visitor }, false],
 ]) {
   test(`an author ${allowed ? 'can' : 'cannot'} ${what}`, () => {
@@ -1280,17 +1258,17 @@ for (const [what, author, change, allowed] of [
 const eventOf = (login, author_association, { type = 'User', head = 'o/r', base = 'o/r' } = {}) => join(folder({ 'event.json': JSON.stringify({
   pull_request: { user: { login, type }, author_association, head: { repo: head && { full_name: head } }, base: { repo: { full_name: base } } },
 }) }), 'event.json');
-test('only the named bot on a branch of this repository is the intake', () => {
-  const is = (login, change, name = 'intake[bot]') => authorOf(eventOf(login, 'NONE', { type: 'Bot', ...change }), name).intake;
-  assert.equal(is('intake[bot]'), true);
+test('only the named bot on a branch of this repository is the bot of the registry', () => {
+  const is = (login, change, name = 'registry[bot]') => authorOf(eventOf(login, 'NONE', { type: 'Bot', ...change }), name).bot;
+  assert.equal(is('registry[bot]'), true);
   assert.equal(is('other[bot]'), false);
-  assert.equal(is('intake[bot]', { type: 'User' }), false);
-  assert.equal(is('intake[bot]', { head: 'fork/r' }), false);
-  for (const name of ['github-actions[bot]', 'GitHub-Actions[bot]', 'intake', 'a b[bot]', '[bot]']) assert.throws(() => is('intake[bot]', {}, name), /made for the intake/);
+  assert.equal(is('registry[bot]', { type: 'User' }), false);
+  assert.equal(is('registry[bot]', { head: 'fork/r' }), false);
+  for (const name of ['github-actions[bot]', 'GitHub-Actions[bot]', 'registry', 'a b[bot]', '[bot]']) assert.throws(() => is('registry[bot]', {}, name), /made for this registry/);
   // A fork that was deleted has no head repository.
-  assert.equal(is('intake[bot]', { head: null }), false);
-  assert.equal(is('intake[bot]', {}, ''), false);
-  assert.equal(authorOf(eventOf('intake[bot]', 'NONE', { type: 'Bot' })).intake, false);
+  assert.equal(is('registry[bot]', { head: null }), false);
+  assert.equal(is('registry[bot]', {}, ''), false);
+  assert.equal(authorOf(eventOf('registry[bot]', 'NONE', { type: 'Bot' })).bot, false);
 });
 test('only an owner or a member is a maintainer', () => {
   const is = (association) => authorOf(eventOf('a', association)).maintainer;
@@ -1381,8 +1359,8 @@ test('the form draws Arabic letters in Cairo and all others in Quicksand', { ski
 test('the form and the schema have the same patterns', { skip: !existsSync(join(ROOT, 'admin')) }, () => {
   const { fields } = YAML.parse(readFileSync(join(ROOT, 'admin/config.yml'), 'utf8')).collections[0];
   const { properties } = JSON.parse(readFileSync(join(ROOT, 'schema/entry.schema.json'), 'utf8'));
-  // The form is for people with a GitHub account, so it does not offer contact_private or guest.
-  assert.deepEqual(fields.map((f) => f.name), Object.keys(properties).filter((name) => !['contact_private', 'guest'].includes(name)));
+  // The form is for people with a GitHub account, so it does not offer guest.
+  assert.deepEqual(fields.map((f) => f.name), Object.keys(properties).filter((name) => name !== 'guest'));
   for (const field of fields) {
     const { pattern, maxLength } = properties[field.name];
     if (pattern) assert.equal(new RegExp(field.pattern[0]).source, new RegExp(pattern).source, field.name);
@@ -1467,33 +1445,30 @@ test('the validate command fails a pull request with a bad entry, and passes one
   };
   const run = (base, head, event = eventOf('octocat', 'NONE'), env = {}, paths = ['things/x']) => node([join(ROOT, 'scripts/validate.mjs'), '--base', base, '--head', head, '--event', event, '--paths', join(folder({ paths: paths.map((path) => `${path}\0`).join('') }), 'paths')], { ...process.env, INTAKE_BOT_LOGIN: '', ...env });
   const base = tree({ [`${FIXED}.yaml`]: yamlOf(FIXED) });
-  const hiddenBase = tree({ [`${FIXED}.yaml`]: PRIVATE });
   const guestBase = tree({ [`${FIXED}.yaml`]: GUEST });
-  const intake = eventOf('intake[bot]', 'NONE', { type: 'Bot' });
+  const bot = eventOf('registry[bot]', 'NONE', { type: 'Bot' });
   const wide = [base, tree({ [`${FIXED}.yaml`]: yamlOf(FIXED) })];
-  const env = { INTAKE_BOT_LOGIN: 'intake[bot]' };
-  const other = PRIVATE.replace(FIXED, MOVING);
+  const env = { INTAKE_BOT_LOGIN: 'registry[bot]' };
+  const other = GUEST.replace(FIXED, MOVING);
   // No run changes a file, so they go side by side.
-  const [same, bad, gone, stolen, member, taken, named, unnamed, outside, boss, swap, more, maintained, person, guestLost, guestKept, guestFake, shared, blind] = await inTurns([
+  const [same, bad, gone, stolen, member, taken, outside, boss, swap, botAdds, unnamed, guestLost, guestKept, guestFake, old, shared, blind] = await inTurns([
     [base, tree({ [`${FIXED}.yaml`]: yamlOf(FIXED) })],
     [base, tree({ [`${FIXED}.yaml`]: yamlOf(FIXED), '$(touch x)\n::error::.yaml': 'x' })],
     [base, tree({})],
     [base, tree({}), eventOf('mallory', 'CONTRIBUTOR')],
     [base, tree({}), eventOf('mallory', 'MEMBER')],
     [base, tree({ [`${FIXED}.yaml`]: yamlOf(FIXED).replace('octocat', 'mallory') }), eventOf('mallory', 'NONE')],
-    [hiddenBase, tree({}), intake, env],
-    [hiddenBase, tree({}), intake],
     [...wide, undefined, {}, ['things/x', 'admin/config.yml', '\n::error::x']],
     [...wide, eventOf('boss', 'MEMBER'), {}, ['admin/config.yml']],
-    [hiddenBase, tree({ [`${MOVING}.yaml`]: other }), intake, env],
-    [hiddenBase, tree({ [`${FIXED}.yaml`]: PRIVATE, [`${MOVING}.yaml`]: other }), intake, env],
-    [hiddenBase, tree({ [`${MOVING}.yaml`]: other }), eventOf('boss', 'MEMBER')],
-    // The rule is for the bot only. A person may swap two entries of their own.
-    [base, tree({ [`${MOVING}.yaml`]: yamlOf(FIXED).replace(FIXED, MOVING) })],
+    [guestBase, tree({ [`${MOVING}.yaml`]: other }), bot, env],
+    // A copy at an address of its own is not online, so an add stops at the store and not at a rule.
+    [tree({}), guestBase, bot, env],
+    [tree({}), guestBase, bot],
     // An entry of a guest is not removed by the bot, and the reason says who may. Its fields alone are fine.
-    [guestBase, tree({}), intake, env],
+    [guestBase, tree({}), bot, env],
     [guestBase, tree({}), eventOf('boss', 'MEMBER')],
     [tree({}), guestBase, eventOf('mallory', 'NONE'), env],
+    [tree({}), tree({ [`${FIXED}.yaml`]: GUEST.replace('guest', 'contact_private') }), bot, env],
     [...wide, undefined, { INTAKE_BOT_LOGIN: 'github-actions[bot]' }],
   ], (args) => run(...args)).then(async (runs) => [...runs,
     // Without the list of paths the check would pass what it did not look at.
@@ -1510,20 +1485,20 @@ test('the validate command fails a pull request with a bad entry, and passes one
   assert.equal(member.status, 0);
   assert.equal(taken.status, 1);
   assert.match(taken.stdout, /the author is mallory/);
-  assert.equal(named.status, 0);
-  assert.equal(unnamed.status, 1);
   assert.equal(outside.status, 1);
   assert.match(outside.stdout, /refused admin\/config\.yml is outside things\/[^]* 2 failed/);
   assert.doesNotMatch(outside.stdout, /^\s*::/m);
   assert.equal(boss.status, 0);
   assert.equal(swap.status, 1);
-  assert.match(swap.stdout, /refused the intake cannot remove and add entries in one pull request/);
-  assert.doesNotMatch(more.stdout, /remove and add/);
-  assert.doesNotMatch(maintained.stdout, /remove and add/);
-  assert.doesNotMatch(person.stdout, /remove and add/);
+  assert.match(swap.stdout, /refused [^]*the bot can only add an entry with guest/);
+  assert.match(botAdds.stdout, /unreachable/);
+  assert.doesNotMatch(botAdds.stdout, /refused|contact|maintainer|outside|can only add/);
+  assert.match(unnamed.stdout, /only the bot of this registry or a maintainer can add an entry with guest/);
+  assert.equal(old.status, 1);
+  assert.match(old.stdout, /additional properties "contact_private"/);
   assert.deepEqual([guestLost.status, guestKept.status, guestFake.status], [1, 0, 1]);
-  assert.match(guestLost.stdout, /only a maintainer can change or remove this entry/);
-  assert.match(guestFake.stdout, /only the intake or a maintainer can add an entry with guest/);
+  assert.match(guestLost.stdout, /the bot can only add an entry with guest/);
+  assert.match(guestFake.stdout, /only the bot of this registry or a maintainer can add an entry with guest/);
   assert.equal(shared.status, 2);
   assert.match(shared.stderr, /github-actions\[bot\] is refused/);
   assert.equal(blind.status, 2);

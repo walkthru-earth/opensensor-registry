@@ -1,20 +1,18 @@
-// The texts of the network page, the intake form and the page for guests in each language, docs/languages.md. ready.mjs of intake/ runs
-// this too, so it needs no package.
-import { createHash } from 'node:crypto';
+// The texts of the network page and the page for guests in each language, docs/languages.md. ready.mjs of intake/ runs this
+// too, so it needs no package.
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { CONSENTS } from '../../intake/src/consent.ts';
 import { printable } from './text.mjs';
 
 export const LANGUAGES = fileURLToPath(new URL('../../intake/public/lang/', import.meta.url));
-// ready.mjs writes this list for the form.
+// ready.mjs writes this list for the page for guests.
 export const LIST = 'index.json';
 // A missing or old text in these is an error. In any other language it is a warning, and that text is in English.
 const COMPLETE = ['en', 'ar-EG'];
 // A language gets a folder of its own on the site, and these are taken. Each could be a language tag.
 const TAKEN = ['admin', 'brand'];
-const GROUPS = ['shared', 'network', 'form', 'guest', 'consent'];
+const GROUPS = ['shared', 'network', 'guest'];
 const LIMIT = 1000;
 
 const isObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -75,15 +73,6 @@ const directionOf = (tag) => {
   return (locale.getTextInfo?.() ?? locale.textInfo)?.direction;
 };
 
-// SHA-256 of all a person agrees to, the version and each text, sorted by key.
-const hashOf = (consent) => createHash('sha256').update(JSON.stringify(Object.entries(consent).sort(([a], [b]) => (a < b ? -1 : 1)))).digest('hex');
-// Only the list in intake/src/consent.ts approves a text. The same version with another text is an error, not a new text.
-const approval = ({ version }, hash, approved) => {
-  if (!Object.hasOwn(approved, version)) return { ready: false, errors: [] };
-  const ready = approved[version] === hash;
-  return { ready, errors: ready ? [] : [`consent has the version ${version}, which is approved with another text`] };
-};
-
 const parse = (folder, name) => {
   const json = readFileSync(join(folder, name), 'utf8');
   let doc;
@@ -110,7 +99,7 @@ const headErrors = (tag, doc) => {
   return errors;
 };
 
-const readEnglish = (doc, approved) => {
+const englishErrors = (doc) => {
   const errors = headErrors('en', doc);
   for (const group of GROUPS) {
     if (!isObject(doc[group])) errors.push(`${group} is missing`);
@@ -119,16 +108,11 @@ const readEnglish = (doc, approved) => {
       if (wrong) errors.push(`${group}.${key} ${wrong}`);
     }
   }
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(doc.consent?.version)) errors.push('consent.version is not a date');
-  if (errors.length > 0) return { errors };
-  const consentHash = hashOf(doc.consent);
-  const { ready, errors: other } = approval(doc.consent, consentHash, approved);
-  if (!ready && other.length === 0) other.push(`consent has the version ${doc.consent.version}, which is not approved, and the form needs it`);
-  return { errors: other.map((e) => `${e}. Its SHA-256 is ${consentHash}`), consentHash };
+  return errors;
 };
 
 // Compares one translation with the English. Gives its texts, with English where one is missing or old.
-const readTranslation = (tag, doc, english, approved) => {
+const readTranslation = (tag, doc, english) => {
   const [errors, warnings, missing, texts] = [headErrors(tag, doc), [], [], {}];
   for (const group of GROUPS) {
     const own = has(doc, group) ? doc[group] : {};
@@ -139,7 +123,6 @@ const readTranslation = (tag, doc, english, approved) => {
     for (const key of Object.keys(own)) if (!has(english[group], key)) errors.push(`${group}.${key} is not a known key`);
     texts[group] = {};
     for (const [key, en] of Object.entries(english[group])) {
-      if (group === 'consent' && key === 'version') continue;
       const at = `${group}.${key}`;
       const pair = has(own, key) ? own[key] : undefined;
       texts[group][key] = en;
@@ -157,39 +140,24 @@ const readTranslation = (tag, doc, english, approved) => {
       }
       if (gap === undefined) continue;
       missing.push(at);
-      // Nobody may agree to a text that says something else than the English one.
-      (COMPLETE.includes(tag) || (group === 'consent' && pair !== undefined) ? errors : warnings).push(gap);
+      (COMPLETE.includes(tag) ? errors : warnings).push(gap);
     }
   }
-  const version = isObject(doc.consent) ? doc.consent.version : undefined;
-  if (isObject(doc.consent)) {
-    // A number at the end is for a change of the translation alone.
-    const wanted = `${english.consent.version}-${tag}`;
-    const rest = typeof version === 'string' && version.startsWith(wanted) ? version.slice(wanted.length) : 'x';
-    if (!/^(-([2-9]|[1-9][0-9]+))?$/.test(rest)) errors.push(`consent.version must be ${wanted}`);
-  } else if (COMPLETE.includes(tag)) errors.push('consent.version is missing');
-  const consent = { version, ...texts.consent };
-  // A block with a gap has no hash, so it is never the text of a version.
-  const consentHash = missing.some((at) => at.startsWith('consent.')) ? undefined : hashOf(consent);
-  const { ready, errors: other } = approval(consent, consentHash, approved);
-  return { errors: [...errors, ...other], warnings, language: { ...texts, consent, consentHash, missing, formReady: ready } };
+  return { errors, warnings, language: { ...texts, missing } };
 };
 
-// All languages, English first. Throws with one line for each fault. `formReady` says if the intake form may use a
-// language. When it is false, the whole form is in English. `missing` names the texts that are in English. `consentHash`
-// goes in the list of approved texts once the owner, or the manager agent the owner gave this to, approves the text.
-export const readLanguages = (folder = LANGUAGES, approved = CONSENTS) => {
+// All languages, English first. Throws with one line for each fault. `missing` names the texts that are in English.
+export const readLanguages = (folder = LANGUAGES) => {
   const { doc: english, double } = parse(folder, 'en.json');
-  const { errors: wrong, consentHash } = readEnglish(english, approved);
-  const faults = [...wrong, ...(double === undefined ? [] : [`has the key ${double} twice`])].map((e) => `en.json ${e}`);
+  const faults = [...englishErrors(english), ...(double === undefined ? [] : [`has the key ${double} twice`])].map((e) => `en.json ${e}`);
   if (faults.length > 0) throw new Error(faults.map(printable).join('\n'));
-  const total = GROUPS.reduce((sum, group) => sum + Object.keys(english[group]).length, -1);
-  const languages = [{ ...english, missing: [], warnings: [], consentHash, formReady: true, total }];
+  const total = GROUPS.reduce((sum, group) => sum + Object.keys(english[group]).length, 0);
+  const languages = [{ ...english, missing: [], warnings: [], total }];
   for (const name of readdirSync(folder).filter((n) => n.endsWith('.json') && !['en.json', LIST].includes(n)).sort()) {
     const tag = name.slice(0, -'.json'.length);
     try {
       const { doc, double: again } = parse(folder, name);
-      const { errors, warnings, language } = readTranslation(tag, doc, english, approved);
+      const { errors, warnings, language } = readTranslation(tag, doc, english);
       if (again !== undefined) errors.push(`has the key ${again} twice`);
       faults.push(...errors.map((e) => `${name} ${e}`));
       languages.push({ tag, name: doc.name, dir: doc.dir, ...language, warnings: warnings.map((w) => `${name} ${w}`), total });
@@ -202,5 +170,6 @@ export const readLanguages = (folder = LANGUAGES, approved = CONSENTS) => {
   return languages;
 };
 
-// The list the form reads, with only the languages it may use.
-export const formList = (languages) => languages.filter((l) => l.formReady).map(({ tag, name, dir }) => ({ tag, name, dir }));
+// The list the page for guests reads. A language with no text for that page is only on the network page.
+export const listOf = (languages) => languages.filter(({ guest, missing }) => Object.keys(guest).some((key) => !missing.includes(`guest.${key}`)))
+  .map(({ tag, name, dir }) => ({ tag, name, dir }));

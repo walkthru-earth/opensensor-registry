@@ -6,12 +6,12 @@ import { readFileSync } from 'node:fs';
 const MAINTAINER = new Set(['OWNER', 'MEMBER']);
 const same = (a, b) => a.toLowerCase() === b.toLowerCase();
 
-// bot is the login of the intake bot, from a repository variable. An empty one matches nobody, since a login is never
+// name is the login of the bot of this registry, from a repository variable. An empty one matches nobody, since a login is never
 // empty. The bot counts only for a branch of this repository, since only this repository can start it.
-export const authorOf = (eventFile, bot) => {
-  if (bot && (!/^[A-Za-z0-9-]+\[bot\]$/.test(bot) || same(bot, 'github-actions[bot]'))) {
-    throw new Error('INTAKE_BOT_LOGIN must be the login of a GitHub App made for the intake, as in name[bot]. '
-      + 'github-actions[bot] is refused, since every workflow of the repository would then count as the intake');
+export const authorOf = (eventFile, name) => {
+  if (name && (!/^[A-Za-z0-9-]+\[bot\]$/.test(name) || same(name, 'github-actions[bot]'))) {
+    throw new Error('INTAKE_BOT_LOGIN must be the login of a GitHub App made for this registry, as in name[bot]. '
+      + 'github-actions[bot] is refused, since every workflow of the repository would then count as the bot');
   }
   const pull = JSON.parse(readFileSync(eventFile, 'utf8')).pull_request;
   if (typeof pull?.user?.login !== 'string' || pull.user.login === '') throw new Error('the event file names no pull request author');
@@ -20,7 +20,7 @@ export const authorOf = (eventFile, bot) => {
   return {
     login,
     maintainer: MAINTAINER.has(pull.author_association),
-    intake: login === bot && type === 'Bot' && Boolean(home) && pull.head?.repo?.full_name === home,
+    bot: login === name && type === 'Bot' && Boolean(home) && pull.head?.repo?.full_name === home,
   };
 };
 
@@ -29,28 +29,21 @@ export const authorOf = (eventFile, bot) => {
 export const pathErrors = ({ maintainer }, paths) => (maintainer ? [] : paths.filter((path) => !path.startsWith('things/')))
   .slice(0, 20).map((path) => `${path} is outside things/, and only a maintainer can change it`);
 
-// Removing and adding in one pull request would be a change, which the intake may not make. Two pull requests can still
-// do it, one after the other, and a person reviews each.
-export const mixErrors = ({ intake, maintainer }, { added, removed }) => (intake && !maintainer && added.length > 0 && removed.length > 0
-  ? ['the intake cannot remove and add entries in one pull request'] : []);
-
 // before is the entry on the base branch, null when it cannot be read, and undefined for a new one. after is the entry
-// in the pull request, undefined when it is not valid. removed says that the pull request deletes it.
-export const ownershipErrors = ({ login, maintainer, intake }, { before, after, removed = false }) => {
+// in the pull request, undefined when it is not valid or the pull request deletes it.
+export const ownershipErrors = ({ login, maintainer, bot }, { before, after }) => {
   if (maintainer) return [];
+  // The one thing the bot does. It never changes or removes an entry, whoever it belongs to. An entry that is not valid fails by itself.
+  if (bot) return before === undefined && (after === undefined || after.guest) ? [] : ['the bot can only add an entry with guest'];
   if (before === undefined) {
     if (after === undefined) return [];
-    if (after.contact_private) return intake ? [] : ['only the intake or a maintainer can add an entry with contact_private'];
-    if (after.guest) return intake ? [] : ['only the intake or a maintainer can add an entry with guest'];
+    if (after.guest) return ['only the bot of this registry or a maintainer can add an entry with guest'];
     if (after.contact.includes('@') || same(after.contact, login)) return [];
     return [`contact is not ${login}, the author of this pull request. Use your own username or an email address`];
   }
-  // Not an entry with guest. Nobody has a receipt for one, so the bot has no reason to remove it.
-  if (before?.contact_private && removed && intake) return [];
   if (!before?.contact || before.contact.includes('@')) {
     return ['only a maintainer can change or remove this entry, since its contact is not a GitHub user'];
   }
   if (!same(before.contact, login)) return [`only its contact or a maintainer can change or remove this entry, and the author is ${login}`];
-  if (after?.guest) return ['only a maintainer can take the contact out of an entry'];
-  return after?.contact_private ? ['only a maintainer can make the contact of an entry private'] : [];
+  return after?.guest ? ['only a maintainer can take the contact out of an entry'] : [];
 };
