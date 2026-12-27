@@ -69,8 +69,8 @@ Back on that page shows the form again with the values in it. The arrow of the f
 
 **The switch.** The start page has the link only when the build runs with `FORM_GUEST=true`. The build then adds
 two scripts to `admin/index.html`, and without it that file is the one of this repository. Set the
-repository variable `FORM_GUEST` after a test of the Worker page by hand, and hand it to the build step in
-`daily.yml` like `FORM_SIGN_IN`. The page itself is on the site also without the switch, and nothing links to it.
+repository variable `FORM_GUEST` after a test of the Worker page by hand. `daily.yml` hands it to the build step
+like `FORM_SIGN_IN`. The page itself is on the site also without the switch, and nothing links to it.
 
 **The address.** The form sends nothing by script. It opens this address, and a browser never sends the part
 after `#` to a server.
