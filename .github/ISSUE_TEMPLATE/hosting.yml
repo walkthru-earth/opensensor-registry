@@ -1,0 +1,42 @@
+name: Host my Thing
+description: Ask for a place for the data of a Thing that has no store
+title: "Host a Thing"
+body:
+  - type: markdown
+    attributes:
+      value: |
+        For the owner of an OpenSensor board who has no object store. How it works is in [docs/hosting.md](https://github.com/walkthru-earth/opensensor-registry/blob/main/docs/hosting.md).
+        This issue is public. Do not write an email address, a key or a password here.
+  - type: input
+    id: thing
+    attributes:
+      label: Thing UUID
+      description: The app shows it in the settings of the device
+      placeholder: 123e4567-e89b-12d3-a456-426614174000
+    validations:
+      required: true
+  - type: input
+    id: board
+    attributes:
+      label: Board and sensors
+      placeholder: M5Stack CoreS3 with SEN63C
+    validations:
+      required: true
+  - type: textarea
+    id: purpose
+    attributes:
+      label: What does it measure, and for whom
+      description: One or two sentences. Do not write a street address
+    validations:
+      required: true
+  - type: checkboxes
+    id: terms
+    attributes:
+      label: Please confirm
+      options:
+        - label: I own this board or may speak for its owner
+          required: true
+        - label: The data, the UUID and the H3 cell of its place may be public under the license of the Collection
+          required: true
+        - label: Walkthru.Earth may stop the upload or take the data down, and I keep my own copy
+          required: true

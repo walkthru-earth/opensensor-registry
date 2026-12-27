@@ -13,6 +13,7 @@ builds a network Catalog. Read [README.md](README.md) first.
 | `scripts/validate.mjs`, `scripts/build.mjs` | The two commands |
 | `scripts/lib/` | `entry` reads files, `fetch` reads URLs, `collection` checks a Thing, `document` has the checks that run in a thread with a time limit, `facts` takes the shown values out of it, `network` makes the output with one page for each language, `languages` reads and checks the language files, `store` runs the validator and has the table of what its rules do here, `spec` loads the pins, `text` escapes, `history` carries the last index over, `ownership` says who may change an entry, `admin` checks the copy of the form |
 | `scripts/store-catalog.mjs`, `scripts/store-upload.mjs` | Plan and upload the root, year and month Catalogs of one store, [docs/store-catalogs.md](docs/store-catalogs.md) |
+| `scripts/host-thing.mjs`, `scripts/hosted-catalogs.mjs`, `scripts/lib/hosting.mjs` | A place at source.coop for a Thing with no store, and its Catalogs, [docs/hosting.md](docs/hosting.md) |
 | `admin/` | The Sveltia CMS form, [docs/cms.md](docs/cms.md). The `guest` files are the form without an account |
 | `brand/` | The logo, icons and fonts of the pages and the form, [docs/brand.md](docs/brand.md). `intake/public/` has copies, so change both |
 | `intake/public/lang/` | The texts of the network page and the page for guests, one file for each language, read by `scripts/lib/languages.mjs`, [docs/languages.md](docs/languages.md) |
@@ -91,6 +92,8 @@ Rules that hold in every repo.
 - A job that can sign in to the store or to Pages installs no package and reads no document
   of a Thing. `build` does that and hands files over. Tests check it. What it hands over
   counts as hostile.
+- A hosted Thing is a normal entry. Its product is named by its UUID, one for each Thing, since a key reaches a whole product.
+  The upload takes its stores from `things/` on `main` and never from what `build` hands over. No workflow makes a product or a key.
 - Write no statement about the present state or a weak point of a live service. Say
   what is required.
 - Pin each action to a full commit with a version comment. Keep `permissions: {}`

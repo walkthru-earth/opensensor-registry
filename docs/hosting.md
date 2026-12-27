@@ -1,0 +1,93 @@
+# Host a Thing that has no store
+
+An owner can upload to any store they like. An owner without one can ask Walkthru.Earth for a place on
+[Source Cooperative](https://source.coop). They need no account there and no access to this organization.
+The registry stays a list. The files go from the board to source.coop and never through this repository.
+
+## How it fits together
+
+Each hosted Thing gets a product of its own, named by its UUID.
+
+```text
+https://data.source.coop/walkthru-earth/<uuid>/thing=<uuid>/collection.json
+```
+
+- A key at source.coop reaches a whole product and has no smaller scope [1]. With one product for each Thing, a lost key
+  can harm that Thing and no other.
+- The address follows from the UUID, so an entry needs no new field. A hosted Thing is a normal entry in `things/`, with the
+  same form, the same checks and the same review.
+- The daily workflow finds hosted Things by that address and writes the root, year and month Catalogs of each one,
+  see [store-catalogs.md](store-catalogs.md).
+
+## For an owner
+
+1. Open an issue with the form [Host my Thing](https://github.com/walkthru-earth/opensensor-registry/issues/new?template=hosting.yml).
+   The issue is public. Never put a key, a password or an email address in it.
+2. A maintainer makes the place and agrees with you on a private way to hand over the upload key.
+3. In the app open the settings of the device, then **Cloud upload**, and pick source.coop. Type the values the maintainer
+   gives you. The prefix stays empty.
+4. After the first upload [add the Thing](../README.md#add-a-thing) with the address above.
+
+What you agree to. The data, the UUID and the H3 cell of the place are public under the license your Collection names. You
+own the Thing or may speak for it. Walkthru.Earth can stop the upload or take the data down, and can stop hosting after a
+notice in the issue. Keep your own copy, the files also stay on the card of the board.
+
+## For a maintainer
+
+Look at the request first. Is it one real board, and does its owner ask. Then, on your own computer with the source.coop CLI
+(tested with 0.4.1), signed in as an owner or maintainer of the account.
+
+```sh
+source-coop auth login
+node scripts/host-thing.mjs <uuid> --dry-run
+node scripts/host-thing.mjs <uuid>
+```
+
+The script makes an unlisted product, a service account that can write to this product only, and a key for one year. It then
+lets the service account of the environment `catalog` write there. It prints the settings for the app. The key goes into a
+new file in your home folder that only you can read, and it is never shown.
+
+- Hand the key over in private, never in the issue, then delete the file.
+- No workflow does this, since a service account cannot make a product [1]. It also keeps a person in the loop.
+- When a step fails, the steps before it are done. Look at what is there with `source-coop product view walkthru-earth/<uuid>`
+  and `source-coop service-account view walkthru-earth--<uuid>`, then finish the rest by hand.
+
+| Later | Command |
+| --- | --- |
+| A new key, before the old one ends or when it is lost | `source-coop service-account sign-in add walkthru-earth--<uuid> --key board --expires 1y --out <file>`, then take the old one out with `sign-in remove` |
+| Stop the upload at once | `source-coop service-account edit walkthru-earth--<uuid> --disable` |
+| Take the data down | Remove the entry with a pull request, then look at the product and run `source-coop product delete walkthru-earth/<uuid>`. This deletes the data |
+
+After a key is revoked, a session that is already open can write for up to one hour. Disabling the service account is faster.
+
+## The daily job
+
+`scripts/hosted-catalogs.mjs` does the work in two jobs, like the store of Walkthru.Earth.
+
+- `plan` runs in the job `build` with no sign in. Each store has 3 minutes, 4 run at a time, and the step ends after 10. The
+  order changes each day. A store with a problem is a warning and leaves no mark on the others.
+- `upload` runs in the job `store`. It takes the list of stores from `things/` on `main` and never from the plan, and an entry
+  can only name the product of its own UUID. A failed upload fails the job after all others had their turn.
+
+It runs only when `CATALOG_STORE_URL` and `CATALOG_ROLE_ARN` are set.
+
+## What was tested
+
+On 2026-12-28 with two scratch products on source.coop, deleted after the test.
+
+- The script made both products, accounts and keys. Each key uploaded to its own product. The key of the first was refused
+  at the second.
+- The plan and the upload wrote 9 Catalog documents for each, and a second plan had nothing to do.
+- `npm run validate` read a store in this layout and passed it.
+
+**Not tested.** An upload from a real board to a product named by a UUID, and the two new steps on a GitHub runner.
+
+## Other catalogs
+
+Only Things are hosted. For another dataset use your own repository with the
+[Portolan template](https://github.com/portolan-sdi/portolan-catalog-template) and your own store, or propose it to the
+[Portolan community](https://github.com/portolan-sdi/portolan-data).
+
+## Sources
+
+1. <https://docs.source.coop/automated-access>, read on 2026-12-28

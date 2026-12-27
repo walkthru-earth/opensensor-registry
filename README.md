@@ -30,7 +30,8 @@ The data stays in the store of its owner. Nothing is copied here.
 
 ## Add a Thing
 
-You need a Thing whose `collection.json` anyone can read over https. There are three ways, and each
+You need a Thing whose `collection.json` anyone can read over https. With no store of your own, ask for a place first, see
+[docs/hosting.md](docs/hosting.md). There are three ways, and each
 one ends in a pull request that adds one file.
 
 1. **The form, with a GitHub account.** Open the [form](https://registry.opensensor.space/admin/), sign in and
@@ -198,7 +199,7 @@ no workflow deletes its file in `things/`. [docs/output.md](docs/output.md) has 
 how the 30 days are counted.
 
 The same workflow writes the Catalogs inside the store Walkthru.Earth hosts, see
-[docs/store-catalogs.md](docs/store-catalogs.md). This registry cannot write into
+[docs/store-catalogs.md](docs/store-catalogs.md), and in the place of each [hosted Thing](docs/hosting.md). This registry cannot write into
 the bucket of another owner.
 
 ## Languages
@@ -237,6 +238,7 @@ the files and the rules that hold for all of them.
 | [docs/cms.md](docs/cms.md) | The form in `admin/`, its sign in and its update |
 | [docs/guest.md](docs/guest.md) | The Worker for people without a GitHub account |
 | [docs/store-catalogs.md](docs/store-catalogs.md) | The Catalogs inside one store |
+| [docs/hosting.md](docs/hosting.md) | A place for a Thing that has no store |
 | [docs/languages.md](docs/languages.md) | The texts of the pages and how to translate them |
 | [docs/brand.md](docs/brand.md) | The logo, colors and fonts |
 

@@ -26,6 +26,8 @@ another host, and the first entry holds that UUID. Before you merge a new entry
    the bot of this registry may open that pull request. Look at the commits too, since anyone with
    write access can push to its branch, and merge only what the bot or you wrote. Nobody can be
    asked, so close it when the host leaves a doubt.
+6. An address that starts with `https://data.source.coop/walkthru-earth/<uuid>/`, with the UUID of the Thing, is a
+   [place we gave out](docs/hosting.md). Compare the author with the issue that asked for it.
 
 ### Remove a Thing
 
