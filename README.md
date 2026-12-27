@@ -503,7 +503,8 @@ R=walkthru-earth/opensensor-registry
    new event.
 9. The form, see "Owner setup" in [docs/cms.md](docs/cms.md). When its sign in works, set
    the variable `FORM_SIGN_IN` to `true`, and the network pages link to it. Until then
-   they link to [CONTRIBUTING.md](CONTRIBUTING.md).
+   they link to [CONTRIBUTING.md](CONTRIBUTING.md). `FORM_GUEST` is the switch of the form without an
+   account, see [docs/cms.md](docs/cms.md#add-a-thing-without-an-account).
 10. The store Catalogs if you want them, see [docs/store-catalogs.md](docs/store-catalogs.md).
 11. The intake form if you want it, with its own two environments, App and variables, see
     [Owner setup](docs/intake.md#owner-setup-once).

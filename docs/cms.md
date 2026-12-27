@@ -54,6 +54,50 @@ contact: yharby
 To remove a Thing that is already merged, open a normal pull request on GitHub
 or ask a maintainer. Delete is off in this page.
 
+## Add a Thing without an account
+
+`admin/guest.html` is the same CMS with another config, for a person with no GitHub account.
+It asks for the Thing UUID, the Collection address and notes, and for no contact.
+
+1. The start page has **Sign In with GitHub** and under it **Continue without an account**.
+2. The second one opens the form in the same tab. A line at the top says that nothing is sent yet.
+3. The guest fills in the form and chooses **Save**.
+4. The same tab opens the page of the intake Worker, with the bot check and the **Send** button. The
+   Worker opens the pull request.
+
+Back on that page shows the form again with the values in it. The arrow of the form leads to the start page.
+
+**The switch.** The start page has the link only when the build runs with `FORM_GUEST=true`. The build then adds
+two scripts to `admin/index.html`, and without it that file is the one of this repository. Set the
+repository variable `FORM_GUEST` after a test of the Worker page by hand, and hand it to the build step in
+`daily.yml` like `FORM_SIGN_IN`. The page itself is on the site also without the switch, and nothing links to it.
+
+**The address.** The form sends nothing by script. It opens this address, and a browser never sends the part
+after `#` to a server.
+
+```text
+https://opensensor-intake.walkthru-earth.workers.dev/guest#thing=<uuid>&collection=<encoded>&notes=<encoded>&lang=<en or ar-EG>
+```
+
+Anyone can write such a link by hand, so the Worker page must check each value again.
+
+**How it works with the unchanged CMS.**
+
+| File in `admin/` | What it does |
+| --- | --- |
+| `guest.yml` | The config, with the `test-repo` backend of the CMS. The look and the shared fields are those of `config.yml`, a test compares them |
+| `guest.js` | Runs before the CMS. Opens the Worker page from the `postSave` event of the CMS |
+| `guest-entry.js` | Takes the place of Immutable.js, which the CMS wants from `unpkg.com` for each event. An import map in `guest.html` names it |
+| `guest-texts.js` | Our texts, a block for each language |
+| `guest-start.js` | The link on the start page |
+
+- **The stored sign in is safe.** The CMS deletes a stored sign in that is not for its own backend, and all pages of
+  this site share one browser storage. So `guest.js` gives the CMS of a guest a storage in the memory of
+  the page. It never sees the real one, and nothing a guest types stays in the browser storage. The typed values are
+  in the address of the page in the browser history after **Save**, for Back.
+- **The policy is stricter.** `guest.html` may talk to this site only, not to GitHub.
+- The words Save and Creating are of the CMS and cannot be changed in the config.
+
 ## Review and merge (for maintainers)
 
 A contribution is a normal pull request from a fork [2].
@@ -172,7 +216,7 @@ test sign in under GitHub Settings, Applications.
 | `chunks/` | Parts the CMS loads when needed, unchanged | Same package |
 | `locales/` | Translations of the CMS, unchanged. Only Arabic now | Same package |
 | `fonts/` | Source Sans 3, Noto Mono, Material Symbols Outlined, Latin only | SIL OFL 1.1, and Apache 2.0 for Material Symbols, one file beside each |
-| `SHA256SUMS` | SHA-256 of every file here except `index.html`, `config.yml`, `locales.js` and itself | |
+| `SHA256SUMS` | SHA-256 of every file here except `index.html`, `config.yml`, `locales.js`, the `guest` files and itself | |
 
 - Package `https://registry.npmjs.org/@sveltia/cms/-/cms-5.22.0.tgz`
   SHA-256 `e0938b284c4940ecbbed0de2628c8b24de606f6e50bf86e4e30375a17cc5cc03`
@@ -237,8 +281,8 @@ Arabic letters are drawn in Cairo and all others in Quicksand. The CMS takes one
 English that is the slug hint and the messages that hold both languages.
 
 To add a language, run this from the repository root with the name of its file in the package.
-Then add the labels and hints of the fields to `config.yml` and run the headless check below with it. `locales.js`
-needs no change.
+Then add the labels and hints of the fields to `config.yml` and `guest.yml`, add a block to `guest-texts.js`, and run the
+headless check below with it. `locales.js` needs no change.
 
 ```sh
 V=5.22.0 L=fr bash -euo pipefail <<'LANGUAGE'
@@ -312,14 +356,23 @@ for url in urls:
 open(path, 'w', encoding='utf-8', newline='').write(js)
 FONTS
 
-(cd admin && find . -type f ! -name .DS_Store ! -path ./index.html ! -path ./config.yml ! -path ./locales.js ! -path ./SHA256SUMS | sed 's|^\./||' | LC_ALL=C sort | xargs shasum -a 256 > SHA256SUMS)
+(cd admin && find . -type f ! -name .DS_Store ! -path ./index.html ! -path ./config.yml ! -path ./locales.js ! -name 'guest*' ! -path ./SHA256SUMS | sed 's|^\./||' | LC_ALL=C sort | xargs shasum -a 256 > SHA256SUMS)
 
 sri=sha384-$(openssl dgst -sha384 -binary admin/sveltia-cms.js | openssl base64 -A)
 V=$V SRI=$sri python3 - <<'PIN'
-import os, re
+import base64, hashlib, os, re
+# The version of Immutable.js that this CMS asks for. The policy of guest.html has the hash of the import map.
+library, = re.findall(r'[,{]immutable:`\^([0-9.]+)`', open('admin/sveltia-cms.js', encoding='utf-8').read())
+imports = '{"imports":{"https://unpkg.com/immutable@%s/dist/immutable.es.js":"./guest-entry.js"}}' % library
+digest = base64.b64encode(hashlib.sha256(imports.encode()).digest()).decode()
 for path, pattern, new in [
-    ('admin/index.html', r'integrity="[^"]*"', f'integrity="{os.environ["SRI"]}"'),
-    ('admin/index.html', r'Sveltia CMS [0-9.]+,', f'Sveltia CMS {os.environ["V"]},'),
+    *[(page, pattern, new) for page in ('admin/index.html', 'admin/guest.html') for pattern, new in [
+        (r'integrity="[^"]*"', f'integrity="{os.environ["SRI"]}"'),
+        (r'Sveltia CMS [0-9.]+,', f'Sveltia CMS {os.environ["V"]},'),
+    ]],
+    ('admin/guest.html', r'(?<=<script type="importmap">)[^<]*', imports),
+    ('admin/guest.html', r"'sha256-[^']*'", f"'sha256-{digest}'"),
+    ('admin/guest.yml', r'@sveltia/cms@[0-9.]+/schema', f'@sveltia/cms@{os.environ["V"]}/schema'),
     ('admin/locales.js', r'@sveltia/cms@[0-9.]+/locales', f'@sveltia/cms@{os.environ["V"]}/locales'),
     ('admin/config.yml', r'@sveltia/cms@[0-9.]+/schema', f'@sveltia/cms@{os.environ["V"]}/schema'),
 ]:
@@ -395,6 +448,16 @@ blocked list for 5.22.0 is the version check on `unpkg.com` and, on the real pag
 `www.githubstatus.com`. German has no file here, so it shows English. A new entry there is
 a new call to judge. The form fields and file format are not checked here, so
 also follow the manual test above after a release.
+
+**3. The form without an account.** Build with the switch, serve it, and go the way of a guest in English and in Arabic.
+Save must open the Worker address in the same tab, and the line at the top must be visible.
+
+```sh
+FORM_GUEST=true node scripts/build.mjs --out /tmp/guest-site
+python3 -m http.server 8803 --bind 127.0.0.1 --directory /tmp/guest-site
+```
+
+On `127.0.0.1` the CMS also shows a button for a local repository. It does not on the real host.
 
 ## Why a local copy
 
@@ -476,6 +539,9 @@ test compares them.
 | Form and Editorial Workflow board on a copy with the `test-repo` backend | Entry saves, board loads from the local chunks, no outside request |
 | Form rules, same setup, before the move to a local copy | A bad URL and an email in notes are refused, an upper case UUID is saved lower case |
 | Contact field on the local copy with the `test-repo` backend | `@yharby` is refused, `owner@example.org` is saved |
+| The form without an account, 2026-12-27, headless Chrome at 1280 and 390 px in English and Arabic, and in German and dark mode at 1280 px, with a stand in for the Worker page | Bad values are refused. Save opens the address in the same tab with the values unchanged. Back shows them again. A made up sign in in the browser storage stays as it was |
+| The same in Firefox 162 at 1280 px, in English and Arabic | As in Chrome. Refused values were not tried |
+| The same in Safari, on a phone, with a screen reader, and with the real Worker page | **Not tested** |
 | GitHub sign in, fork, pull request, review board, and the hosts used after sign in | **Not tested** |
 | Sign in popup and renewal with a made up token, 2026-12-26, in Chrome, with the code of [10] on a local server in the place of the sign in Worker | The popup hands its message back. The `POST` to `/auth` passes the policy and shows the error of the stand in. Without the origin in `connect-src` the browser blocks it |
 | A renewal that GitHub accepts, and both Workers with real accounts | **Not tested** |
