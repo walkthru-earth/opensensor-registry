@@ -1,7 +1,9 @@
 # Host a Thing that has no store
 
-An owner can upload to any store they like. An owner without one can ask Walkthru.Earth for a place on
-[Source Cooperative](https://source.coop). They need no account there and no access to this organization.
+There are two ways. An owner who has an object store uses their own. An owner without one can ask Walkthru.Earth for a place on
+[Source Cooperative](https://source.coop), with no account there and no access to this organization. **What Walkthru.Earth hosts
+is public under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).** Anyone may use it, also for business, when they name
+the owner. A board writes this license into its Collection.
 The registry stays a list. The files go from the board to source.coop and never through this repository.
 
 ## How it fits together
@@ -28,8 +30,8 @@ https://data.source.coop/walkthru-earth/<uuid>/thing=<uuid>/collection.json
    gives you. The prefix stays empty.
 4. After the first upload [add the Thing](../README.md#add-a-thing) with the address above.
 
-What you agree to. The data, the UUID and the H3 cell of the place are public under the license your Collection names. You
-own the Thing or may speak for it. Walkthru.Earth can stop the upload or take the data down, and can stop hosting after a
+What you agree to. The data, the UUID and the H3 cell of the place are public under CC BY 4.0. A copy
+that somebody made under this license cannot be called back. You own the Thing or may speak for it. Walkthru.Earth can stop the upload or take the data down, and can stop hosting after a
 notice in the issue. Keep your own copy, the files also stay on the card of the board.
 
 ## For a maintainer

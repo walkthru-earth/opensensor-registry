@@ -5,7 +5,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        For the owner of an OpenSensor board who has no object store. How it works is in [docs/hosting.md](https://github.com/walkthru-earth/opensensor-registry/blob/main/docs/hosting.md).
+        For the owner of an OpenSensor board who has no object store. With a store of your own you do not need this. How it works is in [docs/hosting.md](https://github.com/walkthru-earth/opensensor-registry/blob/main/docs/hosting.md).
         This issue is public. Do not write an email address, a key or a password here.
   - type: input
     id: thing
@@ -36,7 +36,7 @@ body:
       options:
         - label: I own this board or may speak for its owner
           required: true
-        - label: The data, the UUID and the H3 cell of its place may be public under the license of the Collection
+        - label: The data, the UUID and the H3 cell of its place are public under the license CC BY 4.0, also for use by a business
           required: true
         - label: Walkthru.Earth may stop the upload or take the data down, and I keep my own copy
           required: true
