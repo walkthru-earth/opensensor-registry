@@ -3,14 +3,20 @@
 name = "opensensor-gateway"
 main = "src/index.ts"
 compatibility_date = "2026-12-01"
-workers_dev = true
 preview_urls = false
+
+# The host name is a PROPOSAL until the owner confirms it, docs/hosting.md#the-host-name. It stands in this file only, here and in
+# HOSTNAME below. The other way is workers_dev = true, no [[routes]] and a HOSTNAME that ends in .workers.dev.
+workers_dev = false
+[[routes]]
+pattern = "upload.opensensor.space"
+custom_domain = true
 
 # All of these are public. scripts/host-thing.mjs reads them too, for the settings of a board.
 [vars]
 # The host name of this Worker, without https://. It is part of what a board remembers about its uploads. With another name
 # each board sends all its files again, so it stays the same for good.
-HOSTNAME = "opensensor-gateway.walkthru-earth.workers.dev"
+HOSTNAME = "upload.opensensor.space"
 # The one place this Worker writes to. It must be the store in the repository variable CATALOG_STORE_URL, so that the daily
 # workflow makes the Catalogs. A board writes REGION into its Collection.
 UPSTREAM = "https://data.source.coop"
@@ -19,13 +25,16 @@ PREFIX = "opensensor-space/dev"
 REGION = "us-west-2"
 # The service account of this Worker.
 ROLE_ARN = "arn:aws:iam::walkthru-earth--opensensor-gateway:role/FullAccess"
+# Fits the master secret and the settings above, all but ROLE_ARN. "node scripts/host-thing.mjs --check --master <file>" prints it. Without it,
+# or when one of them changes, the Worker answers 503 to all.
+SETTINGS_CHECK = ""
 
-# 60 files in 60 seconds for each Thing, counted in each Cloudflare location on its own. A board sends about 5 in 15 minutes,
-# and one after the other when many wait. The namespace is any number no other Worker of the account uses.
+# 20 files in 60 seconds for each Thing, counted in each Cloudflare location on its own. A board sends about 5 in 15 minutes,
+# and one after the other when many wait. All Things share the requests of a day. The namespace is any number no other Worker of the account uses.
 [[ratelimits]]
 name = "LIMITER"
 namespace_id = "1002"
-simple = { limit = 60, period = 60 }
+simple = { limit = 20, period = 60 }
 
 # No request log.
 [observability]

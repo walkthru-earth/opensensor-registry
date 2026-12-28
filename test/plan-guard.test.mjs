@@ -68,6 +68,7 @@ const hostile = {
   'a title too long for a pattern': [{ title: long }, /its title is no text/],
   'no title': [{ title: undefined }, /its title is no text/],
   'a start in the year 1200': [since(1200), /Catalog documents, and 400 are the limit/],
+  'a date in the year 2099': [{ updated: '2099-01-01T00:00:00Z' }, /updated is more than one day ahead/],
   'too many values': [{ keywords: Array.from({ length: CHECK_LIMITS.items + 1 }, (_, i) => `k${i}`) }, /more than 1000 items/],
 };
 for (const [name, [change, why]] of Object.entries(hostile)) {
@@ -102,6 +103,16 @@ test('a month with more files than an upload takes leaves out its Thing', async 
   await guard.store.filesOf(at);
   assert.equal(String((await guard.store.read(`${at}/collection.json`)).body), '{}');
   assert.match(notes[0], new RegExp(`catalog\\.json would have more than ${MAX_BYTES} bytes`));
+  await guard.stop();
+});
+
+test('a file more than one day ahead is not linked', async () => {
+  const day = (ahead) => new Date(Date.now() + ahead * 24 * 60 * 60_000).toISOString().slice(0, 10).split('-');
+  const name = ([y, m, d]) => `year=${y}/month=${m}/day=${d}/data_0000.json`;
+  const files = [name(day(0)), name(day(1)), name(day(3)), name(['2099', '01', '01']), 'collection.json'];
+  const { notes, at, guard } = guarded(example(BAD), files);
+  assert.deepEqual([...(await guard.store.filesOf(at)).keys()], [files[0], files[1], files[4]].map((path) => `${at}/${path}`));
+  assert.match(notes[0], /has 2 files more than one day ahead/);
   await guard.stop();
 });
 

@@ -6,9 +6,9 @@ const PROBE = '[0-9a-f]{32}-[1-9][0-9]{0,9}\\.json';
 const KIB = 1024;
 
 // What a file says wrong about itself, as the code of the answer. The board shows it, so it is one of these words.
-export type Fault = 'InvalidItem' | 'InvalidCollection' | 'LicenseNotAllowed' | 'MovingThing' | 'PublicEndpointWrong';
-// The Thing, and where people read its files.
-export type Place = { thing: string; platform: string; bucket: string; prefix: string };
+export type Fault = 'DateInFuture' | 'InvalidItem' | 'InvalidCollection' | 'LicenseNotAllowed' | 'MovingThing' | 'PublicEndpointWrong';
+// The Thing, where people read its files, and the time.
+export type Place = { thing: string; platform: string; bucket: string; prefix: string; now: number };
 
 export type Kind = {
   pattern: string;
@@ -22,7 +22,15 @@ export type Kind = {
 };
 
 const parse = (body: Uint8Array): any => {
-  try { return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(body)); } catch { return undefined; }
+  // A byte order mark stays in the text and is then no JSON, as for each reader after this one.
+  try { return JSON.parse(new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(body)); } catch { return undefined; }
+};
+
+// One day ahead is the most, for a file name and for a Collection. All Things share the root Catalog, and it takes the latest date.
+const DAY_MS = 24 * 60 * 60_000;
+export const isAhead = (name: string, now: number) => {
+  const [, year, month, day] = /year=(\d{4})\/month=(\d{2})\/day=(\d{2})\//.exec(name) ?? [];
+  return year !== undefined && Date.UTC(Number(year), Number(month) - 1, Number(day)) > now + DAY_MS;
 };
 
 // A hosted place is for a Thing that stays where it is, since the files of a moving one show where a person was. Each File
@@ -44,12 +52,15 @@ const itemFault = (body: Uint8Array, { thing }: Place): Fault | undefined => {
   return mobility === 'fixed' ? undefined : mobility === 'moving' ? 'MovingThing' : 'InvalidItem';
 };
 
-const collectionFault = (body: Uint8Array, { thing, platform, bucket, prefix }: Place): Fault | undefined => {
+const collectionFault = (body: Uint8Array, { thing, platform, bucket, prefix, now }: Place): Fault | undefined => {
   const collection = parse(body);
   if (collection?.type !== 'Collection' || collection.id !== thing) return 'InvalidCollection';
   if (collection.license !== 'CC-BY-4.0') return 'LicenseNotAllowed';
   const mobility = collection['opensensor:mobility'];
   if (mobility !== 'fixed') return mobility === 'moving' ? 'MovingThing' : 'InvalidCollection';
+  const updated = typeof collection.updated === 'string' ? Date.parse(collection.updated) : Number.NaN;
+  if (Number.isNaN(updated)) return 'InvalidCollection';
+  if (updated > now + DAY_MS) return 'DateInFuture';
   // A board that does not know the public address names this Worker, where nobody can read. The glob and the store lead readers
   // to the data, so both must be the place this Worker writes to.
   const stores = Object.values(collection['storage:schemes'] ?? {}) as any[];

@@ -4,7 +4,7 @@ import { Buffer } from 'node:buffer';
 import { isMainThread, parentPort, workerData } from 'node:worker_threads';
 import { CHECK_LIMITS, sizeError } from './collection.mjs';
 import { TITLE_LENGTH } from './facts.mjs';
-import { MAX_BYTES, MAX_DOCUMENTS, planErrors } from './plan-guard.mjs';
+import { AHEAD_MS, MAX_BYTES, MAX_DOCUMENTS, planErrors } from './plan-guard.mjs';
 import { loadScripts } from './spec.mjs';
 
 const problemOf = (at, body, paths, spec) => {
@@ -20,6 +20,7 @@ const problemOf = (at, body, paths, spec) => {
   if (large) return large;
   const { title } = collection;
   if (typeof title !== 'string' || title.length > TITLE_LENGTH || !title.isWellFormed()) return `its title is no text of at most ${TITLE_LENGTH} characters`;
+  if (Date.parse(collection.updated) > Date.now() + AHEAD_MS) return 'its field updated is more than one day ahead';
   if (spec.validateDocument('collection.json', collection, spec.loadRegistries()).errors.length > 0) return undefined;
 
   const item = new RegExp(`^year=[0-9]{4}/month=(0[1-9]|1[0-2])/day=(0[1-9]|[12][0-9]|3[01])/${spec.FILE_NAME}\\.json$`);

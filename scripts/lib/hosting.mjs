@@ -1,8 +1,9 @@
 // The Things that Walkthru.Earth hosts, docs/hosting.md. gateway/hosted.json lists them with the version of their key, and
 // gateway/wrangler.toml says where their files go. The Worker in gateway/ uses the same two files.
+import { execFileSync } from 'node:child_process';
 import { lstatSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, relative, sep } from 'node:path';
-import { UUID, versionOf } from '../../gateway/src/keys.ts';
+import { UUID, checkOf, versionOf } from '../../gateway/src/keys.ts';
 import { ROOT } from './spec.mjs';
 
 export { UUID };
@@ -30,13 +31,50 @@ export const writeHosted = (hosted, file = HOSTED_FILE) => {
 // that has ended never works again.
 export const nextVersion = (old = 0, now = Date.now()) => Math.max(Number(new Date(now).toISOString().replace(/\D/g, '').slice(0, 14)), old + 1);
 
+// The Things whose version in the list is not a new one. A line may come or change only with a version above each one the
+// Thing had before, or an ended key would work again, as after a pull request is taken back. The past is the one of the
+// branch that is checked out, with one step for each merge.
+export const endedVersions = (root) => {
+  const git = (...args) => execFileSync('git', ['-C', root, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+  if (git('rev-parse', '--is-shallow-repository').trim() !== 'false') throw new Error('this checkout has no full history, so the versions cannot be compared');
+  const [highest, ended] = [new Map(), new Set()];
+  let last = {};
+  for (const commit of git('log', '--first-parent', '--reverse', '--format=%H', '--', 'gateway/hosted.json').split('\n').filter(Boolean)) {
+    let hosted = {};
+    // A commit that took the file away, or that broke it, has no key in use.
+    try { hosted = JSON.parse(git('show', `${commit}:gateway/hosted.json`)); } catch { /* none */ }
+    for (const id of Object.keys(last)) if (!Object.hasOwn(hosted, id)) ended.delete(id);
+    for (const [id, version] of Object.entries(hosted)) {
+      if (Object.hasOwn(last, id) && last[id] === version) continue;
+      if (version > (highest.get(id) ?? 0)) ended.delete(id);
+      else ended.add(id);
+      highest.set(id, Math.max(version, highest.get(id) ?? 0));
+    }
+    last = hosted;
+  }
+  return [...ended].sort();
+};
+
 // The [vars] of the Worker, which are plain texts.
 export const readSettings = (file = SETTINGS_FILE) => {
-  const [, vars = ''] = /^\[vars\]\n([^]*?)(?=^\[)/m.exec(readFileSync(file, 'utf8')) ?? [];
+  const text = readFileSync(file, 'utf8');
+  const [, vars = ''] = /^\[vars\]\n([^]*?)(?=^\[)/m.exec(text) ?? [];
   const settings = Object.fromEntries([...vars.matchAll(/^([A-Z_]+) = "([^"\\\n]+)"$/gm)].map(([, name, value]) => [name, value]));
   for (const name of ['HOSTNAME', 'UPSTREAM', 'BUCKET', 'PREFIX', 'REGION', 'ROLE_ARN']) if (!settings[name]) throw new Error(`wrangler.toml has no ${name}`);
   if (!/^https:\/\/[a-z0-9.-]+$/.test(settings.UPSTREAM)) throw new Error('UPSTREAM of wrangler.toml is not an https address with nothing after the host');
+  // The address that Cloudflare gives the Worker must be the one that boards get.
+  const [, route] = /^\[\[routes\]\]\npattern = "([^"\n]+)"\ncustom_domain = true$/m.exec(text) ?? [];
+  const isDev = /^workers_dev = true$/m.test(text);
+  if (isDev === Boolean(route) || (route ? route !== settings.HOSTNAME : !settings.HOSTNAME.endsWith('.workers.dev'))) {
+    throw new Error('HOSTNAME of wrangler.toml is not the address the Worker gets, by its route or by workers_dev');
+  }
   return settings;
+};
+
+// The master secret must be the one the Worker has, or the key that comes out would not work.
+export const checkMaster = async (master, settings) => {
+  if (!settings.SETTINGS_CHECK) throw new Error('SETTINGS_CHECK of wrangler.toml is empty. The owner sets it once, see docs/hosting.md');
+  if (await checkOf(master, settings) !== settings.SETTINGS_CHECK) throw new Error('this is not the master secret of the Worker, or a setting in wrangler.toml changed. See docs/hosting.md');
 };
 
 export const folderOf = (id, { UPSTREAM, BUCKET, PREFIX }) => `${UPSTREAM}/${BUCKET}/${PREFIX}/thing=${id}/`;

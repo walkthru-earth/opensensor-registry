@@ -3,14 +3,14 @@
 //
 // A board stops until a person acts on 401, 403 and most other answers from 400 to 499. It waits and tries again on 408, 429, 5xx
 // and the codes RequestTimeTooSkewed and XAmzContentSHA256Mismatch. So a fault that is not the board's own is always 503.
-import hosted from '../hosted.json' with { type: 'json' };
-import { encoded, kindOf } from './files.ts';
-import { masterOf, secretOf, versionOf, type Hosted } from './keys.ts';
+import { encoded, isAhead, kindOf, type Fault } from './files.ts';
+import { checkOf, secretOf, versionOf, type Settings } from './keys.ts';
+import { OUTSIDE, type Outside } from './outside.ts';
 import { isSignedWith, sha256, type Signed } from './sigv4.ts';
-import { put, type Memory, type SourceEnv } from './source.ts';
+import { put, type SourceEnv } from './source.ts';
 
-export type Env = SourceEnv & {
-  HOSTNAME: string; BUCKET: string; PREFIX: string; MASTER_SECRET: string;
+export type Env = SourceEnv & Settings & {
+  SETTINGS_CHECK: string; MASTER_SECRET: string;
   LIMITER: { limit(options: { key: string }): Promise<{ success: boolean }> };
 };
 
@@ -23,7 +23,8 @@ const refuse = (status: number, code: string, message: string) => new Response(`
 });
 const unavailable = () => refuse(503, 'ServiceUnavailable', 'Try again later');
 
-const FAULTS = {
+const FAULTS: Record<Fault, string> = {
+  DateInFuture: 'The date is more than one day ahead',
   InvalidItem: 'The File Item is not one of this Thing',
   InvalidCollection: 'The Collection is not the one of this Thing',
   LicenseNotAllowed: 'Data in this place has the license CC-BY-4.0',
@@ -48,15 +49,15 @@ const read = async (request: Request, length: number) => {
   return at === length ? body : undefined;
 };
 
-export type Outside = { fetcher: typeof fetch; clock: () => number; memory: Memory; hosted: Hosted };
-
 const take = async (request: Request, env: Env, { fetcher, clock, memory, hosted: things }: Outside) => {
-  // A setting that is missing is our fault, so it is looked at before anything a board could get wrong.
-  const master = masterOf(env.MASTER_SECRET);
-  if (!env.SOURCE_KEY || !env.UPSTREAM || !env.BUCKET || !env.PREFIX || !env.REGION || !env.ROLE_ARN || !env.HOSTNAME) throw new Error('a setting is missing');
-
+  // A setting that is missing or wrong is our fault, so it is looked at before anything a board could get wrong. SETTINGS_CHECK
+  // covers the master secret, the host name and the place.
   const url = new URL(request.url);
-  if (url.host !== env.HOSTNAME) return refuse(404, 'NoSuchBucket', 'Not found');
+  const isSet = env.SOURCE_KEY && env.ROLE_ARN && env.LIMITER && env.SETTINGS_CHECK && await checkOf(env.MASTER_SECRET, env).catch(() => '') === env.SETTINGS_CHECK;
+  if (!isSet || url.host !== env.HOSTNAME) {
+    console.error('a setting is missing or wrong');
+    return unavailable();
+  }
   if (request.method !== 'PUT') return refuse(405, 'MethodNotAllowed', 'Only an upload is taken here');
   if (request.url.includes('?')) return refuse(400, 'InvalidRequest', 'An upload here has no query');
 
@@ -69,14 +70,14 @@ const take = async (request: Request, env: Env, { fetcher, clock, memory, hosted
   const date = request.headers.get('x-amz-date') ?? '';
   if (date.slice(0, 8) !== day || !(Math.abs(timeOf(date) - clock()) <= WINDOW_MS)) return refuse(403, 'RequestTimeTooSkewed', 'The time of the request is too far away');
 
-  // Each header that changes what is stored must be part of the signature.
+  // Each header that is used below must be part of the signature.
   const list = names.split(';');
-  const needed = ['host', 'x-amz-content-sha256', 'x-amz-date', ...['content-md5', 'if-none-match'].filter((name) => request.headers.has(name))];
+  const needed = ['host', 'x-amz-content-sha256', 'x-amz-date', ...(request.headers.has('if-none-match') ? ['if-none-match'] : [])];
   if (list.some((name, at) => at > 0 && !(list[at - 1] < name)) || needed.some((name) => !list.includes(name))) return refuse(403, 'SignatureDoesNotMatch', 'A header is not signed');
   const payload = request.headers.get('x-amz-content-sha256') ?? '';
   const path = url.pathname;
   const signed: Signed = { path, payload, date, region, headers: list.map((name) => [name, name === 'host' ? url.host : request.headers.get(name) ?? '']) };
-  if (!await isSignedWith(signed, await secretOf(master, thing, version), signature)) return refuse(403, 'SignatureDoesNotMatch', 'The signature is wrong');
+  if (!await isSignedWith(signed, await secretOf(env.MASTER_SECRET, thing, version), signature)) return refuse(403, 'SignatureDoesNotMatch', 'The signature is wrong');
 
   // Only now, so that nobody can use up the limit of another Thing.
   if (!(await env.LIMITER.limit({ key: thing })).success) return refuse(429, 'SlowDown', 'Too many files at once');
@@ -92,6 +93,7 @@ const take = async (request: Request, env: Env, { fetcher, clock, memory, hosted
   }
 
   // What it holds.
+  if (isAhead(name, clock())) return refuse(400, 'DateInFuture', FAULTS.DateInFuture);
   if (!/^[0-9a-f]{64}$/.test(payload)) return refuse(400, 'InvalidRequest', 'The SHA-256 of the body is missing');
   const length = request.headers.get('content-length') ?? '';
   if (!/^\d{1,15}$/.test(length)) return refuse(411, 'MissingContentLength', 'The length is missing');
@@ -100,12 +102,11 @@ const take = async (request: Request, env: Env, { fetcher, clock, memory, hosted
   const body = await read(request, Number(length));
   if (!body) return refuse(408, 'RequestTimeout', 'The body did not arrive whole');
   if (await sha256(body) !== payload) return refuse(400, 'XAmzContentSHA256Mismatch', 'The body is not the one that was signed');
-  const fault = kind.faultOf?.(body, { thing, platform: env.UPSTREAM, bucket: env.BUCKET, prefix: env.PREFIX });
+  const fault = kind.faultOf?.(body, { thing, platform: env.UPSTREAM, bucket: env.BUCKET, prefix: env.PREFIX, now: clock() });
   if (fault) return refuse(400, fault, FAULTS[fault]);
 
-  const md5 = request.headers.get('content-md5') ?? undefined;
-  if (md5 !== undefined && !/^[A-Za-z0-9+/]{22}==$/.test(md5)) return refuse(400, 'InvalidDigest', 'The Content-MD5 is not one');
-  const answer = await put({ path, kind, body, payload, md5 }, env, fetcher, clock, memory);
+  // A Content-MD5 of the board ends here. The SHA-256 says the same, and a wrong MD5 of one file must not trouble the session of all.
+  const answer = await put({ path, kind, body, payload }, env, fetcher, clock, memory);
   // Text of source.coop, so only the form of an ETag passes.
   const etag = /^"[0-9a-f]{32}(-[0-9]{1,5})?"$/.test(answer.etag ?? '') ? { etag: answer.etag as string } : undefined;
   if (answer.status >= 200 && answer.status < 300) return new Response(null, { status: 200, headers: { 'cache-control': 'no-store', ...etag } });
@@ -119,11 +120,9 @@ const take = async (request: Request, env: Env, { fetcher, clock, memory, hosted
   return unavailable();
 };
 
-const memory: Memory = {};
-
-export const handle = async (request: Request, env: Env, outside: Partial<Outside> = {}) => {
+export const handle = async (request: Request, env: Env, outside = OUTSIDE) => {
   try {
-    return await take(request, env, { fetcher: fetch, clock: Date.now, memory, hosted, ...outside });
+    return await take(request, env, outside);
   } catch {
     // The error text can hold a key or an answer of source.coop, so it goes nowhere.
     console.error('gateway failed');

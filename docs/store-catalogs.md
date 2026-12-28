@@ -63,6 +63,7 @@ sees it, in a thread with 10 seconds and a limit on memory.
 | --- | --- |
 | The Collection is not valid | The planner of the spec leaves it out, exit code 4 |
 | It has more than 20,000 values or 1,000 items in one list, or a title with more than 200 characters or half a character | The same |
+| Its field `updated` is more than one day ahead | The same. A file with such a date is not linked, and the others of the Thing are |
 | Its Catalogs break a rule, or it takes too long | The same |
 | It needs more than 400 Catalog documents, or one with more than 8 MiB, which the upload refuses | The same |
 | With `--minutes`, its folder takes more than a seventh of that time to list, or the time is used up | Its new files are not linked, exit code 3 |

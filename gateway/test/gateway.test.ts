@@ -1,11 +1,14 @@
 // The Worker with a board and a source.coop of the tests. Nothing here reads the network outside of this computer.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { createServer } from 'node:http';
 import { after, afterEach, test } from 'node:test';
 import { encoded, kindOf } from '../src/files.ts';
-import { handle } from '../src/index.ts';
-import { masterOf, secretOf, versionOf } from '../src/keys.ts';
+import worker, { handle } from '../src/index.ts';
+import { checkOf, masterOf, secretOf, versionOf } from '../src/keys.ts';
+import { OUTSIDE } from '../src/outside.ts';
 import { authorizationOf } from '../src/sigv4.ts';
+import { PAUSE_MS } from '../src/source.ts';
 import { HOST_FILE } from '../../scripts/store-upload.mjs';
 import { loadScripts, loadSpec } from '../../scripts/lib/spec.mjs';
 import {
@@ -146,7 +149,10 @@ test('only the names of a board are taken, and none of the catalog host', async 
   const bad = [...host, `${folder}catalog.json`, `${folder}thumbnail.png`, `${folder}readme.md`, `${folder}year=2026/collection.json`, `${folder}year=2026/month=10/day=26/README.md`,
     ...['data_2360', 'data_2400', 'data_2301', 'data_2300_01', 'data_2300_1', 'data_2300_100', 'data_23', 'DATA_2300'].map((stem) => PARQUET.replace('data_2300', stem)),
     PARQUET.replace('year=2026', 'year=2019'), PARQUET.replace('year=2026', 'year=2100'), PARQUET.replace('month=10', 'month=13'), PARQUET.replace('month=10', 'month=1'), PARQUET.replace('day=26', 'day=32'), PARQUET.replace('day=26', 'day=00'),
-    `${PARQUET}.tmp`, PARQUET.replace('.parquet', '.csv'), `x/${PARQUET}`, `${PARQUET}\n`, CREATE.replace('/create/', '/delete/'), CREATE.replace('-1.', '-0.'), CREATE.replace('-1.', '.'), CREATE.replace('_probe', 'probe'), ''];
+    `${PARQUET}.tmp`, PARQUET.replace('.parquet', '.csv'), `x/${PARQUET}`, `${PARQUET}\n`, CREATE.replace('/create/', '/delete/'), CREATE.replace('-1.', '-0.'), CREATE.replace('-1.', '.'), CREATE.replace('_probe', 'probe'), '',
+    // The dot is a dot, and only two guides have a name.
+    `${folder}collectionXjson`, `${folder}READMEXmd`, `${folder}AGENTSXmd`, `${folder}X.md`, `${folder}.md`, PARQUET.replace('.parquet', 'Xparquet'), ITEM.replace('.json', 'Xjson'),
+    CREATE.replace('.json', 'Xjson'), OVERWRITE.replace('.json', 'Xjson'), CREATE.replace('-1.', '-12345678901.')];
   for (const name of bad) assert.equal(kindOf(THING, name), undefined, name);
   const source = await start();
   for (const name of host) await refused(source, name, {}, 403, 'AccessDenied');
@@ -183,13 +189,20 @@ test('a key ends when its line is gone or has another version, and a key that wa
   assert.equal(new Set(await Promise.all([secretOf(MASTER, THING, 1), secretOf(MASTER, THING, 2), secretOf(MASTER, OTHER, 1), secretOf(`${MASTER}x`, THING, 1)])).size, 4);
   assert.equal(await secretOf(`${MASTER}\n`, THING, VERSION), old);
   assert.match(old, /^[A-Za-z0-9_-]{43}$/);
-  assert.throws(() => masterOf('short'));
+  // The text a key is made from never changes, since each board has its key already. Made with node:crypto from the same text.
+  assert.equal(old, 'JxzwEorfNdkSTvbF2L7l6frsKs3mleEm1MCR4MxuHyo');
+  for (const [thing, version] of [[THING.toUpperCase(), 1], [`${THING}\n`, 1], [THING.slice(1), 1], [`x${THING}`, 1], [THING.replaceAll('-', ''), 1], ['', 1], [THING, 0], [THING, -1], [THING, 1.5], [THING, Number.NaN], [THING, 2 ** 53]] as [string, number][]) {
+    await assert.rejects(secretOf(MASTER, thing, version), /no key/);
+  }
+  const long = 'abcdefghijklmnopqrstuvwxyz0123456789'.repeat(8);
+  for (const bad of [undefined, '', long.slice(0, 42), long.slice(0, 257), `${long.slice(0, 50)} ${long.slice(0, 50)}`, 'a'.repeat(43), `${long.slice(0, 50)}\u00e9`]) assert.throws(() => masterOf(bad), /master secret/);
+  for (const good of [long.slice(0, 43), long.slice(0, 256), ` ${long.slice(0, 43)}\n`]) assert.equal(masterOf(good), good.trim());
 });
 
 test('a request that is not signed right is refused before anything else happens', async () => {
   const source = await start();
   const good = (await boardPut(CREATE)).headers.get('authorization') ?? '';
-  for (const authorization of [undefined, '', 'Bearer x', good.replace('AWS4-HMAC-SHA256', 'AWS4-HMAC-SHA1'), good.replace('/s3/', '/sts/'), good.replace(/Signature=.*/, 'Signature='), `${good}0`]) {
+  for (const authorization of [undefined, '', 'Bearer x', `x${good}`, `x ${good}`, good.replace('host;', 'Host;'), good.replace('host;', 'ho_st;'), good.replace('AWS4-HMAC-SHA256', 'AWS4-HMAC-SHA1'), good.replace('/s3/', '/sts/'), good.replace(/Signature=.*/, 'Signature='), `${good}0`]) {
     await refused(source, CREATE, { late: { authorization } }, 403, 'AccessDenied');
   }
   await refused(source, CREATE, { late: { authorization: good.replace(/.$/, (c) => (c === '0' ? '1' : '0')) } }, 403, 'SignatureDoesNotMatch');
@@ -198,12 +211,18 @@ test('a request that is not signed right is refused before anything else happens
   // Changed after the signature, or never part of it.
   await refused(source, CREATE, { url: `https://${HOST}${FOLDER}${encoded(OVERWRITE)}` }, 403, 'SignatureDoesNotMatch');
   await refused(source, CREATE, { late: { 'content-md5': 'AAAAAAAAAAAAAAAAAAAAAA==' } }, 403, 'SignatureDoesNotMatch');
+  // Signed right, but the headers are not in order or one is there twice.
+  const names = ['content-md5', 'content-type', 'host', 'if-none-match', 'x-amz-content-sha256', 'x-amz-date'];
+  assert.equal((await source.send(CREATE, { names })).status, 200);
+  source.got.length = 0;
+  source.limit.keys.length = 0;
+  await refused(source, CREATE, { names: [...names].reverse() }, 403, 'SignatureDoesNotMatch');
+  await refused(source, CREATE, { names: [...names, 'x-amz-date'] }, 403, 'SignatureDoesNotMatch');
   await refused(source, CREATE, { late: { 'if-none-match': undefined } }, 403, 'SignatureDoesNotMatch');
   await refused(source, OVERWRITE, { late: { 'if-none-match': '*' } }, 403, 'SignatureDoesNotMatch');
   await refused(source, CREATE, { headers: { host: undefined } }, 403, 'SignatureDoesNotMatch');
   await refused(source, CREATE, { headers: { host: 'other.example.org' } }, 403, 'SignatureDoesNotMatch');
   assert.deepEqual([source.got.length, source.limit.keys.length], [0, 0]);
-  await refused(source, CREATE, { url: `https://other.example.org${FOLDER}${encoded(CREATE)}` }, 404, 'NoSuchBucket');
   for (const method of ['GET', 'HEAD', 'POST', 'DELETE']) assert.equal((await source.send(CREATE, { method })).status, 405);
   assert.equal(source.got.length, 0);
 });
@@ -235,7 +254,6 @@ test('the body must be the one that was signed, whole and not too large', async 
   await refused(source, CREATE, { body: '{"a":1}', late: { 'content-length': '6' } }, 408, 'RequestTimeout');
   await refused(source, CREATE, { body: '{"a":1}', late: { 'content-length': '8' } }, 408, 'RequestTimeout');
   await refused(source, CREATE, { body: '' }, 400, 'InvalidRequest');
-  await refused(source, CREATE, { headers: { 'content-md5': 'x' } }, 400, 'InvalidDigest');
   const limits: [string, number][] = [[PARQUET, 1024 * 1024], [ITEM, 435_024], [COLLECTION, 96 * 1024], [`thing=${THING}/README.md`, 24 * 1024], [`thing=${THING}/AGENTS.md`, 24 * 1024], [CREATE, 256], [OVERWRITE, 256]];
   for (const [name, bytes] of limits) await refused(source, name, { body: Buffer.alloc(bytes + 1, 0x20) }, 413, 'EntityTooLarge');
   assert.equal(source.got.length, 0);
@@ -248,9 +266,11 @@ test('a Collection must be of this Thing, with the license, in one place and at 
   const platform = source.env.UPSTREAM;
   const wrong = (more: object, code: string) => refused(source, COLLECTION, { body: JSON.stringify(collection(platform, more)) }, 400, code);
   for (const license of ['CC-BY-SA-4.0', 'proprietary', 'cc-by-4.0', undefined, ['CC-BY-4.0']]) await wrong({ license }, 'LicenseNotAllowed');
-  for (const more of [{ id: OTHER }, { type: 'Catalog' }, { 'opensensor:mobility': 'other' }]) await wrong(more, 'InvalidCollection');
+  for (const more of [{ id: OTHER }, { type: 'Catalog' }, { 'opensensor:mobility': 'other' }, { updated: undefined }, { updated: 'soon' }, { updated: 1 }]) await wrong(more, 'InvalidCollection');
   await wrong({ 'opensensor:mobility': 'moving' }, 'MovingThing');
-  for (const body of ['', '{', '[]', 'null', '"x"', Buffer.from([0x7b, 0xff, 0x7d])].filter((b) => b.length > 0)) await refused(source, COLLECTION, { body }, 400, 'InvalidCollection');
+  for (const body of ['', '{', '[]', 'null', '"x"', Buffer.from([0x7b, 0xff, 0x7d]),
+    // One byte that is no UTF-8 in a text, and a byte order mark in front.
+    Buffer.from(JSON.stringify(collection(platform, { note: '\xff' })), 'latin1'), `\ufeff${JSON.stringify(collection(platform))}`].filter((b) => b.length > 0)) await refused(source, COLLECTION, { body }, 400, 'InvalidCollection');
   const store = { type: 'custom-s3', platform, bucket: 'walkthru-earth' };
   for (const schemes of [undefined, null, {}, { upload: null }, { upload: { ...store, platform: `https://${HOST}` } }, { upload: { ...store, bucket: 'other' } }, { upload: store, more: { ...store, platform: 'https://x.example' } }]) {
     await wrong({ 'storage:schemes': schemes }, 'PublicEndpointWrong');
@@ -262,12 +282,17 @@ test('a Collection must be of this Thing, with the license, in one place and at 
 test('a Thing that moves is stopped at its first file', async () => {
   const source = await start();
   await refused(source, PARQUET, { body: parquet('moving') }, 400, 'MovingThing');
+  await refused(source, PARQUET, { body: Buffer.from(parquet('moving').toString('latin1').replace('"mobility":"moving"', '"mobility" : "moving"').replace(/.\0\0\0PAR1$/s, (end) => `${String.fromCharCode(end.charCodeAt(0) + 2)}\0\0\0PAR1`), 'latin1') }, 400, 'MovingThing');
+  // A footer that fills the whole file.
+  const only = Buffer.from('"mobility":"moving"');
+  await refused(source, PARQUET, { body: Buffer.concat([Buffer.from('PAR1'), only, Buffer.from([only.length, 0, 0, 0]), Buffer.from('PAR1')]) }, 400, 'MovingThing');
   await refused(source, ITEM, { body: JSON.stringify(item({ properties: { 'opensensor:mobility': 'moving' } })) }, 400, 'MovingThing');
   for (const body of ['{}', '[]', 'x', JSON.stringify(item({ collection: OTHER })), JSON.stringify(item({ properties: null })), JSON.stringify(item({ properties: {} }))]) await refused(source, ITEM, { body }, 400, 'InvalidItem');
   assert.equal(source.got.length, 0);
   // Only the footer counts, and a file that has none must not stop a board.
   const text = Buffer.from('"mobility":"moving"');
-  for (const [at, body] of [Buffer.concat([text, parquet()]), text, Buffer.from('PAR1'), Buffer.alloc(40, 0xff)].entries()) {
+  for (const [at, body] of [Buffer.concat([text, parquet()]), text, Buffer.from('PAR1'), Buffer.alloc(40, 0xff),
+    Buffer.concat([text, Buffer.alloc(12, 0xff), Buffer.from('PAR1')]), parquet('fixed","note":"moving')].entries()) {
     assert.equal((await source.send(PARQUET.replace('2300', `2300_1${at}`), { body })).status, 200, String(at));
   }
 });
@@ -282,15 +307,19 @@ test('too many files at once are told to wait, by the Thing that signed', async 
 
 const planned = (status: number, body = '<Error><Code>AccessDenied</Code><Message>canary-of-source</Message></Error>', headers = {}) => () => ({ status, body, headers });
 
-test('a fault of source.coop or of a setting is 503, and never an answer that stops a board', async () => {
+test('a fault of source.coop is 503, and never an answer that stops a board', async () => {
   const source = await start();
   assert.equal((await source.send(OVERWRITE)).status, 200);
   for (const status of [301, 307, 400, 401, 403, 404, 409, 411, 500, 501, 502, 503]) {
     // A refused session gets one more try, so both answers are the planned one.
     source.state.fail = [planned(status, undefined, { location: 'http://127.0.0.1:9/' }), planned(status)];
+    source.outside.memory.notBefore = undefined;
+    log.length = 0;
     await refused(source, OVERWRITE, {}, 503, 'ServiceUnavailable');
+    assert.deepEqual(log, [`source.coop answered ${status}`]);
     source.state.fail = [];
   }
+  source.outside.memory.notBefore = undefined;
   source.state.fail = [planned(412)];
   await refused(source, OVERWRITE, {}, 503, 'ServiceUnavailable');
   source.state.fail = [planned(429)];
@@ -298,13 +327,32 @@ test('a fault of source.coop or of a setting is 503, and never an answer that st
   source.state.fail = [() => ({ status: 0, hang: true })];
   await refused(source, OVERWRITE, {}, 503, 'ServiceUnavailable');
   assert.equal((await source.send(OVERWRITE)).status, 200);
-  for (const name of ['MASTER_SECRET', 'SOURCE_KEY', 'UPSTREAM', 'BUCKET', 'PREFIX', 'REGION', 'ROLE_ARN', 'HOSTNAME', 'LIMITER']) {
-    for (const change of [{}, { secret: 'x'.repeat(43) }].slice(0, name === 'LIMITER' ? 1 : 2)) {
-      const answer = await handle(await boardPut(OVERWRITE, change), { ...source.env, [name]: undefined as never }, source.outside);
-      assert.deepEqual(await codeOf(answer), [503, 'ServiceUnavailable'], name);
+  const away = { ...source.env, UPSTREAM: 'http://127.0.0.1:9' };
+  away.SETTINGS_CHECK = await checkOf(MASTER, away);
+  assert.equal((await handle(await boardPut(OVERWRITE), away, { ...source.outside, memory: {} })).status, 503);
+});
+
+test('a setting that is missing or wrong is 503 for each request, also for one that is not signed', async () => {
+  const source = await start();
+  const wrong: Record<string, unknown> = {
+    HOSTNAME: 'other.example.org', UPSTREAM: 'https://other.example.org', BUCKET: 'other-bucket', PREFIX: 'opensensor-space/prod', REGION: 'eu-central-1',
+    SETTINGS_CHECK: '0123456789abcdef', MASTER_SECRET: `${MASTER}x`,
+  };
+  for (const name of ['MASTER_SECRET', 'SOURCE_KEY', 'UPSTREAM', 'BUCKET', 'PREFIX', 'REGION', 'ROLE_ARN', 'HOSTNAME', 'SETTINGS_CHECK', 'LIMITER']) {
+    for (const value of [undefined, ...(name === 'LIMITER' ? [] : ['']), ...(wrong[name] ? [wrong[name]] : [])]) {
+      for (const change of [{}, { secret: 'x'.repeat(43) }, { late: { authorization: undefined } }, { method: 'GET' }]) {
+        log.length = 0;
+        const answer = await handle(await boardPut(OVERWRITE, change), { ...source.env, [name]: value as never }, source.outside);
+        assert.deepEqual(await codeOf(answer), [503, 'ServiceUnavailable'], `${name} ${value}`);
+        assert.deepEqual(log, ['a setting is missing or wrong']);
+      }
     }
   }
-  assert.equal((await handle(await boardPut(OVERWRITE), { ...source.env, UPSTREAM: 'http://127.0.0.1:9' }, { ...source.outside, memory: {} })).status, 503);
+  // Another name in front of the same Worker is a wrong setting too. A line break at the end of the master secret is not.
+  const url = `https://other.example.org${FOLDER}${encoded(CREATE)}`;
+  await refused(source, CREATE, { url }, 503, 'ServiceUnavailable');
+  assert.equal(source.got.length, 0);
+  assert.equal((await handle(await boardPut(OVERWRITE), { ...source.env, MASTER_SECRET: `${MASTER}\n`, SOURCE_KEY: `${SOURCE_KEY}\n` }, source.outside)).status, 200);
 });
 
 test('a key of source.coop that no longer works is 503, and nothing is kept of it', async () => {
@@ -315,13 +363,172 @@ test('a key of source.coop that no longer works is 503, and nothing is kept of i
     { status: 200, body: '<AccessKeyId>a</AccessKeyId><SecretAccessKey>b</SecretAccessKey><SessionToken>c</SessionToken><Expiration>never</Expiration>' },
     { status: 200, body: `<AccessKeyId>a</AccessKeyId><SecretAccessKey>b</SecretAccessKey><SessionToken>c</SessionToken><Expiration>${new Date(NOW + 60_000).toISOString()}</Expiration>` },
   ];
+  const until = new Date(NOW + 60 * 60_000).toISOString();
+  // A good text with another status, and values that would not be plain text.
+  bad.push({ status: 500, body: source.credentials('a', 'b', until) }, { status: 201, body: source.credentials('a', 'b', until) }, { status: 200, body: source.credentials('a', 'b&amp;c', until) },
+    { status: 200, body: source.credentials('a<b', 'c', until) }, { status: 200, body: source.credentials('a b', 'c', until) }, { status: 200, body: source.credentials('a', 'c'.repeat(4097), until) });
   for (const answer of bad) {
     source.state.sts = [answer];
+    source.outside.memory.notBefore = undefined;
     await refused(source, OVERWRITE, {}, 503, 'ServiceUnavailable');
     assert.equal(source.outside.memory.session, undefined);
   }
   assert.equal(source.uploads().length, 0);
+  source.outside.memory.notBefore = undefined;
   assert.equal((await source.send(OVERWRITE)).status, 200);
+  const { body, headers } = source.got.findLast(({ path }) => path === '/.sts') ?? assert.fail();
+  assert.equal(headers['content-type'], 'application/x-www-form-urlencoded');
+  assert.deepEqual(Object.fromEntries(new URLSearchParams(body.toString())), {
+    Action: 'AssumeRoleWithWebIdentity', Version: '2011-06-15', DurationSeconds: '3600', RoleArn: source.env.ROLE_ARN, RoleSessionName: 'opensensor-gateway', WebIdentityToken: SOURCE_KEY,
+  });
+});
+
+test('no redirect of source.coop is followed, so its key and a file go to no other host', async () => {
+  const source = await start();
+  let visits = 0;
+  const other = createServer((_, response) => { visits += 1; response.end(source.credentials('a', 'b', new Date(NOW + 60 * 60_000).toISOString())); });
+  await new Promise<void>((ready) => { other.listen(0, '127.0.0.1', ready); });
+  const location = `http://127.0.0.1:${(other.address() as { port: number }).port}/`;
+  for (const status of [301, 302, 303, 307, 308]) {
+    source.state.sts = [{ status, body: '', headers: { location } }];
+    source.outside.memory.notBefore = undefined;
+    await refused(source, OVERWRITE, {}, 503, 'ServiceUnavailable');
+  }
+  source.outside.memory.notBefore = undefined;
+  assert.equal((await source.send(OVERWRITE)).status, 200);
+  for (const status of [301, 302, 303, 307, 308]) {
+    source.state.fail = [planned(status, '', { location })];
+    await refused(source, OVERWRITE, {}, 503, 'ServiceUnavailable');
+  }
+  assert.equal(visits, 0);
+  other.closeAllConnections();
+  await new Promise((done) => { other.close(done); });
+});
+
+test('one time limit of 25 seconds covers the sign in and the upload', async (t) => {
+  const source = await start();
+  const asked: number[] = [];
+  let late = new AbortController();
+  t.mock.method(AbortSignal, 'timeout', (ms: number) => { asked.push(ms); return late.signal; });
+  assert.equal((await source.send(OVERWRITE)).status, 200);
+  assert.deepEqual(asked, [25_000]);
+  // Each call ends with that signal. A fetch that never answers stands for a store that hangs.
+  for (const memory of [{}, source.outside.memory]) {
+    let started = () => {};
+    const waiting = new Promise<void>((done) => { started = done; });
+    late = new AbortController();
+    const fetcher = ((_: string, init: RequestInit) => new Promise((_done, fail) => { init.signal?.addEventListener('abort', () => fail(new Error('late'))); started(); })) as typeof fetch;
+    const answer = handle(await boardPut(OVERWRITE), source.env, { ...source.outside, fetcher, memory });
+    await waiting;
+    late.abort();
+    assert.equal((await answer).status, 503);
+  }
+});
+
+test('a fault of one file never costs the others their session', async () => {
+  const source = await start();
+  await source.send(OVERWRITE);
+  for (const status of [400, 404, 409, 411, 412, 429, 500, 503]) {
+    for (let n = 0; n < 5; n += 1) {
+      source.state.fail = [planned(status)];
+      await source.send(OVERWRITE);
+    }
+  }
+  // A Content-MD5 of the board, right or wrong, is not handed on.
+  assert.equal((await source.send(OVERWRITE, { headers: { 'content-md5': 'AAAAAAAAAAAAAAAAAAAAAA==' } })).status, 200);
+  assert.ok(source.handed.every(({ headers }) => !headers.has('content-md5')));
+  assert.deepEqual([source.state.sessions, source.uploads().length], [1, 42]);
+});
+
+test('a refused session is given up, and the next sign in waits', async () => {
+  const source = await start();
+  const { memory } = source.outside;
+  for (const status of [401, 403]) {
+    memory.notBefore = undefined;
+    await source.send(OVERWRITE);
+    const before = source.state.sessions;
+    source.state.fail = [planned(status), planned(status)];
+    await refused(source, OVERWRITE, {}, 503, 'ServiceUnavailable');
+    assert.deepEqual([source.state.sessions - before, memory.session], [1, undefined]);
+    // Nobody signs in for ten seconds, whatever comes.
+    const calls = source.got.length;
+    for (let n = 0; n < 5; n += 1) await refused(source, OVERWRITE, {}, 503, 'ServiceUnavailable');
+    source.clock.now += PAUSE_MS - 1;
+    await refused(source, OVERWRITE, {}, 503, 'ServiceUnavailable');
+    assert.equal(source.got.length, calls);
+    source.clock.now += 1;
+    assert.equal((await source.send(OVERWRITE)).status, 200);
+  }
+  // A sign in that fails waits the same way.
+  memory.session = undefined;
+  source.state.sts = [{ status: 403, body: '' }];
+  const calls = source.got.length;
+  for (let n = 0; n < 5; n += 1) await refused(source, OVERWRITE, {}, 503, 'ServiceUnavailable');
+  assert.equal(source.got.length, calls + 1);
+  // A refused session that another request has replaced already needs no sign in at all.
+  source.clock.now += PAUSE_MS;
+  await source.send(OVERWRITE);
+  const good = memory.session;
+  const sessions = source.state.sessions;
+  memory.session = { id: 'old', secret: 'old', token: 'old', until: NOW + 60 * 60_000 };
+  source.state.fail = [() => { memory.session = good; return { status: 403 }; }];
+  assert.equal((await source.send(OVERWRITE)).status, 200);
+  assert.deepEqual([source.state.sessions, memory.session], [sessions, good]);
+});
+
+test('no file and no Collection is more than one day ahead', async () => {
+  const source = await start();
+  // NOW is the 27th at 09:05.
+  const at = (day: string) => PARQUET.replace('month=10/day=26', day);
+  assert.equal((await source.send(at('month=10/day=28'), { body: parquet() })).status, 200);
+  for (const day of ['month=10/day=29', 'month=11/day=01']) {
+    await refused(source, at(day), { body: parquet() }, 400, 'DateInFuture');
+    await refused(source, at(day).replace('parquet', 'json'), { body: JSON.stringify(item()) }, 400, 'DateInFuture');
+  }
+  await refused(source, PARQUET.replace('2026', '2099'), { body: parquet() }, 400, 'DateInFuture');
+  const body = (ms: number) => JSON.stringify(collection(source.env.UPSTREAM, { updated: new Date(NOW + ms).toISOString() }));
+  const day = 24 * 60 * 60_000;
+  assert.equal((await source.send(COLLECTION, { body: body(day) })).status, 200);
+  await refused(source, COLLECTION, { body: body(day + 1) }, 400, 'DateInFuture');
+});
+
+test('the Worker that is deployed uses the real list, the real clock and the real fetch', async () => {
+  assert.deepEqual({ ...OUTSIDE, memory: undefined }, { fetcher: fetch, clock: Date.now, hosted: JSON.parse(readFileSync(new URL('../hosted.json', import.meta.url), 'utf8')), memory: undefined });
+  const source = await start();
+  // A Thing of the tests is not in the list, and nothing goes out for it.
+  assert.deepEqual(await codeOf(await worker.fetch(await boardPut(OVERWRITE, { date: amzDate(Date.now()) }), source.env)), [403, 'InvalidAccessKeyId']);
+  assert.equal(source.got.length, 0);
+});
+
+test('the parts of the Authorization text have limits', async () => {
+  const source = await start();
+  const secret = 'x'.repeat(43);
+  for (const [key, code] of [['ab', 'AccessDenied'], ['abc', 'InvalidAccessKeyId'], ['a'.repeat(128), 'InvalidAccessKeyId'], ['a'.repeat(129), 'AccessDenied'], ['a b', 'AccessDenied'], ['a,b', 'AccessDenied']]) await refused(source, CREATE, { key, secret }, 403, code);
+  const names = (length: number) => ['a'.repeat(length)];
+  await refused(source, CREATE, { key: 'abc', secret, names: names(512) }, 403, 'InvalidAccessKeyId');
+  await refused(source, CREATE, { key: 'abc', secret, names: names(513) }, 403, 'AccessDenied');
+  await refused(source, CREATE, { key: 'abc', secret, names: names(0) }, 403, 'AccessDenied');
+});
+
+test('no answer is kept in a cache, and none can be read as a page', async () => {
+  const source = await start();
+  const answers = [await source.send(CREATE), await source.send(CREATE), await source.send(CREATE, { late: { authorization: undefined } }), await source.send(CREATE, { method: 'GET' })];
+  assert.deepEqual(answers.map(({ status }) => status), [200, 412, 403, 405]);
+  for (const { headers } of answers) assert.equal(headers.get('cache-control'), 'no-store');
+  for (const { headers } of answers.slice(1)) assert.deepEqual([headers.get('x-content-type-options'), headers.get('content-type')], ['nosniff', 'application/xml']);
+});
+
+test('an error text with a key in it reaches neither the answer nor the log', async () => {
+  const source = await start();
+  await source.send(CREATE);
+  log.length = 0;
+  const fetcher = (async (url: string, init: RequestInit) => { throw new Error(`canary ${url} ${SOURCE_KEY} ${MASTER} ${JSON.stringify(init.headers)}`); }) as typeof fetch;
+  for (const memory of [{}, source.outside.memory]) {
+    const answer = await handle(await boardPut(OVERWRITE), source.env, { ...source.outside, fetcher, memory });
+    assert.equal(await answer.text(), '<?xml version="1.0" encoding="UTF-8"?>\n<Error><Code>ServiceUnavailable</Code><Message>Try again later</Message></Error>');
+    assert.ok(!JSON.stringify([...answer.headers]).includes('canary'));
+  }
+  assert.deepEqual(log, ['gateway failed', 'gateway failed']);
 });
 
 test('a session is used until shortly before its end, and a refused one is replaced once', async () => {
@@ -353,9 +560,12 @@ test('no key, no token and no text of source.coop is in an answer or in the log'
   source.state.sts = [{ status: 400, body: 'canary-of-source' }];
   source.outside.memory.session = undefined;
   await keep(await source.send(CREATE));
-  await keep(await handle(await boardPut(CREATE), { ...source.env, UPSTREAM: `http://${SOURCE_KEY}` }, { ...source.outside, memory: {} }));
+  source.outside.memory.notBefore = undefined;
+  source.state.sts = [{ status: 200, body: 'canary-of-source' }];
+  await keep(await source.send(CREATE));
   await keep(await source.send(CREATE, { sent: 'canary-of-body' }));
   assert.ok(answers.length >= 9 && log.length > 0);
+  assert.ok(log.every((line) => /^(gateway failed|a setting is missing or wrong|source\.coop answered \d{3})$/.test(line)));
   const seen = `${answers.join('\n')}\n${log.join('\n')}`;
   for (const secret of ['canary', key, SOURCE_KEY, MASTER, THING, 'STSPRXY']) assert.ok(!seen.includes(secret), secret);
   // The key of source.coop goes only into the body of the sign in, and the key of the board nowhere.
@@ -365,7 +575,7 @@ test('no key, no token and no text of source.coop is in an answer or in the log'
 
 test('the Worker can only write one file, runs no package and is apart from the one with the key of GitHub', () => {
   const read = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
-  const code = ['index', 'files', 'keys', 'sigv4', 'source'].map((name) => read(`src/${name}.ts`)).join('\n');
+  const code = ['index', 'files', 'keys', 'outside', 'sigv4', 'source'].map((name) => read(`src/${name}.ts`)).join('\n');
   assert.deepEqual([...new Set([...code.matchAll(/method: '([A-Z]+)'/g)].map((m) => m[1]))].sort(), ['POST', 'PUT']);
   assert.equal(code.match(/await fetcher\(/g)?.length, 2);
   assert.ok([...code.matchAll(/from '([^']+)'/g)].every(([, from]) => from.startsWith('./') || from === '../hosted.json'));

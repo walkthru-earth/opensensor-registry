@@ -6,16 +6,19 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 import YAML from 'yaml';
-import { secretOf } from '../gateway/src/keys.ts';
-import { hostThing } from '../scripts/host-thing.mjs';
+import { checkOf, secretOf } from '../gateway/src/keys.ts';
+import { hostThing as realHostThing } from '../scripts/host-thing.mjs';
 import { parseEntry } from '../scripts/lib/entry.mjs';
-import { boardSettings, checkKeyFile, folderOf, nextVersion, readHosted, readMaster, readSettings, textOf } from '../scripts/lib/hosting.mjs';
+import { boardSettings, checkKeyFile, endedVersions, folderOf, nextVersion, readHosted, readMaster, readSettings, textOf } from '../scripts/lib/hosting.mjs';
 import { ROOT, checkout } from '../scripts/lib/spec.mjs';
 import { addressOf } from '../scripts/store-catalog.mjs';
 
 const [A, B] = ['a', 'b'].map((x) => `${x.repeat(8)}-0000-4000-8000-${x.repeat(12)}`);
 const MASTER = 'canary-master-secret-of-the-tests-0123456789abc';
 const NOW = Date.UTC(2026, 11, 28, 12, 0, 0);
+// The settings of the repository with the check value of the test secret.
+const SETTINGS = { ...readSettings(), SETTINGS_CHECK: await checkOf(MASTER, readSettings()) };
+const hostThing = (id, options, outside) => realHostThing(id, options, { settings: SETTINGS, ...outside });
 const scratch = mkdtempSync(join(tmpdir(), 'registry-hosting-'));
 after(() => rmSync(scratch, { recursive: true, force: true }));
 let count = 0;
@@ -98,7 +101,7 @@ test('no key and no master secret lies in this repository, and no key file is ov
   }
   writeFileSync(options.master, 'too short');
   rmSync(options.keyFile);
-  await assert.rejects(go({}), /43 to 256 characters/);
+  await assert.rejects(go({}), /43 to 256 random characters/);
   assert.equal(existsSync(options.keyFile), false);
 });
 
@@ -114,6 +117,8 @@ test('the command shows neither the key nor the master secret', () => {
   // A copy of the repository, so that the whole way changes nothing here. --known asks no store.
   const copy = join(scratch, 'copy');
   for (const path of ['scripts', 'gateway/src', 'gateway/hosted.json', 'gateway/wrangler.toml', 'package.json', 'spec.json']) cpSync(join(ROOT, path), join(copy, path), { recursive: true });
+  const toml = join(copy, 'gateway/wrangler.toml');
+  writeFileSync(toml, readFileSync(toml, 'utf8').replace(/^SETTINGS_CHECK = .*$/m, `SETTINGS_CHECK = "${SETTINGS.SETTINGS_CHECK}"`));
   const { status, stdout, stderr } = spawnSync(process.execPath, [join(copy, 'scripts/host-thing.mjs'), A, '--master', options.master, '--key-file', options.keyFile, '--known'], { encoding: 'utf8' });
   assert.equal(status, 0, stderr);
   const key = readFileSync(options.keyFile, 'utf8').trim();
@@ -158,7 +163,7 @@ test('the request form asks what the docs promise, and for no secret', () => {
   const terms = byId.terms.attributes.options;
   assert.ok(terms.every(({ required }) => required));
   const text = terms.map(({ label }) => label).join('\n');
-  for (const words of [/stays in one place/, /CC BY 4\.0/, /test upload/, /people are at home/, /0\.74 km²/]) assert.match(`${form}${text}`, words);
+  for (const words of [/stays in one place/, /files from a time when it moved/, /CC BY 4\.0/, /test upload/, /people are at home/, /0\.74 km²/]) assert.match(`${form}${text}`, words);
   const docs = readFileSync(join(ROOT, 'docs/hosting.md'), 'utf8');
   for (const words of [/fixed sensors only/i, /test upload is public/i, /people are at home/, /0\.74 km²/, /--drop <uuid>/, /_probe\/thing=<uuid>/]) assert.match(docs, words);
   assert.doesNotMatch(form, /[\w.]+@[\w.]+/);
@@ -185,4 +190,123 @@ test('dropping a Thing takes its links out of the root Catalog once its files ar
     const text = readFileSync(join(out, name), 'utf8');
     assert.ok(!text.includes(things[0]) && text.includes(things[1]), name);
   }
+});
+
+// A repository with one commit for each list, as main gets them.
+const historyOf = (...lists) => {
+  count += 1;
+  const root = join(scratch, `history-${count}`);
+  mkdirSync(join(root, 'gateway'), { recursive: true });
+  const git = (...args) => {
+    const { status, stdout, stderr } = spawnSync('git', ['-C', root, '-c', 'user.name=t', '-c', 'user.email=t@example.org', '-c', 'commit.gpgsign=false', ...args], { encoding: 'utf8' });
+    assert.equal(status, 0, stderr);
+    return stdout;
+  };
+  git('init', '-q', '-b', 'main');
+  const commit = (list) => {
+    writeFileSync(join(root, 'gateway/hosted.json'), typeof list === 'string' ? list : textOf(list));
+    git('add', '-A');
+    git('commit', '-q', '--allow-empty', '-m', 'x');
+  };
+  lists.forEach(commit);
+  return { root, git, commit };
+};
+
+test('a version that was used before is refused, however it comes back', () => {
+  const good = [[{}], [{}, { [A]: 5 }], [{ [A]: 5 }, { [A]: 5, [B]: 1 }], [{ [A]: 5 }, { [A]: 6 }], [{ [A]: 5 }, {}, { [A]: 6 }], [{ [A]: 5 }, {}],
+    // One that came back by mistake is fine again with a higher version, or without its line.
+    [{ [A]: 5 }, { [A]: 6 }, { [A]: 5 }, { [A]: 7 }], [{ [A]: 5 }, {}, { [A]: 5 }, {}]];
+  for (const lists of good) assert.deepEqual(endedVersions(historyOf(...lists).root), [], JSON.stringify(lists));
+  const bad = [[{ [A]: 5 }, {}, { [A]: 5 }], [{ [A]: 5 }, { [A]: 6 }, { [A]: 5 }], [{ [A]: 5 }, {}, { [A]: 4 }], [{ [A]: 5 }, { [A]: 4 }], [{ [A]: 5 }, {}, { [A]: 5 }, { [A]: 5, [B]: 1 }],
+    [{ [A]: 5 }, { [A]: 6 }, { [A]: 5 }, { [A]: 6 }], [{ [A]: 5 }, 'broken', { [A]: 5 }]];
+  for (const lists of bad) assert.deepEqual(endedVersions(historyOf(...lists).root), [A], JSON.stringify(lists));
+});
+
+test('taking the pull request back that ended a key is refused, and so is a checkout without its past', () => {
+  const { root, git, commit } = historyOf({ [A]: 5, [B]: 1 });
+  git('checkout', '-q', '-b', 'end');
+  commit({ [B]: 1 });
+  git('checkout', '-q', 'main');
+  git('merge', '-q', '--no-ff', '-m', 'merge', 'end');
+  assert.deepEqual(endedVersions(root), []);
+  git('revert', '--no-edit', '-m', '1', 'HEAD');
+  assert.deepEqual(Object.keys(readHosted(join(root, 'gateway/hosted.json'))), [A, B]);
+  assert.deepEqual(endedVersions(root), [A]);
+  const shallow = join(scratch, 'shallow');
+  assert.equal(spawnSync('git', ['clone', '-q', '--depth', '1', `file://${root}`, shallow]).status, 0);
+  assert.throws(() => endedVersions(shallow), /no full history/);
+  assert.throws(() => endedVersions(scratch));
+});
+
+test('CI and the deploy both compare the versions with the past', () => {
+  const { jobs } = YAML.parse(readFileSync(join(ROOT, '.github/workflows/test.yml'), 'utf8'));
+  const { steps } = jobs.test;
+  assert.equal(steps[0].with['fetch-depth'], 0);
+  assert.ok(steps.some(({ run }) => run === 'node gateway/ready.mjs --list'));
+  const { scripts } = JSON.parse(readFileSync(join(ROOT, 'gateway/package.json'), 'utf8'));
+  assert.equal(scripts.deploy, 'node ready.mjs && wrangler deploy');
+  // The script itself, in a copy of the repository with a past of its own.
+  const { root, git, commit } = historyOf({ [A]: 5 }, {}, {});
+  for (const path of ['scripts', 'gateway/src', 'gateway/ready.mjs', 'gateway/wrangler.toml', 'package.json', 'spec.json']) cpSync(join(ROOT, path), join(root, path), { recursive: true });
+  const ready = (...args) => spawnSync(process.execPath, [join(root, 'gateway/ready.mjs'), ...args], { encoding: 'utf8' });
+  commit({});
+  assert.equal(ready('--list').status, 0, ready('--list').stderr);
+  // The checks of a deploy, one after the other. origin is the repository itself.
+  const settings = readFileSync(join(root, 'gateway/wrangler.toml'), 'utf8');
+  if (!readSettings().SETTINGS_CHECK) assert.match(ready().stderr, /SETTINGS_CHECK/);
+  writeFileSync(join(root, 'gateway/wrangler.toml'), settings.replace(/^SETTINGS_CHECK = .*$/m, 'SETTINGS_CHECK = "0123456789abcdef"'));
+  assert.match(ready().stderr, /not committed/);
+  commit({});
+  git('remote', 'add', 'origin', root);
+  assert.equal(ready().status, 0, ready().stderr);
+  git('checkout', '-q', '-b', 'other');
+  commit({ [B]: 1 });
+  assert.match(ready().stderr, /not main/);
+  commit({ [A]: 5 });
+  for (const args of [[], ['--list']]) {
+    const { status, stderr } = ready(...args);
+    assert.equal(status, 1);
+    assert.match(stderr, new RegExp(`used before, for ${A}`));
+  }
+});
+
+test('the master secret must be the one of the Worker', async () => {
+  const { file, things, options, empty } = place();
+  const go = (settings) => hostThing(A, options, { file, things, fetcher: empty, settings });
+  await assert.rejects(go({ ...SETTINGS, SETTINGS_CHECK: '' }), /is empty/);
+  for (const change of [{ SETTINGS_CHECK: '0123456789abcdef' }, { HOSTNAME: 'x.example.org' }, { UPSTREAM: 'https://x.example.org' }, { BUCKET: 'x' }, { PREFIX: 'x' }, { REGION: 'x' }]) {
+    await assert.rejects(go({ ...SETTINGS, ...change }), /not the master secret of the Worker/);
+  }
+  writeFileSync(options.master, `${MASTER}x`);
+  await assert.rejects(go(SETTINGS), /not the master secret of the Worker/);
+  assert.equal(existsSync(options.keyFile), false);
+  assert.deepEqual(readHosted(file), {});
+  assert.match(SETTINGS.SETTINGS_CHECK, /^[0-9a-f]{16}$/);
+  const { status, stdout } = spawnSync(process.execPath, [join(ROOT, 'scripts/host-thing.mjs'), '--check', '--master', place().options.master], { encoding: 'utf8' });
+  assert.deepEqual([status, stdout], [0, `SETTINGS_CHECK = "${SETTINGS.SETTINGS_CHECK}"\n`]);
+});
+
+test('the host name is the one Cloudflare gives the Worker, and stands in one file', () => {
+  const text = readFileSync(join(ROOT, 'gateway/wrangler.toml'), 'utf8');
+  const file = join(scratch, 'wrangler.toml');
+  const read = (change) => { writeFileSync(file, change(text)); return readSettings(file); };
+  const { HOSTNAME } = readSettings();
+  const route = /^workers_dev = false\n\[\[routes\]\]\npattern = "[^"]+"\ncustom_domain = true$/m;
+  assert.match(text, route);
+  assert.throws(() => read((t) => t.replace(`HOSTNAME = "${HOSTNAME}"`, 'HOSTNAME = "x.example.org"')), /HOSTNAME/);
+  assert.throws(() => read((t) => t.replace('workers_dev = false', 'workers_dev = true')), /HOSTNAME/);
+  assert.throws(() => read((t) => t.replace(route, 'workers_dev = false')), /HOSTNAME/);
+  assert.throws(() => read((t) => t.replace(route, 'workers_dev = true')), /HOSTNAME/);
+  const dev = read((t) => t.replace(route, 'workers_dev = true').replace(`HOSTNAME = "${HOSTNAME}"`, 'HOSTNAME = "gateway.example.workers.dev"'));
+  assert.equal(dev.HOSTNAME, 'gateway.example.workers.dev');
+  // It is a proposal until the owner confirms it, so no other file repeats it.
+  for (const path of ['docs/hosting.md', 'README.md', 'AGENTS.md', '.github/ISSUE_TEMPLATE/hosting.yml', 'gateway/src/index.ts', 'scripts/host-thing.mjs']) {
+    assert.ok(!readFileSync(join(ROOT, path), 'utf8').includes(HOSTNAME), path);
+  }
+});
+
+test('the docs name the limits that the Worker has', () => {
+  const [, limit, period] = /simple = \{ limit = (\d+), period = (\d+) \}/.exec(readFileSync(join(ROOT, 'gateway/wrangler.toml'), 'utf8'));
+  assert.deepEqual([limit, period], ['20', '60']);
+  assert.match(readFileSync(join(ROOT, 'docs/hosting.md'), 'utf8'), new RegExp(`${limit} files in ${period} seconds`));
 });

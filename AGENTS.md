@@ -119,8 +119,10 @@ Rules that hold in every repo.
   [docs/hosting.md](docs/hosting.md#what-the-worker-checks). The path is signed, compared and written as one text and never decoded or tidied.
   A new name needs a pattern of its own in `files.ts`, and no name of `HOST_FILE` may match one.
 - A fault that is not the board's own is 503 there, never 401, 403 or 404, since a board stops on those. No key, token, UUID or fetched text goes into its log, and
-  no secret or text of source.coop into an answer.
-- `gateway/hosted.json` is written by `scripts/host-thing.mjs` only. A version never goes down. `HOSTNAME` in its `wrangler.toml` never changes, since boards
+  no secret or text of source.coop into an answer. `SETTINGS_CHECK` finds a wrong secret or setting before any other check.
+- A file must never cost the other Things their session at source.coop. Only 401 and 403 end it, and a forced sign in waits 10 seconds.
+- `gateway/hosted.json` is written by `scripts/host-thing.mjs` only. A version is always above each one the Thing had before, and `ready.mjs` and CI compare it
+  with the past. The text a key is made from never changes. `HOSTNAME` in its `wrangler.toml` never changes, since boards
   would send all files again. `UPSTREAM`, `BUCKET` and `PREFIX` are the store in `CATALOG_STORE_URL`.
 - A master secret or a key of a board never lies in a repository folder and is never printed.
 - In a shared store one owner must not hold up the others. What a Collection or a folder can do to the whole plan of `store-catalog.mjs` belongs in `plan-guard.mjs`,

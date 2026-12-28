@@ -49,6 +49,8 @@ body:
           required: true
         - label: The sensor stays in one place. It is not in a car, on a bike or carried by a person
           required: true
+        - label: The card of the board has no files from a time when it moved. I copied them and took them off before the first upload
+          required: true
         - label: The data, the times, the UUID and the cell of the place are public under the license CC BY 4.0, also for use by a business
           required: true
         - label: I understand that a test upload is public too

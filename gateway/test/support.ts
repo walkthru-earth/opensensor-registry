@@ -2,8 +2,9 @@
 // firmware, so that a mistake in src/sigv4.ts cannot hide. Both are compared with the pinned requests of the firmware.
 import { createHash, createHmac } from 'node:crypto';
 import { createServer, type IncomingHttpHeaders } from 'node:http';
-import { handle, type Env, type Outside } from '../src/index.ts';
-import { secretOf } from '../src/keys.ts';
+import { handle, type Env } from '../src/index.ts';
+import { checkOf, secretOf } from '../src/keys.ts';
+import type { Outside } from '../src/outside.ts';
 
 export const THING = '8d5b4f8e-0f6b-4b3e-9c55-2b8d0e7c1a10';
 export const OTHER = '7c1e4b9a-3d52-4f86-a0b7-e9d2c5f81a46';
@@ -18,9 +19,9 @@ const hash = (data: string | Uint8Array) => createHash('sha256').update(data).di
 const mac = (key: string | Buffer, text: string) => createHmac('sha256', key).update(text).digest();
 export const amzDate = (ms: number) => new Date(ms).toISOString().replace(/[-:]|\.\d{3}/g, '');
 
-export type Sig = { path: string; headers: Record<string, string>; id: string; secret: string; region: string; date: string; payload: string };
-export const sign = ({ path, headers, id, secret, region, date, payload }: Sig) => {
-  const names = Object.keys(headers).sort();
+export type Sig = { path: string; headers: Record<string, string>; id: string; secret: string; region: string; date: string; payload: string; names?: string[] };
+// names are the signed ones, in order. A board signs each header once and sorted.
+export const sign = ({ path, headers, id, secret, region, date, payload, names = Object.keys(headers).sort() }: Sig) => {
   const scope = `${date.slice(0, 8)}/${region}/s3/aws4_request`;
   const canonical = `PUT\n${path}\n\n${names.map((n) => `${n}:${headers[n]}\n`).join('')}\n${names.join(';')}\n${payload}`;
   const key = [region, 's3', 'aws4_request'].reduce<Buffer>((k, part) => mac(k, part), mac(`AWS4${secret}`, date.slice(0, 8)));
@@ -45,7 +46,7 @@ export const item = (more = {}) => ({ type: 'Feature', collection: THING, proper
 export const collection = (platform: string, more = {}) => ({
   type: 'Collection', id: THING, license: 'CC-BY-4.0', 'opensensor:mobility': 'fixed',
   'partition:glob': `s3://walkthru-earth/opensensor-space/dev/thing=${THING}/year=*/month=*/day=*/*.parquet`,
-  'storage:schemes': { upload: { type: 'custom-s3', platform, bucket: 'walkthru-earth', region: 'us-west-2' } }, ...more,
+  updated: new Date(NOW).toISOString(), 'storage:schemes': { upload: { type: 'custom-s3', platform, bucket: 'walkthru-earth', region: 'us-west-2' } }, ...more,
 });
 
 // The headers of each file as build_s3 of the firmware sets them for a generic store with create only on.
@@ -59,7 +60,7 @@ const shapeOf = (name: string): Record<string, string> => {
 };
 
 export type Change = {
-  path?: string; body?: Uint8Array | string; key?: string; secret?: string; date?: string; region?: string; url?: string; method?: string;
+  path?: string; body?: Uint8Array | string; key?: string; secret?: string; date?: string; region?: string; url?: string; method?: string; names?: string[];
   // Before the signature, and after it. undefined takes a header away.
   headers?: Record<string, string | undefined>; late?: Record<string, string | undefined>; sent?: Uint8Array | string;
 };
@@ -75,7 +76,7 @@ export const boardPut = async (name: string, change: Change = {}) => {
     'x-amz-content-sha256': payload, 'x-amz-date': date, ...change.headers,
   });
   const authorization = sign({
-    path, headers, date, payload: headers['x-amz-content-sha256'] ?? '', region: change.region ?? 'us-west-2', id: change.key ?? THING,
+    path, headers, date, names: change.names, payload: headers['x-amz-content-sha256'] ?? '', region: change.region ?? 'us-west-2', id: change.key ?? THING,
     secret: change.secret ?? await secretOf(MASTER, change.key ?? THING, VERSION),
   });
   const sent = Buffer.from(change.sent ?? body);
@@ -93,7 +94,8 @@ export const startSource = async () => {
   const files = new Map<string, Buffer>();
   const got: Got[] = [];
   // fail has the answers of the next uploads, in place of the usual one. sts is one for each next sign in.
-  const state = { sessions: 0, valid: new Set<string>(), minutes: 60, fail: [] as ((path: string) => { status: number; body?: string; headers?: Record<string, string>; hang?: boolean })[], sts: [] as { status: number; body: string }[] };
+  const state = { sessions: 0, valid: new Set<string>(), minutes: 60, fail: [] as ((path: string) => { status: number; body?: string; headers?: Record<string, string>; hang?: boolean })[], sts: [] as { status: number; body: string; headers?: Record<string, string> }[] };
+  const credentials = (id: string, token: string, until: string) => `<?xml version="1.0" encoding="UTF-8"?>\n<AssumeRoleWithWebIdentityResponse><AssumeRoleWithWebIdentityResult><Credentials><AccessKeyId>${id}</AccessKeyId><SecretAccessKey>canary-session-secret</SecretAccessKey><SessionToken>${token}</SessionToken><Expiration>${until}</Expiration></Credentials></AssumeRoleWithWebIdentityResult></AssumeRoleWithWebIdentityResponse>`;
   const server = createServer((request, response) => {
     const chunks: Buffer[] = [];
     request.on('data', (c) => chunks.push(c)).on('end', () => {
@@ -103,7 +105,7 @@ export const startSource = async () => {
       const answer = (status: number, text = '', headers = {}) => { response.writeHead(status, headers); response.end(text); };
       if (path === '/.sts') {
         const planned = state.sts.shift();
-        if (planned) return answer(planned.status, planned.body);
+        if (planned) return answer(planned.status, planned.body, planned.headers);
         const form = new URLSearchParams(body.toString());
         if (form.get('WebIdentityToken') !== SOURCE_KEY || form.get('Action') !== 'AssumeRoleWithWebIdentity' || !form.get('RoleArn')?.endsWith(':role/FullAccess')) {
           return answer(400, '<ErrorResponse><Error><Code>InvalidIdentityToken</Code></Error></ErrorResponse>');
@@ -111,7 +113,7 @@ export const startSource = async () => {
         state.sessions += 1;
         const token = `canary-token-${state.sessions}/+=`;
         state.valid.add(token);
-        return answer(200, `<?xml version="1.0" encoding="UTF-8"?>\n<AssumeRoleWithWebIdentityResponse><AssumeRoleWithWebIdentityResult><Credentials><AccessKeyId>STSPRXY${state.sessions}</AccessKeyId><SecretAccessKey>canary-session-secret</SecretAccessKey><SessionToken>${token}</SessionToken><Expiration>${new Date(NOW + state.minutes * 60_000).toISOString().replace('Z', '123+00:00')}</Expiration></Credentials></AssumeRoleWithWebIdentityResult></AssumeRoleWithWebIdentityResponse>`);
+        return answer(200, credentials(`STSPRXY${state.sessions}`, token, new Date(NOW + state.minutes * 60_000).toISOString().replace('Z', '123+00:00')));
       }
       const planned = state.fail.shift()?.(path);
       if (planned?.hang) return request.socket.destroy();
@@ -133,10 +135,11 @@ export const startSource = async () => {
   await new Promise<void>((ready) => { server.listen(0, '127.0.0.1', ready); });
   const { port } = server.address() as { port: number };
   const env: Env = {
-    HOSTNAME: HOST, UPSTREAM: `http://127.0.0.1:${port}`, BUCKET: 'walkthru-earth', PREFIX: 'opensensor-space/dev', REGION: 'us-west-2',
+    HOSTNAME: HOST, UPSTREAM: `http://127.0.0.1:${port}`, BUCKET: 'walkthru-earth', PREFIX: 'opensensor-space/dev', REGION: 'us-west-2', SETTINGS_CHECK: '',
     ROLE_ARN: 'arn:aws:iam::walkthru-earth--gateway:role/FullAccess', MASTER_SECRET: MASTER, SOURCE_KEY,
     LIMITER: { limit: async ({ key }) => { limit.keys.push(key); return { success: limit.success }; } },
   };
+  env.SETTINGS_CHECK = await checkOf(MASTER, env);
   const limit = { keys: [] as string[], success: true };
   const clock = { now: NOW };
   // What the Worker hands to fetch, since Node.js adds a cache-control of its own to a request with If-None-Match.
@@ -146,5 +149,5 @@ export const startSource = async () => {
   const send = async (name: string, change?: Change) => handle(await boardPut(name, change), env, outside);
   const uploads = () => got.filter(({ path }) => path !== '/.sts');
   const close = () => new Promise<void>((done) => { server.close(() => done()); server.closeAllConnections(); });
-  return { env, limit, clock, outside, state, files, got, handed, uploads, send, close };
+  return { env, limit, clock, outside, state, files, got, handed, credentials, uploads, send, close };
 };
