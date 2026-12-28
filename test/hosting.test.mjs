@@ -133,7 +133,7 @@ test('the command shows neither the key nor the master secret', () => {
 test('the list in this repository is one the Worker can use', () => {
   readHosted();
   const { file } = place();
-  for (const text of ['[]', 'null', '{"x": 1}\n', `{"${A}": 1}`, `{\n  "${A}": 0\n}\n`, `{\n  "${A}": "1"\n}\n`, `{\n  "${B}": 1,\n  "${A}": 1\n}\n`, `{\n  "${A}": 1,\n  "${A}": 2\n}\n`]) {
+  for (const text of ['[]', 'null', '{"x": 1}\n', '{\n  "x": 1\n}\n', `{"${A}": 1}`, `{\n  "${A}": 0\n}\n`, `{\n  "${A}": "1"\n}\n`, `{\n  "${B}": 1,\n  "${A}": 1\n}\n`, `{\n  "${A}": 1,\n  "${A}": 2\n}\n`]) {
     writeFileSync(file, text);
     assert.throws(() => readHosted(file), text);
   }
@@ -231,6 +231,14 @@ test('taking the pull request back that ended a key is refused, and so is a chec
   git('checkout', '-q', 'main');
   git('merge', '-q', '--no-ff', '-m', 'merge', 'end');
   assert.deepEqual(endedVersions(root), []);
+  // What a branch did before its merge was never in use, so only the merge counts.
+  const side = historyOf({});
+  side.git('checkout', '-q', '-b', 'side');
+  for (const list of [{ [A]: 5 }, {}, { [A]: 5 }]) side.commit(list);
+  assert.deepEqual(endedVersions(side.root), [A]);
+  side.git('checkout', '-q', 'main');
+  side.git('merge', '-q', '--no-ff', '-m', 'merge', 'side');
+  assert.deepEqual(endedVersions(side.root), []);
   git('revert', '--no-edit', '-m', '1', 'HEAD');
   assert.deepEqual(Object.keys(readHosted(join(root, 'gateway/hosted.json'))), [A, B]);
   assert.deepEqual(endedVersions(root), [A]);
@@ -253,6 +261,9 @@ test('CI and the deploy both compare the versions with the past', () => {
   const ready = (...args) => spawnSync(process.execPath, [join(root, 'gateway/ready.mjs'), ...args], { encoding: 'utf8' });
   commit({});
   assert.equal(ready('--list').status, 0, ready('--list').stderr);
+  writeFileSync(join(root, 'gateway/hosted.json'), `{"${A}": 7}`);
+  assert.match(ready('--list').stderr, /not written as host-thing\.mjs writes it/);
+  writeFileSync(join(root, 'gateway/hosted.json'), textOf({}));
   // The checks of a deploy, one after the other. origin is the repository itself.
   const settings = readFileSync(join(root, 'gateway/wrangler.toml'), 'utf8');
   if (!readSettings().SETTINGS_CHECK) assert.match(ready().stderr, /SETTINGS_CHECK/);
@@ -289,17 +300,27 @@ test('the master secret must be the one of the Worker', async () => {
 });
 
 test('the host name is the one Cloudflare gives the Worker, and stands in one file', () => {
-  const text = readFileSync(join(ROOT, 'gateway/wrangler.toml'), 'utf8');
+  // The owner may choose either way, so both are made from the file as it is.
+  const real = readFileSync(join(ROOT, 'gateway/wrangler.toml'), 'utf8');
+  const { HOSTNAME } = readSettings();
+  const route = /^workers_dev = false\n\[\[routes\]\]\npattern = "[^"\n]+"\ncustom_domain = true$/m;
+  const either = new RegExp(`${route.source}|^workers_dev = true$`, 'm');
+  assert.match(real, either);
+  const own = 'gateway.example.org';
+  const text = real.replace(`HOSTNAME = "${HOSTNAME}"`, `HOSTNAME = "${own}"`).replace(either, `workers_dev = false\n[[routes]]\npattern = "${own}"\ncustom_domain = true`);
   const file = join(scratch, 'wrangler.toml');
   const read = (change) => { writeFileSync(file, change(text)); return readSettings(file); };
-  const { HOSTNAME } = readSettings();
-  const route = /^workers_dev = false\n\[\[routes\]\]\npattern = "[^"]+"\ncustom_domain = true$/m;
-  assert.match(text, route);
-  assert.throws(() => read((t) => t.replace(`HOSTNAME = "${HOSTNAME}"`, 'HOSTNAME = "x.example.org"')), /HOSTNAME/);
+  assert.equal(read((t) => t).HOSTNAME, own);
+  assert.throws(() => read((t) => t.replace(`HOSTNAME = "${own}"`, 'HOSTNAME = "x.example.org"')), /HOSTNAME/);
+  assert.throws(() => read((t) => t.replace('\ncustom_domain = true', '')), /HOSTNAME/);
+  assert.throws(() => read((t) => t.replace('custom_domain = true', 'custom_domain = false')), /HOSTNAME/);
+  // The same name in both places, and still not one that the Worker can compare.
+  for (const name of [`https://${own}`, own.toUpperCase(), `${own}/`, `${own}:443`, 'localhost']) assert.throws(() => read((t) => t.replaceAll(`"${own}"`, `"${name}"`)), /HOSTNAME/, name);
+  for (const second of ['[[routes]]\npattern = "x.example.org"\ncustom_domain = true\n\n[vars]', '[[ routes ]]\npattern="x.example.org"\n\n[vars]']) assert.throws(() => read((t) => t.replace('[vars]', second)), /more than one route/);
   assert.throws(() => read((t) => t.replace('workers_dev = false', 'workers_dev = true')), /HOSTNAME/);
   assert.throws(() => read((t) => t.replace(route, 'workers_dev = false')), /HOSTNAME/);
   assert.throws(() => read((t) => t.replace(route, 'workers_dev = true')), /HOSTNAME/);
-  const dev = read((t) => t.replace(route, 'workers_dev = true').replace(`HOSTNAME = "${HOSTNAME}"`, 'HOSTNAME = "gateway.example.workers.dev"'));
+  const dev = read((t) => t.replace(route, 'workers_dev = true').replace(`HOSTNAME = "${own}"`, 'HOSTNAME = "gateway.example.workers.dev"'));
   assert.equal(dev.HOSTNAME, 'gateway.example.workers.dev');
   // It is a proposal until the owner confirms it, so no other file repeats it.
   for (const path of ['docs/hosting.md', 'README.md', 'AGENTS.md', '.github/ISSUE_TEMPLATE/hosting.yml', 'gateway/src/index.ts', 'scripts/host-thing.mjs']) {

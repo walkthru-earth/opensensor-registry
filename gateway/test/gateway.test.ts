@@ -8,13 +8,16 @@ import worker, { handle } from '../src/index.ts';
 import { checkOf, masterOf, secretOf, versionOf } from '../src/keys.ts';
 import { OUTSIDE } from '../src/outside.ts';
 import { authorizationOf } from '../src/sigv4.ts';
-import { PAUSE_MS } from '../src/source.ts';
 import { HOST_FILE } from '../../scripts/store-upload.mjs';
 import { loadScripts, loadSpec } from '../../scripts/lib/spec.mjs';
 import {
   COLLECTION, CREATE, FOLDER, HOST, ITEM, MASTER, NOW, OTHER, OVERWRITE, PARQUET, SOURCE_KEY, THING, VERSION, amzDate, boardPut, collection, item, parquet, sign,
   startSource, type Change,
 } from './support.ts';
+
+// Written out here, so that another pause in src/source.ts breaks a test.
+const PAUSE_MS = 10_000;
+const DAY_MS = 24 * 60 * 60_000;
 
 const all: Awaited<ReturnType<typeof startSource>>[] = [];
 const start = async () => { const source = await startSource(); all.push(source); return source; };
@@ -196,7 +199,8 @@ test('a key ends when its line is gone or has another version, and a key that wa
   }
   const long = 'abcdefghijklmnopqrstuvwxyz0123456789'.repeat(8);
   for (const bad of [undefined, '', long.slice(0, 42), long.slice(0, 257), `${long.slice(0, 50)} ${long.slice(0, 50)}`, 'a'.repeat(43), `${long.slice(0, 50)}\u00e9`]) assert.throws(() => masterOf(bad), /master secret/);
-  for (const good of [long.slice(0, 43), long.slice(0, 256), ` ${long.slice(0, 43)}\n`]) assert.equal(masterOf(good), good.trim());
+  assert.throws(() => masterOf(long.slice(0, 15).repeat(3)), /master secret/);
+  for (const good of [long.slice(0, 16).repeat(3), long.slice(0, 43), long.slice(0, 256), ` ${long.slice(0, 43)}\n`]) assert.equal(masterOf(good), good.trim());
 });
 
 test('a request that is not signed right is refused before anything else happens', async () => {
@@ -348,6 +352,10 @@ test('a setting that is missing or wrong is 503 for each request, also for one t
       }
     }
   }
+  // Both at once, so that nothing fits and nothing is there to compare.
+  assert.deepEqual(await codeOf(await handle(await boardPut(OVERWRITE, { method: 'GET' }), { ...source.env, MASTER_SECRET: '', SETTINGS_CHECK: '' }, source.outside)), [503, 'ServiceUnavailable']);
+  // The text of the check value never changes, or each board would get 503. Made with node:crypto from the same text.
+  assert.equal(await checkOf(MASTER, { HOSTNAME: HOST, UPSTREAM: 'https://data.source.coop', BUCKET: 'walkthru-earth', PREFIX: 'opensensor-space/dev', REGION: 'us-west-2' }), '93ba398b81c5af29');
   // Another name in front of the same Worker is a wrong setting too. A line break at the end of the master secret is not.
   const url = `https://other.example.org${FOLDER}${encoded(CREATE)}`;
   await refused(source, CREATE, { url }, 503, 'ServiceUnavailable');
@@ -465,6 +473,13 @@ test('a refused session is given up, and the next sign in waits', async () => {
   const calls = source.got.length;
   for (let n = 0; n < 5; n += 1) await refused(source, OVERWRITE, {}, 503, 'ServiceUnavailable');
   assert.equal(source.got.length, calls + 1);
+  // The same when the session was refused first. Nothing of it stays.
+  source.clock.now += PAUSE_MS;
+  await source.send(OVERWRITE);
+  source.state.fail = [planned(403)];
+  source.state.sts = [{ status: 403, body: '' }];
+  await refused(source, OVERWRITE, {}, 503, 'ServiceUnavailable');
+  assert.equal(memory.session, undefined);
   // A refused session that another request has replaced already needs no sign in at all.
   source.clock.now += PAUSE_MS;
   await source.send(OVERWRITE);
@@ -474,9 +489,64 @@ test('a refused session is given up, and the next sign in waits', async () => {
   source.state.fail = [() => { memory.session = good; return { status: 403 }; }];
   assert.equal((await source.send(OVERWRITE)).status, 200);
   assert.deepEqual([source.state.sessions, memory.session], [sessions, good]);
+  // A refused session never throws a newer good one away.
+  memory.session = undefined;
+  source.state.fail = [() => { memory.session = good; return { status: 403 }; }];
+  await refused(source, OVERWRITE, {}, 503, 'ServiceUnavailable');
+  assert.equal(memory.session, good);
 });
 
-test('no file and no Collection is more than one day ahead', async () => {
+test('30 uploads at once with an ended session make one sign in', async () => {
+  const source = await start();
+  await source.send(OVERWRITE);
+  source.state.valid.clear();
+  // The sign in ends only when all 30 were refused, almost ten seconds later. So each of them has to decide by itself.
+  const { fetcher } = source.outside;
+  let refusals = 0;
+  let allRefused = () => {};
+  const waiting = new Promise<void>((done) => { allRefused = done; });
+  source.outside.fetcher = (async (url: string, init: RequestInit) => {
+    if (url.endsWith('/.sts')) {
+      source.clock.now += PAUSE_MS - 1;
+      await waiting;
+      return fetcher(url, init);
+    }
+    const answer = await fetcher(url, init);
+    if (answer.status === 403) refusals += 1;
+    if (refusals === 30) setTimeout(allRefused, 20);
+    return answer;
+  }) as typeof fetch;
+  const answers = await Promise.all(Array.from({ length: 30 }, () => source.send(OVERWRITE)));
+  assert.equal(source.state.sessions, 2);
+  assert.deepEqual([200, 503].map((status) => answers.filter((answer) => answer.status === status).length), [1, 29]);
+  assert.equal((await source.send(OVERWRITE)).status, 200);
+  assert.equal(source.state.sessions, 2);
+});
+
+test('a new session that is refused at once is not asked for again with the next file', async () => {
+  const source = await start();
+  source.state.fail = [planned(403)];
+  await refused(source, OVERWRITE, {}, 503, 'ServiceUnavailable');
+  await refused(source, OVERWRITE, {}, 503, 'ServiceUnavailable');
+  assert.deepEqual([source.state.sessions, source.uploads().length], [1, 1]);
+  source.clock.now += PAUSE_MS;
+  assert.equal((await source.send(OVERWRITE)).status, 200);
+});
+
+test('the Worker that is deployed keeps its session for the next file', async () => {
+  const source = await start();
+  source.state.minutes = (Date.now() - NOW) / 60_000 + 60;
+  OUTSIDE.hosted[THING] = VERSION;
+  try {
+    for (let n = 0; n < 2; n += 1) assert.equal((await worker.fetch(await boardPut(OVERWRITE, { date: amzDate(Date.now()) }), source.env)).status, 200);
+  } finally {
+    delete OUTSIDE.hosted[THING];
+    delete OUTSIDE.memory.session;
+  }
+  assert.deepEqual([source.state.sessions, source.uploads().length], [1, 2]);
+});
+
+test('no file is more than one day ahead, and no Collection more than the end of such a file', async () => {
   const source = await start();
   // NOW is the 27th at 09:05.
   const at = (day: string) => PARQUET.replace('month=10/day=26', day);
@@ -487,9 +557,20 @@ test('no file and no Collection is more than one day ahead', async () => {
   }
   await refused(source, PARQUET.replace('2026', '2099'), { body: parquet() }, 400, 'DateInFuture');
   const body = (ms: number) => JSON.stringify(collection(source.env.UPSTREAM, { updated: new Date(NOW + ms).toISOString() }));
-  const day = 24 * 60 * 60_000;
-  assert.equal((await source.send(COLLECTION, { body: body(day) })).status, 200);
-  await refused(source, COLLECTION, { body: body(day + 1) }, 400, 'DateInFuture');
+  assert.equal((await source.send(COLLECTION, { body: body(2 * DAY_MS) })).status, 200);
+  await refused(source, COLLECTION, { body: body(2 * DAY_MS + 1) }, 400, 'DateInFuture');
+  // The first and the last moment of a day. A board whose last file goes in gets its Collection in too, whose time is the end of that file.
+  source.state.minutes = 3 * 24 * 60;
+  for (const now of [Date.UTC(2026, 9, 27), Date.UTC(2026, 9, 28) - 1]) {
+    source.clock.now = now;
+    source.outside.memory.session = undefined;
+    const date = amzDate(now);
+    const last = at('month=10/day=28').replace('2300', '2345');
+    assert.ok([200, 412].includes((await source.send(last, { body: parquet(), date })).status));
+    assert.ok([200, 412].includes((await source.send(last.replace('parquet', 'json'), { body: JSON.stringify(item()), date })).status));
+    assert.equal((await source.send(COLLECTION, { body: JSON.stringify(collection(source.env.UPSTREAM, { updated: '2026-10-29T00:00:00Z' })), date })).status, 200);
+    await refused(source, at('month=10/day=29'), { body: parquet(), date }, 400, 'DateInFuture');
+  }
 });
 
 test('the Worker that is deployed uses the real list, the real clock and the real fetch', async () => {

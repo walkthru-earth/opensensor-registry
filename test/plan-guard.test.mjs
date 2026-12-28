@@ -54,6 +54,13 @@ const plan = (store, ...args) => {
   return { ...run, out, linked: root?.links.filter((l) => l.rel === 'child').map((l) => l.href) };
 };
 
+test('a Collection that ends with the last file of tomorrow is planned', () => {
+  // The last file that is allowed ends less than 48 hours from now.
+  const { status, linked, stderr } = plan(storeWith({ ...example(BAD), updated: new Date(Date.now() + 47 * 60 * 60_000).toISOString() }));
+  assert.equal(status, 0, stderr);
+  assert.equal(linked.length, 2);
+});
+
 test('a good Thing is planned as before', () => {
   const { status, linked, stderr, stdout } = plan(storeWith(example(BAD)));
   assert.equal(status, 0, stderr);
@@ -68,7 +75,7 @@ const hostile = {
   'a title too long for a pattern': [{ title: long }, /its title is no text/],
   'no title': [{ title: undefined }, /its title is no text/],
   'a start in the year 1200': [since(1200), /Catalog documents, and 400 are the limit/],
-  'a date in the year 2099': [{ updated: '2099-01-01T00:00:00Z' }, /updated is more than one day ahead/],
+  'a date more than two days ahead': [{ updated: new Date(Date.now() + 49 * 60 * 60_000).toISOString() }, /updated is more than two days ahead/],
   'too many values': [{ keywords: Array.from({ length: CHECK_LIMITS.items + 1 }, (_, i) => `k${i}`) }, /more than 1000 items/],
 };
 for (const [name, [change, why]] of Object.entries(hostile)) {
@@ -106,10 +113,12 @@ test('a month with more files than an upload takes leaves out its Thing', async 
   await guard.stop();
 });
 
-test('a file more than one day ahead is not linked', async () => {
+test('a file more than one day ahead is not linked', async (t) => {
+  // The last moment of a day, so that one hour more or less would show.
+  t.mock.timers.enable({ apis: ['Date'], now: Date.UTC(2026, 9, 27, 23, 59, 59, 999) });
   const day = (ahead) => new Date(Date.now() + ahead * 24 * 60 * 60_000).toISOString().slice(0, 10).split('-');
   const name = ([y, m, d]) => `year=${y}/month=${m}/day=${d}/data_0000.json`;
-  const files = [name(day(0)), name(day(1)), name(day(3)), name(['2099', '01', '01']), 'collection.json'];
+  const files = [name(day(0)), name(day(1)), name(day(2)), name(['2099', '01', '01']), 'collection.json'];
   const { notes, at, guard } = guarded(example(BAD), files);
   assert.deepEqual([...(await guard.store.filesOf(at)).keys()], [files[0], files[1], files[4]].map((path) => `${at}/${path}`));
   assert.match(notes[0], /has 2 files more than one day ahead/);

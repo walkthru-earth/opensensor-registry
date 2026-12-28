@@ -12,7 +12,7 @@ export type Memory = { session?: Session; notBefore?: number };
 const MARGIN_MS = 5 * 60_000;
 // A board waits 30 seconds for its answer.
 const TOTAL_MS = 25_000;
-export const PAUSE_MS = 10_000;
+const PAUSE_MS = 10_000;
 
 const field = (xml: string, name: string) => {
   const value = new RegExp(`<${name}>([\\x21-\\x7e]{1,4096})</${name}>`).exec(xml)?.[1];

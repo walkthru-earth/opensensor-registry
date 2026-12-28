@@ -11,8 +11,10 @@ export const MAX_BYTES = 8 * 1024 * 1024;
 // year since the Middle Ages.
 export const MAX_DOCUMENTS = 400;
 export const GUARD_MS = 10_000;
-// The root Catalog of all Things takes the latest date, so none may be further ahead.
+// The root Catalog of all Things takes the latest date, so the day of a file may be no further ahead. A Collection has the end of its
+// last file as its time, so it gets one day more. The gateway has the same two limits.
 export const AHEAD_MS = 24 * 60 * 60_000;
+export const UPDATED_AHEAD_MS = 2 * AHEAD_MS;
 const isAhead = (path) => {
   const [, year, month, day] = /\/year=(\d{4})\/month=(\d{2})\/day=(\d{2})\//.exec(path) ?? [];
   return year !== undefined && Date.UTC(year, month - 1, day) > Date.now() + AHEAD_MS;

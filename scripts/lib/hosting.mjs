@@ -62,7 +62,10 @@ export const readSettings = (file = SETTINGS_FILE) => {
   const settings = Object.fromEntries([...vars.matchAll(/^([A-Z_]+) = "([^"\\\n]+)"$/gm)].map(([, name, value]) => [name, value]));
   for (const name of ['HOSTNAME', 'UPSTREAM', 'BUCKET', 'PREFIX', 'REGION', 'ROLE_ARN']) if (!settings[name]) throw new Error(`wrangler.toml has no ${name}`);
   if (!/^https:\/\/[a-z0-9.-]+$/.test(settings.UPSTREAM)) throw new Error('UPSTREAM of wrangler.toml is not an https address with nothing after the host');
-  // The address that Cloudflare gives the Worker must be the one that boards get.
+  // Cloudflare and the Worker compare the bare name, in lower case.
+  if (!/^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(settings.HOSTNAME)) throw new Error('HOSTNAME of wrangler.toml is not a host name in lower case with nothing around it');
+  // The address that Cloudflare gives the Worker must be the one that boards get, and the only one.
+  if ([...text.matchAll(/^\s*(?:\[+\s*routes?\b|routes?\s*=|pattern\s*=)/gm)].length > 2) throw new Error('wrangler.toml has more than one route');
   const [, route] = /^\[\[routes\]\]\npattern = "([^"\n]+)"\ncustom_domain = true$/m.exec(text) ?? [];
   const isDev = /^workers_dev = true$/m.test(text);
   if (isDev === Boolean(route) || (route ? route !== settings.HOSTNAME : !settings.HOSTNAME.endsWith('.workers.dev'))) {

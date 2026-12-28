@@ -26,7 +26,8 @@ const parse = (body: Uint8Array): any => {
   try { return JSON.parse(new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(body)); } catch { return undefined; }
 };
 
-// One day ahead is the most, for a file name and for a Collection. All Things share the root Catalog, and it takes the latest date.
+// One day ahead is the most for the day in a file name. All Things share the root Catalog, and it takes the latest date. A Collection
+// has the end of its last file as its time, so it may be one day further, or the last file goes in and its Collection never does.
 const DAY_MS = 24 * 60 * 60_000;
 export const isAhead = (name: string, now: number) => {
   const [, year, month, day] = /year=(\d{4})\/month=(\d{2})\/day=(\d{2})\//.exec(name) ?? [];
@@ -60,7 +61,7 @@ const collectionFault = (body: Uint8Array, { thing, platform, bucket, prefix, no
   if (mobility !== 'fixed') return mobility === 'moving' ? 'MovingThing' : 'InvalidCollection';
   const updated = typeof collection.updated === 'string' ? Date.parse(collection.updated) : Number.NaN;
   if (Number.isNaN(updated)) return 'InvalidCollection';
-  if (updated > now + DAY_MS) return 'DateInFuture';
+  if (updated > now + 2 * DAY_MS) return 'DateInFuture';
   // A board that does not know the public address names this Worker, where nobody can read. The glob and the store lead readers
   // to the data, so both must be the place this Worker writes to.
   const stores = Object.values(collection['storage:schemes'] ?? {}) as any[];

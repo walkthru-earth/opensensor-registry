@@ -24,7 +24,7 @@ const refuse = (status: number, code: string, message: string) => new Response(`
 const unavailable = () => refuse(503, 'ServiceUnavailable', 'Try again later');
 
 const FAULTS: Record<Fault, string> = {
-  DateInFuture: 'The date is more than one day ahead',
+  DateInFuture: 'The date is too far ahead',
   InvalidItem: 'The File Item is not one of this Thing',
   InvalidCollection: 'The Collection is not the one of this Thing',
   LicenseNotAllowed: 'Data in this place has the license CC-BY-4.0',

@@ -32,6 +32,9 @@ Read this first. A copy that somebody made of public data cannot be called back.
   first file. The owner of the network can decide otherwise later.
 - **Files from a time when the sensor moved must leave the card first.** A board sends its oldest file first and stops at one that is refused, so
   no newer file would follow. Copy those files, then take them off the card before the first upload. A firmware that skips such a file is not there yet.
+- **Files with a day in the future must leave the card too.** A board whose clock was wrong can have some. The Worker refuses a day more than one day ahead, and the
+  app shows `DateInFuture`. The board then stops at that file, also after a restart, and sends no newer file and no Collection. Copy all files of those days, take them off
+  the card and start the upload again. A file stays public under its name for good, so do not wait until its wrong day has come.
 - **The place is public** as an H3 cell of about 0.74 km² [2]. Where few people live, a cell can point to one home.
 - **Indoor readings can show when people are at home.** CO2, noise, light or heat follow the people in a room. Each reading has its time. Everyone who lives
   or works there should know that the readings are public, and agree.
@@ -65,7 +68,7 @@ Read this first. A copy that somebody made of public data cannot be called back.
    `https://data.source.coop/walkthru-earth/opensensor-space/dev/thing=<uuid>/collection.json`.
 
 **A card with many files takes time.** The place takes 20 files in 60 seconds from one Thing, which is 28,800 a day. A card with a full year has
-about 70,000 files, so it needs about two and a half days. The board goes on by itself.
+about 70,000 files. With the pauses that a board makes after a 429 it needs three to five days, by a model and not measured with a real board. The board goes on by itself.
 
 A key for another Thing needs another request. If somebody else may have your key, say so in the issue and get a new one.
 
@@ -92,7 +95,7 @@ In this order. Each answer has the form of an S3 store, and the app shows its co
 | --- | --- | --- |
 | `thing=<uuid>/year=/month=/day=/data_HHMM.parquet`, also with `_NN` | 1 MiB | `MovingThing` when the footer says that the Thing moves |
 | The File Item beside it, `.json` | 435,024 | `InvalidItem` for another Thing, `MovingThing` when it moves |
-| `thing=<uuid>/collection.json` | 96 KiB | `InvalidCollection`, `LicenseNotAllowed`, `MovingThing`, `DateInFuture` when `updated` is more than one day ahead, and `PublicEndpointWrong` when it does not name the store at `data.source.coop` |
+| `thing=<uuid>/collection.json` | 96 KiB | `InvalidCollection`, `LicenseNotAllowed`, `MovingThing`, `DateInFuture` when `updated` is more than two days ahead, since it is the end of the last file, and `PublicEndpointWrong` when it does not name the store at `data.source.coop` |
 | `thing=<uuid>/README.md` and `AGENTS.md` | 24 KiB | Not looked at |
 | `_probe/thing=<uuid>/create/` and `overwrite/`, the test | 256 | Not looked at |
 
@@ -191,7 +194,8 @@ before you go on, and keep the `/` at the end of each address.
 6. **Check.** Both `aws s3 ls "$STORE/thing=<uuid>/"` and the same for `_probe` show nothing. The addresses of `collection.json` and of one data file
    answer 404. The root `catalog.json` does not have the UUID.
 7. Say in the issue what is done and what stays. Copies of others, the git history with the entry and with the line in
-   `gateway/hosted.json`, and the issue itself stay. Whether source.coop keeps old versions or a backup of a deleted file was not checked.
+   `gateway/hosted.json`, and the issue itself stay. Source.coop keeps old versions of files and
+   deletes them after 90 days [13], so a deleted file can stay there as an old version for up to 90 days. Its page says nothing about backups.
 
 ## Owner setup
 
@@ -223,14 +227,17 @@ Cloudflare on the free plan. Commands for the Worker run in `gateway/`.
 
   ```sh
   npm ci --ignore-scripts
+  npx wrangler login
+  npx wrangler whoami
   npm run deploy
   npx wrangler secret put MASTER_SECRET < ~/opensensor-gateway-master.txt
   npx wrangler secret put SOURCE_KEY < ~/opensensor-gateway-source.txt
   ```
 
-  Then delete `~/opensensor-gateway-source.txt`.
+  `whoami` must show the account that has the domain. Then delete `~/opensensor-gateway-source.txt`.
 - [ ] 6. **Set the rules of the domain**, see [below](#the-rules-of-the-domain).
-- [ ] 7. **Try it with one board of your own.** Run the test upload in the app, then one real file, and look for them at `data.source.coop`.
+- [ ] 7. **Try it with one board of your own**, with the [checklist](#the-first-real-upload). It needs a key like any other board, see [For a maintainer](#for-a-maintainer).
+  Nobody else gets a place before that list is done.
 - [ ] 8. **Decide the time for a removal** and write it into this page and the privacy text.
 
 | Later | What to do |
@@ -238,6 +245,48 @@ Cloudflare on the free plan. Commands for the Worker run in `gateway/`.
 | A new key of source.coop, before the old one ends | `source-coop service-account sign-in add walkthru-earth--opensensor-gateway --key worker --expires 1y --out <file>`, then `secret put SOURCE_KEY`, then take the old one out with `sign-in remove` |
 | Somebody else may have the key of source.coop | Disable the service account first, which ends the writes within about a minute. A session that is open lives on after its key is revoked [1]. So wait 12 hours, the longest a session can last, before you enable it with a new key |
 | Somebody else may have the master secret | Make a new one with a new `SETTINGS_CHECK`, merge that, deploy, and set the secret. **All keys of all boards end with that**, so each owner needs a new key |
+
+### The first real upload
+
+The tests run against a stand in for source.coop. This list shows the rest, with one board of your own that stays in one place. Its readings are public from the
+first upload on, and step 11 takes them down again. `<host>` is `HOSTNAME`, and `<uuid>` the Thing. Stop at the first step that does not show what it should.
+
+- [ ] 1. **The name.** `curl -sS -o /dev/null -w '%{http_code}\n' https://<host>/` prints 405, with no warning about the certificate. 503 means that a secret or a setting does not fit.
+- [ ] 2. **The other names of the domain** still open over https, and `dig +short` shows the same address or name for each as before.
+- [ ] 3. **The rate rule.** Run this from another network than the one of the board. It prints 405 first and 429 later. The counting is not exact, so run it again when no 429 comes.
+  With a `workers.dev` name there is no such rule, and all lines are 405.
+
+  ```sh
+  for n in $(seq 1 30); do curl -sS -o /dev/null -w '%{http_code}\n' https://<host>/any; done
+  ```
+- [ ] 4. **The test upload.** Give the board its key and settings and run the test in the app. It passes, so the browser check lets a board through.
+- [ ] 5. **The first files.** Wait for a Parquet file, its File Item and the Collection. `https://data.source.coop/walkthru-earth/opensensor-space/dev/thing=<uuid>/collection.json` opens in a browser with no login. Its `updated`
+  is the end of the last file, its license is `CC-BY-4.0` and it names `data.source.coop` and not `<host>`. The Parquet file there has the same SHA-256 as the one on the card.
+- [ ] 6. **A wrong MD5.** The Worker does not use it, so it answers with an ETag, and the next file of the board goes in as before.
+
+  ```sh
+  echo '{}' > probe.json
+  (export AWS_ACCESS_KEY_ID=<uuid> AWS_SECRET_ACCESS_KEY="$(cat <key file>)" AWS_REGION=us-west-2 AWS_REQUEST_CHECKSUM_CALCULATION=when_required
+  aws s3api put-object --endpoint-url https://<host> --bucket walkthru-earth --body probe.json --content-md5 AAAAAAAAAAAAAAAAAAAAAA== \
+    --key "opensensor-space/dev/_probe/thing=<uuid>/overwrite/0123456789abcdef0123456789abcdef-1.json")
+  ```
+- [ ] 7. **A session that ends.** A session at source.coop lasts an hour. Leave the board on for three hours. Each file of 15 minutes arrives, and the app shows no fault that stays. Then run
+  `source-coop service-account edit walkthru-earth--opensensor-gateway --disable`, wait for the next file, and the app shows a 503 and no stop. After `--enable` all waiting files arrive.
+- [ ] 8. **The answer to an ended session.** The Worker expects 401 or 403, and takes a 400 as a fault of one file. Run
+  `source-coop creds | grep -o '"Expiration[^,}]*'`, which shows when your own session ends, and `eval "$(source-coop creds --format env)"` in the same terminal. After that time run this there. It prints 403 and writes nothing. When it prints 400, do not go on.
+  `isRefused` in `gateway/src/source.ts` needs that case first.
+
+  ```sh
+  aws s3api put-object --endpoint-url https://data.source.coop --region us-west-2 --bucket walkthru-earth --body probe.json --debug \
+    --key "opensensor-space/dev/_probe/thing=<uuid>/overwrite/0123456789abcdef0123456789abcdef-1.json" 2>&1 | grep -oE '"PUT [^"]+" [0-9]{3}|<Code>[A-Za-z]+'
+  ```
+- [ ] 9. **The daily run.** Add the Thing to `things/` as [any other](../README.md#add-a-thing). The merge starts the daily workflow. It ends green, the Thing is on the network page with its last reading, and
+  the root `catalog.json` of the store links it. The year and month Catalogs open. Look once more after the scheduled run of the next day.
+- [ ] 10. **The end of a key.** Follow [End the key of one Thing](#end-the-key-of-one-thing). The key still works after the merge and no more after the deploy. The board gets a 403 and stops. Then
+  make a new key with `host-thing.mjs --known`, merge and deploy. The old key is still refused, and the board sends what waited with the new one.
+- [ ] 11. **The removal.** End the key again and follow [Take the files of one Thing down](#take-the-files-of-one-thing-down) to its end. The next daily run ends green and does not bring the Thing back.
+- [ ] 12. **Look at the Worker** in the dashboard of Cloudflare, tab **Metrics** [14]. The CPU time stays below 10 ms, and the number of requests fits the files that were sent.
+- [ ] 13. **Write down** what you saw in [What was tested](#what-was-tested), also what was different, and take it out of the list of what was not.
 
 ### The host name
 
@@ -254,7 +303,8 @@ name stays the same for good once the first board has it. `gateway/wrangler.toml
 | Cloudflare | Recommends this for production [10] | Says that it is for projects that are not critical [10] |
 
 For the second way set `workers_dev = true` in `gateway/wrangler.toml`, take the `[[routes]]` out and write the `workers.dev` name into `HOSTNAME`. The scripts refuse a
-file where these do not fit together.
+file where these do not fit together. With the `[[routes]]`, `wrangler dev` gives the Worker the name of the route as its host and not `localhost`, so for a try on your
+computer take it out of a copy.
 
 **Move the DNS of the domain.** The domain stays at its registrar, and only its name servers change. Nothing that works today should notice it. Take the time for all steps on one day.
 
@@ -273,7 +323,8 @@ file where these do not fit together.
    dig +short @<present name server> registry.<domain> CNAME
    ```
 6. **Change the name servers** at the registrar. It can take up to 24 hours [6]. Leave the records at the old host as they are until step 7 is done. The way back is to put
-   the old name servers in again.
+   the old name servers in again. It works only while they still answer for the domain, so ask one right after the change with
+   `dig +short @<old name server> registry.<domain> CNAME`. When it has no answer, the way back is the list of step 1.
 7. **Check after the change** and once more on the next day. Each site opens over https, the registry with its form, the app and the main page too. GitHub shows no warning in the
    Pages settings of each repository. Send and receive a mail when the domain has mail. Run the daily workflow once by hand.
 8. **DNSSEC** can go on again now, with the values that Cloudflare gives for the registrar [6].
@@ -285,8 +336,9 @@ Only for a name on your own domain, after the deploy. Boards answer no question 
 1. **Browser check off for the name.** Under **Rules**, **Configuration Rules**, make a rule for the host name in `HOSTNAME` with **Browser Integrity Check** off. The free plan has 10 such rules [8].
 2. **Bot Fight Mode off** for the domain. It cannot leave out one name [12].
 3. **The rate rule.** The free plan has one rule. It can look at the path and not at the host name, it counts each IP address over 10 seconds, and it blocks for 10
-   seconds [9]. Under **Security**, make a rate limiting rule for a path that starts with `/walkthru-earth/`, 10 requests in 10 seconds, action **Block**. Blocked requests get a 429 [9], and a board waits
-   and tries again. Boards behind one address share this limit.
+   seconds [9]. Under **Security**, make a rate limiting rule for a path that starts with `/`, which is each path, 10 requests in 10 seconds, action **Block**. Blocked requests get a 429 [9], and a board waits
+   and tries again. Boards behind one address share this limit. The rule meets
+   only the Worker **as long as every other name of the domain is DNS only**. With another name behind Cloudflare its visitors would count too, so look at this rule first.
 4. Send the test upload of step 7 of the setup again after each change here.
 
 ## Limits
@@ -316,7 +368,9 @@ On 2026-12-28, on a computer with a stand in for source.coop.
 - The checks of the content accept the Collection, a File Item and a Parquet file of a real board, read from the public store.
 
 **Not tested.** The move of a domain, a custom domain, the rate rule and the browser check, how source.coop answers many sign ins, a real board, the app, the Worker on Cloudflare, a write to source.coop with a service account key, an answer after the free
-plan is used up, and the commands that delete files.
+plan is used up, and the commands that delete files. [The first real upload](#the-first-real-upload) has a list for that.
+
+The upload with a wrong MD5 in that list was run with the AWS CLI 2.44.8 against the Worker in the local runtime. No other step of it was run.
 
 ## Other catalogs
 
@@ -340,3 +394,5 @@ Read on 2026-12-28.
 10. <https://developers.cloudflare.com/workers/configuration/routing/workers-dev/>
 11. <https://developers.cloudflare.com/workers/configuration/routing/custom-domains/>
 12. <https://developers.cloudflare.com/bots/get-started/bot-fight-mode/>
+13. <https://docs.source.coop/infrastructure>
+14. <https://developers.cloudflare.com/workers/observability/metrics-and-analytics/>
