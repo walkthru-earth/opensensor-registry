@@ -1,0 +1,134 @@
+// The Worker that takes the uploads of hosted Things, docs/hosting.md. A board sends the PUT it sends to any S3 store, with the
+// key of its own Thing. The Worker checks all of it and writes the file to the one place in wrangler.toml with its own key.
+//
+// A board stops until a person acts on 401, 403 and most other answers from 400 to 499. It waits and tries again on 408, 429, 5xx
+// and the codes RequestTimeTooSkewed and XAmzContentSHA256Mismatch. So a fault that is not the board's own is always 503.
+import hosted from '../hosted.json' with { type: 'json' };
+import { encoded, kindOf } from './files.ts';
+import { masterOf, secretOf, versionOf, type Hosted } from './keys.ts';
+import { isSignedWith, sha256, type Signed } from './sigv4.ts';
+import { put, type Memory, type SourceEnv } from './source.ts';
+
+export type Env = SourceEnv & {
+  HOSTNAME: string; BUCKET: string; PREFIX: string; MASTER_SECRET: string;
+  LIMITER: { limit(options: { key: string }): Promise<{ success: boolean }> };
+};
+
+const WINDOW_MS = 15 * 60_000;
+const AUTHORIZATION = /^AWS4-HMAC-SHA256 Credential=([^/,\s]{3,128})\/(\d{8})\/([a-z0-9-]{1,32})\/s3\/aws4_request, ?SignedHeaders=([a-z0-9;-]{1,512}), ?Signature=([0-9a-f]{64})$/;
+
+// The form of an S3 store. A board reads the status and the code. The text is always one of ours and repeats nothing.
+const refuse = (status: number, code: string, message: string) => new Response(`<?xml version="1.0" encoding="UTF-8"?>\n<Error><Code>${code}</Code><Message>${message}</Message></Error>`, {
+  status, headers: { 'content-type': 'application/xml', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' },
+});
+const unavailable = () => refuse(503, 'ServiceUnavailable', 'Try again later');
+
+const FAULTS = {
+  InvalidItem: 'The File Item is not one of this Thing',
+  InvalidCollection: 'The Collection is not the one of this Thing',
+  LicenseNotAllowed: 'Data in this place has the license CC-BY-4.0',
+  MovingThing: 'This place is only for a Thing that does not move',
+  PublicEndpointWrong: 'The Collection must name the public address of this place',
+};
+
+const timeOf = (date: string) => {
+  const [, y, m, d, h, min, s] = /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z$/.exec(date) ?? [];
+  return Date.parse(`${y}-${m}-${d}T${h}:${min}:${s}Z`);
+};
+
+// Counted while it arrives. undefined when it is not as long as it said.
+const read = async (request: Request, length: number) => {
+  const body = new Uint8Array(length);
+  let at = 0;
+  for await (const chunk of request.body ?? []) {
+    if (at + chunk.length > length) return undefined;
+    body.set(chunk, at);
+    at += chunk.length;
+  }
+  return at === length ? body : undefined;
+};
+
+export type Outside = { fetcher: typeof fetch; clock: () => number; memory: Memory; hosted: Hosted };
+
+const take = async (request: Request, env: Env, { fetcher, clock, memory, hosted: things }: Outside) => {
+  // A setting that is missing is our fault, so it is looked at before anything a board could get wrong.
+  const master = masterOf(env.MASTER_SECRET);
+  if (!env.SOURCE_KEY || !env.UPSTREAM || !env.BUCKET || !env.PREFIX || !env.REGION || !env.ROLE_ARN || !env.HOSTNAME) throw new Error('a setting is missing');
+
+  const url = new URL(request.url);
+  if (url.host !== env.HOSTNAME) return refuse(404, 'NoSuchBucket', 'Not found');
+  if (request.method !== 'PUT') return refuse(405, 'MethodNotAllowed', 'Only an upload is taken here');
+  if (request.url.includes('?')) return refuse(400, 'InvalidRequest', 'An upload here has no query');
+
+  // Who sends it. The list of hosted Things is public, so an unknown key may be told so.
+  const [, thing, day, region, names, signature] = AUTHORIZATION.exec(request.headers.get('authorization') ?? '') ?? [];
+  if (!thing) return refuse(403, 'AccessDenied', 'The request is not signed');
+  const version = versionOf(things, thing);
+  if (!version) return refuse(403, 'InvalidAccessKeyId', 'This key is not in use');
+  if (region !== env.REGION) return refuse(400, 'AuthorizationHeaderMalformed', 'The region is wrong');
+  const date = request.headers.get('x-amz-date') ?? '';
+  if (date.slice(0, 8) !== day || !(Math.abs(timeOf(date) - clock()) <= WINDOW_MS)) return refuse(403, 'RequestTimeTooSkewed', 'The time of the request is too far away');
+
+  // Each header that changes what is stored must be part of the signature.
+  const list = names.split(';');
+  const needed = ['host', 'x-amz-content-sha256', 'x-amz-date', ...['content-md5', 'if-none-match'].filter((name) => request.headers.has(name))];
+  if (list.some((name, at) => at > 0 && !(list[at - 1] < name)) || needed.some((name) => !list.includes(name))) return refuse(403, 'SignatureDoesNotMatch', 'A header is not signed');
+  const payload = request.headers.get('x-amz-content-sha256') ?? '';
+  const path = url.pathname;
+  const signed: Signed = { path, payload, date, region, headers: list.map((name) => [name, name === 'host' ? url.host : request.headers.get(name) ?? '']) };
+  if (!await isSignedWith(signed, await secretOf(master, thing, version), signature)) return refuse(403, 'SignatureDoesNotMatch', 'The signature is wrong');
+
+  // Only now, so that nobody can use up the limit of another Thing.
+  if (!(await env.LIMITER.limit({ key: thing })).success) return refuse(429, 'SlowDown', 'Too many files at once');
+
+  // Where it goes. The path must be the one spelling of a name this board may write, so what is signed, checked and written is
+  // the same text.
+  const folder = `/${env.BUCKET}/${env.PREFIX}/`;
+  const name = path.startsWith(folder) ? path.slice(folder.length).replaceAll('%3D', '=') : '';
+  const kind = kindOf(thing, name);
+  if (!kind || path !== `${folder}${encoded(name)}`) return refuse(403, 'AccessDenied', 'This Thing may not write this name');
+  if (request.headers.get('if-none-match') !== (kind.once ? '*' : null)) {
+    return refuse(400, 'InvalidRequest', kind.once ? 'This file needs If-None-Match with a star' : 'This file is written without If-None-Match');
+  }
+
+  // What it holds.
+  if (!/^[0-9a-f]{64}$/.test(payload)) return refuse(400, 'InvalidRequest', 'The SHA-256 of the body is missing');
+  const length = request.headers.get('content-length') ?? '';
+  if (!/^\d{1,15}$/.test(length)) return refuse(411, 'MissingContentLength', 'The length is missing');
+  if (Number(length) > kind.bytes) return refuse(413, 'EntityTooLarge', 'The file is too large');
+  if (Number(length) === 0) return refuse(400, 'InvalidRequest', 'The file is empty');
+  const body = await read(request, Number(length));
+  if (!body) return refuse(408, 'RequestTimeout', 'The body did not arrive whole');
+  if (await sha256(body) !== payload) return refuse(400, 'XAmzContentSHA256Mismatch', 'The body is not the one that was signed');
+  const fault = kind.faultOf?.(body, { thing, platform: env.UPSTREAM, bucket: env.BUCKET, prefix: env.PREFIX });
+  if (fault) return refuse(400, fault, FAULTS[fault]);
+
+  const md5 = request.headers.get('content-md5') ?? undefined;
+  if (md5 !== undefined && !/^[A-Za-z0-9+/]{22}==$/.test(md5)) return refuse(400, 'InvalidDigest', 'The Content-MD5 is not one');
+  const answer = await put({ path, kind, body, payload, md5 }, env, fetcher, clock, memory);
+  // Text of source.coop, so only the form of an ETag passes.
+  const etag = /^"[0-9a-f]{32}(-[0-9]{1,5})?"$/.test(answer.etag ?? '') ? { etag: answer.etag as string } : undefined;
+  if (answer.status >= 200 && answer.status < 300) return new Response(null, { status: 200, headers: { 'cache-control': 'no-store', ...etag } });
+  if (answer.status === 412 && kind.once) {
+    const exists = refuse(412, 'PreconditionFailed', 'The file is there already');
+    if (etag) exists.headers.set('etag', etag.etag);
+    return exists;
+  }
+  if (answer.status === 429) return refuse(429, 'SlowDown', 'Too many files at once');
+  console.error(`source.coop answered ${answer.status}`);
+  return unavailable();
+};
+
+const memory: Memory = {};
+
+export const handle = async (request: Request, env: Env, outside: Partial<Outside> = {}) => {
+  try {
+    return await take(request, env, { fetcher: fetch, clock: Date.now, memory, hosted, ...outside });
+  } catch {
+    // The error text can hold a key or an answer of source.coop, so it goes nowhere.
+    console.error('gateway failed');
+    return unavailable();
+  }
+};
+
+export default { fetch: (request: Request, env: Env) => handle(request, env) };

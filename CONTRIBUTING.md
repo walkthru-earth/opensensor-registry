@@ -26,6 +26,9 @@ another host, and the first entry holds that UUID. Before you merge a new entry
    the bot of this registry may open that pull request. Look at the commits too, since anyone with
    write access can push to its branch, and merge only what the bot or you wrote. Nobody can be
    asked, so close it when the host leaves a doubt.
+6. An address below `https://data.source.coop/walkthru-earth/opensensor-space/dev/` is in the store we share out. Its UUID must be in
+   `gateway/hosted.json`, or be a Thing of Walkthru.Earth. Compare the author with the issue that asked for
+   [the place](docs/hosting.md).
 
 ### Remove a Thing
 
@@ -36,7 +39,8 @@ another host, and the first entry holds that UUID. Before you merge a new entry
   the person who lives where the Thing stands. Open an issue with the form **Remove a
   Thing**. A maintainer checks it and opens the pull request that deletes the file.
 
-The merge starts a build, and the Thing leaves the network pages when that is done. The data stays in the store of its
+For a [hosted Thing](docs/hosting.md#take-the-files-of-one-thing-down) a maintainer can also delete the data.
+The merge starts a build, and the Thing leaves the network pages when that is done. Other data stays in the store of its
 owner and the file stays in the git history. If the history itself must be cleaned,
 say so in the issue.
 
@@ -58,12 +62,12 @@ npm test
 
 The first run fetches stac-opensensor, opensensor-validator and their packages into
 `.cache/`. After that the tests need no network.
-The tests need Node.js 22.18 or newer, since those of `intake/` are TypeScript.
+The tests need Node.js 22.18 or newer, since those of `intake/` and `gateway/` are TypeScript.
 
 - Every new rule comes with a test that breaks it.
 - Use the checks of stac-opensensor. A rule about Collections belongs there.
 - Update the docs in the same pull request, in short plain English.
-- For a change in `intake/` also run `npm ci --ignore-scripts` and `npm run check` there.
+- For a change in `intake/` or `gateway/` also run `npm ci --ignore-scripts` and `npm run check` there.
 - Lint a workflow change on your computer. CI does not do it.
 
   ```sh

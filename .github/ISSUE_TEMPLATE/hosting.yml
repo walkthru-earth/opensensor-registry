@@ -1,0 +1,59 @@
+name: Host my Thing
+description: Ask for a place for the data of a sensor that has no store
+title: "Host a Thing"
+body:
+  - type: markdown
+    attributes:
+      value: |
+        For the owner of an OpenSensor board who has no object store. With a store of your own you do not need this. How it works is in [docs/hosting.md](https://github.com/walkthru-earth/opensensor-registry/blob/main/docs/hosting.md).
+        This issue is public. Do not write an email address, a street address, a key or a password here.
+        **All that the board sends is public, from the first test upload on.** Anyone can see each reading with its time and the cell of its place. A cell has about 0.74 km². Where few people live, that can point to one home.
+  - type: input
+    id: thing
+    attributes:
+      label: Thing UUID
+      description: The app shows it in the settings of the device
+      placeholder: 123e4567-e89b-12d3-a456-426614174000
+    validations:
+      required: true
+  - type: input
+    id: board
+    attributes:
+      label: Board and sensors
+      placeholder: M5Stack CoreS3 with SEN63C
+    validations:
+      required: true
+  - type: dropdown
+    id: place
+    attributes:
+      label: Is the sensor indoors or outdoors
+      description: Readings from inside, such as CO2, can show when people are at home, when they sleep and when nobody is there. Everyone who lives or works there should know and agree.
+      options:
+        - Outdoors
+        - Indoors
+    validations:
+      required: true
+  - type: textarea
+    id: purpose
+    attributes:
+      label: What does it measure, and for whom
+      description: One or two sentences. Do not write a street address
+    validations:
+      required: true
+  - type: checkboxes
+    id: terms
+    attributes:
+      label: Please confirm
+      options:
+        - label: I own this board or may speak for its owner
+          required: true
+        - label: The sensor stays in one place. It is not in a car, on a bike or carried by a person
+          required: true
+        - label: The data, the times, the UUID and the cell of the place are public under the license CC BY 4.0, also for use by a business
+          required: true
+        - label: I understand that a test upload is public too
+          required: true
+        - label: The people who live or work where the sensor is know that its readings are public
+          required: true
+        - label: Walkthru.Earth may stop the upload or take the data down, and I keep my own copy
+          required: true

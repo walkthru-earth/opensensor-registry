@@ -11,14 +11,16 @@ builds a network Catalog. Read [README.md](README.md) first.
 | `schema/vendor/` | Unchanged copies of the STAC schemas, by host and path. Never edit one |
 | `.github/workflows/` | `validate` for pull requests, `test` on push, `daily` for all the rest |
 | `scripts/validate.mjs`, `scripts/build.mjs` | The two commands |
-| `scripts/lib/` | `entry` reads files, `fetch` reads URLs, `collection` checks a Thing, `document` has the checks that run in a thread with a time limit, `facts` takes the shown values out of it, `network` makes the output with one page for each language, `languages` reads and checks the language files, `store` runs the validator and has the table of what its rules do here, `spec` loads the pins, `text` escapes, `history` carries the last index over, `ownership` says who may change an entry, `admin` checks the copy of the form |
+| `scripts/lib/` | `entry` reads files, `fetch` reads URLs, `collection` checks a Thing, `document` has the checks that run in a thread with a time limit, `facts` takes the shown values out of it, `network` makes the output with one page for each language, `languages` reads and checks the language files, `store` runs the validator and has the table of what its rules do here, `spec` loads the pins, `text` escapes, `history` carries the last index over, `ownership` says who may change an entry, `admin` checks the copy of the form, `plan-guard` and its thread `plan-check` keep one Thing from stopping the store plan |
 | `scripts/store-catalog.mjs`, `scripts/store-upload.mjs` | Plan and upload the root, year and month Catalogs of one store, [docs/store-catalogs.md](docs/store-catalogs.md) |
 | `admin/` | The Sveltia CMS form, [docs/cms.md](docs/cms.md). The `guest` files are the form without an account |
 | `brand/` | The logo, icons and fonts of the pages and the form, [docs/brand.md](docs/brand.md). `intake/public/` has copies, so change both |
 | `intake/public/lang/` | The texts of the network page and the page for guests, one file for each language, read by `scripts/lib/languages.mjs`, [docs/languages.md](docs/languages.md) |
 | `intake/` | The Cloudflare Worker with the page that opens a pull request for a person without a GitHub account, [docs/guest.md](docs/guest.md). TypeScript, with its own lock file |
+| `gateway/` | A second Cloudflare Worker, which takes the uploads of Things without a store and writes them to source.coop, [docs/hosting.md](docs/hosting.md). TypeScript, with its own lock file. `hosted.json` is the list of those Things |
+| `scripts/host-thing.mjs`, `scripts/lib/hosting.mjs` | Add a Thing to that list and write the key of its board |
 | `docs/checks.md`, `docs/output.md`, `docs/setup.md` | The limits of the checks and how a mark ends, the fields of `index.json`, and the setup of the repository. README has the short form |
-| `test/`, `intake/test/` | All tests, `npm test` |
+| `test/`, `intake/test/`, `gateway/test/` | All tests, `npm test` |
 
 ## Ecosystem
 
@@ -32,6 +34,8 @@ flowchart LR
   SPEC -.-> VAL
   SPEC -.-> REG
   STORE --> REG["opensensor-registry<br/>one file per Thing, daily Catalog and page"]
+  FW -- "a Thing with no store" --> GATE["gateway Worker<br/>in opensensor-registry"]
+  GATE --> STORE
   VAL["opensensor-validator<br/>checks a store"] --> REG
   APP -. "will open the guest page" .-> GUEST["guest page of the Worker<br/>in opensensor-registry"]
   GUEST -- "pull request" --> REG
@@ -45,7 +49,7 @@ flowchart LR
 | `opensensor-space-firmware` | Boards write `thing=<uuid>/year=/month=/day=/data_HHMM` Parquet, a STAC File Item per file and one Collection per Thing | `stac-opensensor` |
 | `opensensor-space-mobile` | Phone app, and a web app that only shows public readings and settings. The phone app sets up a Thing, syncs files, sets the upload target. The plan is that it also opens the guest page of the Worker | firmware wire contract, and then the link of the guest page |
 | `stac-opensensor` | The spec, schemas and column list. Always use a pinned commit, the published schema pages can be older | none |
-| `opensensor-registry` | `things/<uuid>.yaml` entries, the entry check, the daily build of the Catalog and page, the Sveltia form under `admin/`, the Worker with the guest page under `intake/` | spec, validator, sign in worker |
+| `opensensor-registry` | `things/<uuid>.yaml` entries, the entry check, the daily build of the Catalog and page, the Sveltia form under `admin/`, the Worker with the guest page under `intake/`, the Worker for uploads of Things without a store under `gateway/` | spec, validator, sign in worker |
 | `opensensor-validator` | Checks STAC documents, links and Parquet footers of a store. Rules have the prefix `OST-` | spec |
 | `sveltia-cms-auth` | Cloudflare Worker for GitHub sign in from the CMS form | none |
 | `opensensor-space` | Public site for analysis, reports and blog posts | registry output |
@@ -109,6 +113,18 @@ Rules that hold in every repo.
   is for this repository with Contents and Pull requests only, no key, token or fetched text reaches an answer or a log,
   and no call may delete anything, change a file or move a branch. Each attempt makes a new branch `guest/add-<uuid>-<number>`,
   so a pull request always shows what its own request checked. Tests check it. The page keeps the public removal address.
+- The Worker in `gateway/` is apart from the one in `intake/`, and neither ever gets a secret of the other. It has no database, no package at run
+  time and one call that writes, a PUT. It never reads, lists or deletes in the store. Tests check it.
+- In `gateway/` nothing of a request goes on before its signature, name, size, SHA-256 and content are checked, in the order of
+  [docs/hosting.md](docs/hosting.md#what-the-worker-checks). The path is signed, compared and written as one text and never decoded or tidied.
+  A new name needs a pattern of its own in `files.ts`, and no name of `HOST_FILE` may match one.
+- A fault that is not the board's own is 503 there, never 401, 403 or 404, since a board stops on those. No key, token, UUID or fetched text goes into its log, and
+  no secret or text of source.coop into an answer.
+- `gateway/hosted.json` is written by `scripts/host-thing.mjs` only. A version never goes down. `HOSTNAME` in its `wrangler.toml` never changes, since boards
+  would send all files again. `UPSTREAM`, `BUCKET` and `PREFIX` are the store in `CATALOG_STORE_URL`.
+- A master secret or a key of a board never lies in a repository folder and is never printed.
+- In a shared store one owner must not hold up the others. What a Collection or a folder can do to the whole plan of `store-catalog.mjs` belongs in `plan-guard.mjs`,
+  with a test.
 - An entry with `guest: true` has no contact. The bot or a maintainer adds it, and only a maintainer changes or removes it.
   The bot can do nothing else.
 - The rules in `intake/src/rules.ts` follow `schema/entry.schema.json`, and tests compare them with it and with
@@ -143,6 +159,8 @@ Not built, on purpose.
 - Group the children in sub Catalogs at 20 Things or more, as PORTO-CORE-078 of the
   Portolan specification asks. A moving Thing has no cell and no Collection names a
   country, so the grouping needs a decision first.
+- List the shared store by month. The listings of `store-catalog.mjs` have 30 minutes, about 25 years of data of all Things together.
+- A hosted place for a Thing that moves. The owner decides, and `gateway/src/files.ts` refuses it until then.
 - Remove `tools/upload_catalog.*` from opensensor-space-firmware and move its test here,
   now that the daily workflow has written to the real store, tested on 2026-12-26.
 - An issue that mentions the contact after some failed days. It needs `issues: write`.

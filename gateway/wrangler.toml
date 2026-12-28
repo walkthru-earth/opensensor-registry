@@ -1,0 +1,32 @@
+# The Worker that takes the uploads of hosted Things, docs/hosting.md. Free plan only.
+# MASTER_SECRET and SOURCE_KEY are set with "wrangler secret put" and never written here.
+name = "opensensor-gateway"
+main = "src/index.ts"
+compatibility_date = "2026-12-01"
+workers_dev = true
+preview_urls = false
+
+# All of these are public. scripts/host-thing.mjs reads them too, for the settings of a board.
+[vars]
+# The host name of this Worker, without https://. It is part of what a board remembers about its uploads. With another name
+# each board sends all its files again, so it stays the same for good.
+HOSTNAME = "opensensor-gateway.walkthru-earth.workers.dev"
+# The one place this Worker writes to. It must be the store in the repository variable CATALOG_STORE_URL, so that the daily
+# workflow makes the Catalogs. A board writes REGION into its Collection.
+UPSTREAM = "https://data.source.coop"
+BUCKET = "walkthru-earth"
+PREFIX = "opensensor-space/dev"
+REGION = "us-west-2"
+# The service account of this Worker.
+ROLE_ARN = "arn:aws:iam::walkthru-earth--opensensor-gateway:role/FullAccess"
+
+# 60 files in 60 seconds for each Thing, counted in each Cloudflare location on its own. A board sends about 5 in 15 minutes,
+# and one after the other when many wait. The namespace is any number no other Worker of the account uses.
+[[ratelimits]]
+name = "LIMITER"
+namespace_id = "1002"
+simple = { limit = 60, period = 60 }
+
+# No request log.
+[observability]
+enabled = false

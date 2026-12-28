@@ -37,3 +37,10 @@ jobs:
         working-directory: intake
         env:
           WRANGLER_SEND_METRICS: "false"
+      # The Worker in gateway/, the same way.
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+        working-directory: gateway
+      - run: npm run check
+        working-directory: gateway
+        env:
+          WRANGLER_SEND_METRICS: "false"
