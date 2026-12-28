@@ -283,20 +283,23 @@ Cloudflare on the free plan. Commands for the Worker run in `gateway/`.
 The tests run against a stand in for source.coop. This list shows the rest, with one board of your own that stays in one place. Its readings are public from the
 first upload on, and step 11 takes them down again. `<host>` is `HOSTNAME`, and `<uuid>` the Thing. Stop at the first step that does not show what it should.
 
+**Take a Thing with no entry in `things/` and no files in the store, since step 11 deletes all it has there.** The board needs a firmware that knows
+`up.public_endpoint`. Run the commands of steps 6 and 8 in one folder outside of this repository, since they write files and `npm run deploy` refuses a checkout with new files in it.
+
 - [ ] 1. **The name.** `curl -sS -o /dev/null -w '%{http_code}\n' https://<host>/` prints 405, with no warning about the certificate. 503 means that a secret or a setting does not fit.
 - [ ] 2. **The other names of the domain** still open over https, and `dig +short` shows the same address or name for each as before.
-- [ ] 3. **The rate rule.** Run this from another network than the one of the board. It prints 405 first and 429 later. The counting is not exact, so run it again when no 429 comes.
+- [ ] 3. **The rate rule.** Run this from another network than the one of the board. It prints 405 first and 429 later. The counting is not exact, and the first 429 can come after more than 20 lines. So run it again when none comes.
   With a `workers.dev` name there is no such rule, and all lines are 405.
 
   ```sh
-  for n in $(seq 1 30); do curl -sS -o /dev/null -w '%{http_code}\n' https://<host>/any; done
+  for n in $(seq 1 40); do curl -sS -o /dev/null -w '%{http_code}\n' https://<host>/any; done
   ```
 - [ ] 4. **The test upload.** Give the board its key and settings and run the test in the app. It passes, so the browser check lets a board through.
 - [ ] 5. **The first files.** Wait for a Parquet file, its File Item and the Collection. `https://data.source.coop/walkthru-earth/opensensor-space/dev/thing=<uuid>/collection.json` opens in a browser with no login. Its `updated`
   is the end of the last file, its license is `CC-BY-4.0` and it names `data.source.coop` and not `<host>`. The Parquet file there has the same SHA-256 as the one on the card.
   `curl -sS <address> | shasum -a 256` prints the one of the store, and `shasum -a 256 <file>` the one of the card.
-- [ ] 6. **A wrong MD5.** The Worker does not use it, so it answers with an ETag, and the next file of the board goes in as before. The
-  setting in `aws.config` makes the AWS CLI sign the body. Without it the CLI sends no SHA-256 over https, and the Worker refuses that.
+- [ ] 6. **A wrong MD5.** The Worker does not use it, so it answers with an ETag, and the next file of the board goes in as before. `<key file>` is the
+  file that `host-thing.mjs` wrote, so keep it until step 10. The setting in `aws.config` makes the AWS CLI sign the body. Without it the CLI sends no SHA-256 over https, and the Worker refuses that.
 
   ```sh
   echo '{}' > probe.json
@@ -309,7 +312,7 @@ first upload on, and step 11 takes them down again. `<host>` is `HOSTNAME`, and 
   `source-coop service-account edit walkthru-earth--opensensor-gateway --disable`, wait for the next file, and the app shows a 503 and no stop. After `--enable` all waiting files arrive.
   The pause of a board doubles with each 503, up to an hour. So wait that long, or use retry in the app.
 - [ ] 8. **The answer to an ended session.** The Worker expects 401 or 403, and takes a 400 as a fault of one file. Run `source-coop auth login`, then
-  `source-coop creds | grep -o '"Expiration[^,}]*'`, which shows when your own session ends, and `eval "$(source-coop creds --format env)"` in the same terminal. After that time run this there. It prints 403 and writes nothing. When it prints 400, do not go on.
+  `source-coop creds | grep -o '"Expiration[^,}]*'`, which shows when your own session ends, and `eval "$(source-coop creds --format env)"` in the same terminal. After that time run this there, and use a new terminal for the next steps. It prints 403 and writes nothing. When it prints 400, do not go on.
   `isRefused` in `gateway/src/source.ts` needs that case first.
 
   ```sh
@@ -319,7 +322,13 @@ first upload on, and step 11 takes them down again. `<host>` is `HOSTNAME`, and 
 - [ ] 9. **The daily run.** Add the Thing to `things/` as [any other](../README.md#add-a-thing). The merge starts the daily workflow. It ends green, the Thing is on the network page with its last reading, and
   the root `catalog.json` of the store links it. The year and month Catalogs open. Look once more after the scheduled run of the next day.
 - [ ] 10. **The end of a key.** Follow [End the key of one Thing](#end-the-key-of-one-thing). The key still works after the merge and no more after the deploy. The board gets a 403 and stops. Then
-  make a new key with `host-thing.mjs --known`, merge and deploy. The old key is still refused, and the board sends what waited with the new one.
+  make a new key, merge and deploy. The Thing has files now, so the script wants `--known`, and it never writes over a key file, so give it another name.
+
+  ```sh
+  node scripts/host-thing.mjs <uuid> --master ~/opensensor-gateway-master.txt --known --key-file ~/opensensor-<uuid>-new.key
+  ```
+
+  The command of step 6 with the old key file now prints `SignatureDoesNotMatch`. The board sends what waited once it has the new key. Then delete both key files.
 - [ ] 11. **The removal.** End the key again and follow [Take the files of one Thing down](#take-the-files-of-one-thing-down) to its end. The next daily run ends green and does not bring the Thing back.
 - [ ] 12. **Look at the Worker** in the dashboard of Cloudflare, tab **Metrics** [14]. The CPU time stays below 10 ms, and the number of requests fits the files that were sent.
 - [ ] 13. **Write down** what you saw in [What was tested](#what-was-tested), also what was different, and take it out of the list of what was not.
@@ -405,10 +414,17 @@ On 2026-12-28, on a computer with a stand in for source.coop.
 - The Worker in the local runtime of Cloudflare, `wrangler dev`, with a whole round of uploads, paths with dots and double slashes sent as they are, and the rate limit.
 - The checks of the content accept the Collection, a File Item and a Parquet file of a real board, read from the public store.
 
-**Not tested.** The move of a domain, a custom domain, the rate rule and the browser check, how source.coop answers many sign ins, a real board, the app, the Worker on Cloudflare, a write to source.coop with a service account key, an answer after the free
+On the same day, from outside against a deployed Worker with a name on its own domain.
+
+- A GET and a DELETE, a PUT with no signature and one with an unknown key. The answers were those of [the table](#what-the-worker-checks).
+- The rate rule with 40 requests one after the other. The first 429 came after 26.
+- The commands of steps 6 and 8 of the list with a made up key. The AWS CLI 2.44.8 put the bucket into the path and signed the body, and the answer was `InvalidAccessKeyId`.
+- The two `shasum` lines of step 5, with a Parquet file of the public store and the hash in its File Item.
+
+**Not tested.** The browser check with a board, how source.coop answers many sign ins and a session that has ended, a real board, the app, a write to source.coop with a service account key, an answer after the free
 plan is used up, and the commands that delete files. [The first real upload](#the-first-real-upload) has a list for that.
 
-The upload with a wrong MD5 in that list was run with the AWS CLI 2.44.8 against the Worker in the local runtime. No other step of it was run.
+The upload with a wrong MD5 in that list went in with the AWS CLI 2.44.8 against the Worker in the local runtime.
 
 ## Other catalogs
 
