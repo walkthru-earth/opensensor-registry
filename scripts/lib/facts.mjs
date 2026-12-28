@@ -1,6 +1,6 @@
 // The facts index.json, the Catalog and the page show of a Thing. They come from a document its owner can change at any
 // time, so each one is checked here for its shape and size, whatever the schemas said. A bad one throws.
-const TITLE_LENGTH = 200;
+export const TITLE_LENGTH = 200;
 const MOBILITY = ['fixed', 'moving'];
 
 // Cuts between characters, and replaces half of a surrogate pair, which is no valid text.

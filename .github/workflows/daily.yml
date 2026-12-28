@@ -117,7 +117,7 @@ jobs:
         timeout-minutes: 45
         env:
           STORE_URL: ${{ vars.CATALOG_STORE_URL }}
-        run: node scripts/store-catalog.mjs "${STORE_URL}"
+        run: node scripts/store-catalog.mjs "${STORE_URL}" --minutes 30
       - name: Hand the plan over
         id: planned
         if: hashFiles('artifacts/store-catalog/store-catalog-plan.json') != ''

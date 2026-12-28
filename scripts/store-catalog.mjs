@@ -3,11 +3,12 @@
 // Moved here from tools/upload_catalog.mjs of opensensor-space-firmware.
 //
 // The planner, the documents and the list of names a host may write are the spec's, scripts/catalog-host.mjs.
-// This file adds four things.
+// This file adds five things.
 // 1. A File Item counts only when its Parquet file is there too.
 // 2. The plan goes into a local folder. Only --upload changes the store.
 // 3. Every document is checked with the spec's validators before anything is written.
 // 4. An upload carries Cache-Control, no-cache, since these names are written again and again.
+// 5. A Thing whose Collection or number of files would stop the plan is left out, and the others go on.
 import { createHash } from 'node:crypto';
 import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -15,6 +16,7 @@ import { BlockList, isIPv4 } from 'node:net';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
+import { guardedStore, planErrors } from './lib/plan-guard.mjs';
 import { checkout } from './lib/spec.mjs';
 import { complain, say } from './lib/text.mjs';
 
@@ -22,7 +24,7 @@ export const PLAN_FILE = 'store-catalog-plan.json';
 const DEFAULT_OUT = fileURLToPath(new URL('../artifacts/store-catalog', import.meta.url));
 
 const usage = `usage: npm run store-catalog -- <store> [--host <host.json>] [--out <folder>] [--upload]
-  [--endpoint <url>] [--region <name>] [--join] [--drop <uuid>]
+  [--endpoint <url>] [--region <name>] [--join] [--drop <uuid>] [--minutes <number>]
   <store> is a folder, s3://bucket/prefix or https://host/bucket/prefix, the folder above the thing= folders`;
 
 class UsageError extends Error {}
@@ -180,23 +182,6 @@ export const pairedStore = (spec, store, notes) => {
   };
 };
 
-// What the spec's validators say about the documents of a plan. A joined root belongs to someone else, so the planner
-// only notes what is wrong with it.
-export const planErrors = (spec, writes, joined) => {
-  const regs = spec.loadRegistries();
-  const errors = [];
-  for (const { path, body } of writes) {
-    if (!path.endsWith('catalog.json') || (joined && path === 'catalog.json')) continue;
-    const doc = JSON.parse(body.toString('utf8'));
-    errors.push(...spec.validateDocument(path, doc, regs).errors.map((e) => `${path}, ${e}`));
-    for (const [name, kind] of [['README.md', 'catalogReadme'], ['AGENTS.md', 'catalogAgents']]) {
-      const page = writes.find((w) => w.path === join(dirname(path), name));
-      if (page) errors.push(...spec.markdownErrors(kind, page.body.toString('utf8'), doc).map((e) => `${page.path}, ${e}`));
-    }
-  }
-  return errors;
-};
-
 // The folder must be new, empty or an earlier output. Of an earlier output only the files its own plan names go.
 const prepareOut = (out, address) => {
   const inside = (folder, path) => path === folder || path.startsWith(folder + sep);
@@ -240,6 +225,7 @@ const optionsOf = (args) => {
         region: { type: 'string' },
         join: { type: 'boolean', default: false },
         drop: { type: 'string', multiple: true, default: [] },
+        minutes: { type: 'string' },
         help: { type: 'boolean', short: 'h' },
       },
     });
@@ -252,6 +238,7 @@ const optionsOf = (args) => {
   if (values.drop.some((id) => !/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(id))) {
     throw new UsageError('--drop takes the lower case UUID of a Thing');
   }
+  if (values.minutes !== undefined && !/^[1-9][0-9]{0,3}$/.test(values.minutes)) throw new UsageError('--minutes takes a whole number');
   let host;
   if (values.host) {
     try {
@@ -263,15 +250,17 @@ const optionsOf = (args) => {
       throw new UsageError('--host needs a JSON file with id, title and description');
     }
   }
-  return { ...values, host, drop: new Set(values.drop), address: addressOf(positionals[0], values), out: resolve(values.out ?? DEFAULT_OUT) };
+  return { ...values, host, minutes: values.minutes && Number(values.minutes), drop: new Set(values.drop), address: addressOf(positionals[0], values), out: resolve(values.out ?? DEFAULT_OUT) };
 };
 
 const run = async (options) => {
   const { address, out, host, upload } = options;
-  const spec = await loadSpec(checkout());
+  const folder = checkout();
+  const spec = await loadSpec(folder);
   const base = address.folder ? spec.localStore(address.folder) : await openS3(spec, address);
   const left = [];
-  const plan = await spec.planOf(pairedStore(spec, base, left), host, options);
+  const guard = guardedStore(folder, pairedStore(spec, base, left), left, options);
+  const plan = await spec.planOf(guard.store, host, options).finally(guard.stop);
   const { writes, unchanged, linked, notes, warnings, missing, invalid } = plan;
   for (const note of [...left, ...notes]) say(`note ${note}`);
   for (const warning of warnings) say(`warning ${warning}`);
@@ -293,8 +282,10 @@ const run = async (options) => {
   say(`${linked} Things linked, ${writes.length} files ${upload ? 'uploaded' : 'to upload'}, ${unchanged} unchanged`);
   say(`Local copy in ${out}`);
   if (!upload) say('Dry run, the store was not changed. Add --upload to change it.');
-  if (missing) return 3;
-  return invalid ? 4 : 0;
+  const code = missing ? 3 : invalid ? 4 : 0;
+  // A listing that was cut still runs, and would keep the process alive.
+  if (guard.listed.cut) process.exit(code);
+  return code;
 };
 
 const main = async (args) => {
