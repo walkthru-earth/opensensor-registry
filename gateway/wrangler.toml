@@ -27,7 +27,7 @@ REGION = "us-west-2"
 ROLE_ARN = "arn:aws:iam::walkthru-earth--opensensor-gateway:role/FullAccess"
 # Fits the master secret and the settings above, all but ROLE_ARN. "node scripts/host-thing.mjs --check --master <file>" prints it. Without it,
 # or when one of them changes, the Worker answers 503 to all.
-SETTINGS_CHECK = ""
+SETTINGS_CHECK = "def5a4f9f952ff59"
 
 # 20 files in 60 seconds for each Thing, counted in each Cloudflare location on its own. A board sends about 5 in 15 minutes,
 # and one after the other when many wait. All Things share the requests of a day. The namespace is any number no other Worker of the account uses.
