@@ -511,6 +511,103 @@ test('a refused session is given up, and the next sign in waits', async () => {
   assert.equal(memory.session, good);
 });
 
+const error400 = (code: string, more = '') => `<?xml version="1.0" encoding="UTF-8"?>\n<Error><Code>${code}</Code><Message>canary-of-source</Message>${more}</Error>`;
+
+test('a 400 with the code ExpiredToken is an ended session, with one sign in and one more try', async () => {
+  const source = await start();
+  const { memory } = source.outside;
+  await source.send(OVERWRITE);
+  source.state.fail = [planned(400, error400('ExpiredToken'))];
+  assert.equal((await source.send(PARQUET, { body: parquet() })).status, 200);
+  assert.deepEqual([source.state.sessions, source.uploads().length, source.files.size], [2, 3, 2]);
+  // The next one so soon after that finds the pause, and then all goes on.
+  source.state.fail = [planned(400, error400('ExpiredToken'))];
+  await refused(source, OVERWRITE, {}, 503, 'ServiceUnavailable');
+  assert.deepEqual([source.state.sessions, source.uploads().length], [2, 4]);
+  source.clock.now += PAUSE_MS;
+  assert.equal((await source.send(OVERWRITE)).status, 200);
+  // With the same answer after the new sign in it is still no fault of the board, so 503 and never 400.
+  source.clock.now += PAUSE_MS;
+  const [sessions, uploads] = [source.state.sessions, source.uploads().length];
+  source.state.fail = [planned(400, error400('ExpiredToken')), planned(400, error400('ExpiredToken'))];
+  log.length = 0;
+  await refused(source, OVERWRITE, {}, 503, 'ServiceUnavailable');
+  assert.deepEqual([source.state.sessions - sessions, source.uploads().length - uploads, memory.session], [1, 2, undefined]);
+  assert.deepEqual(log, ['source.coop answered 400']);
+  const calls = source.got.length;
+  source.clock.now += PAUSE_MS - 1;
+  await refused(source, OVERWRITE, {}, 503, 'ServiceUnavailable');
+  assert.equal(source.got.length, calls);
+  source.clock.now += 1;
+  assert.equal((await source.send(OVERWRITE)).status, 200);
+});
+
+test('any other 400 keeps the session, whatever its body says', async () => {
+  const source = await start();
+  await source.send(OVERWRITE);
+  const { session } = source.outside.memory;
+  const bodies = [
+    '', 'x', 'ExpiredToken', '{"Code":"ExpiredToken"}', '<Code>ExpiredToken', '<code>ExpiredToken</code>',
+    ...['InvalidDigest', 'BadDigest', 'InvalidToken', 'ExpiredTokenException', 'expiredtoken', ' ExpiredToken ', '', 'NotExpiredToken'].map((code) => error400(code)),
+    error400('InvalidRequest', '<Detail>ExpiredToken</Detail><Code>ExpiredToken</Code>'),
+    `${' '.repeat(4096)}${error400('ExpiredToken')}`, `<Error>${'x'.repeat(2 ** 20)}<Code>ExpiredToken</Code></Error>`, `<Error>${' '.repeat(4096 - 20)}<Code>ExpiredToken</Code></Error>`,
+  ];
+  for (const body of bodies) {
+    source.state.fail = [planned(400, body)];
+    await refused(source, OVERWRITE, {}, 503, 'ServiceUnavailable');
+    assert.equal(source.outside.memory.session, session, body.slice(0, 80));
+  }
+  // The same code with another status is not that answer either.
+  for (const status of [404, 409, 500]) {
+    source.state.fail = [planned(status, error400('ExpiredToken'))];
+    await refused(source, OVERWRITE, {}, 503, 'ServiceUnavailable');
+  }
+  assert.deepEqual([source.state.sessions, source.outside.memory.session], [1, session]);
+  assert.equal((await source.send(OVERWRITE)).status, 200);
+});
+
+test('only the start of a 400 is read, and one that breaks off or hangs keeps the session', async (t) => {
+  const source = await start();
+  await source.send(OVERWRITE);
+  const { memory } = source.outside;
+  const { session } = memory;
+  // One 400 with this body, and the real answers after it.
+  const send = async (stream: ReadableStream<Uint8Array>) => {
+    let first = true;
+    const fetcher = (async (url: string, init: RequestInit) => {
+      if (!first) return source.outside.fetcher(url, init);
+      first = false;
+      return new Response(stream, { status: 400 });
+    }) as typeof fetch;
+    return (await handle(await boardPut(OVERWRITE, { date: amzDate(source.clock.now) }), source.env, { ...source.outside, fetcher })).status;
+  };
+  const bytes = (text: string) => new TextEncoder().encode(text);
+  // A body without an end, in parts of 1 KiB. It is given up after the fourth part, and the stream may ask for one more ahead.
+  let [parts, ended] = [0, false];
+  assert.equal(await send(new ReadableStream({ pull: (c) => { parts += 1; c.enqueue(bytes('x'.repeat(1024))); }, cancel: () => { ended = true; } })), 503);
+  assert.ok(parts <= 5 && ended, `${parts} parts`);
+  assert.equal(memory.session, session);
+  // It breaks off, before the code and right after it.
+  for (const text of ['<Error>', error400('ExpiredToken')]) {
+    let sent = false;
+    assert.equal(await send(new ReadableStream({ pull: (c) => { if (sent) c.error(new Error('canary-of-source')); else c.enqueue(bytes(text)); sent = true; } })), 503);
+    assert.equal(memory.session, session);
+  }
+  // It hangs, and the one time limit ends it.
+  const late = new AbortController();
+  const mocked = t.mock.method(AbortSignal, 'timeout', () => late.signal);
+  const hanging = new ReadableStream<Uint8Array>({ start: (c) => { late.signal.addEventListener('abort', () => c.error(new Error('late'))); } });
+  setTimeout(() => late.abort(), 50);
+  assert.equal(await send(hanging), 503);
+  mocked.mock.restore();
+  assert.deepEqual([source.state.sessions, memory.session], [1, session]);
+  // The code in many small parts and with more after the limit is found.
+  const long = `${error400('ExpiredToken')}${'x'.repeat(9000)}`;
+  let at = 0;
+  assert.equal(await send(new ReadableStream({ pull: (c) => { if (at >= long.length) c.close(); else c.enqueue(bytes(long.slice(at, at + 7))); at += 7; } })), 200);
+  assert.equal(source.state.sessions, 2);
+});
+
 test('30 uploads at once with an ended session make one sign in', async () => {
   const source = await start();
   await source.send(OVERWRITE);
@@ -653,6 +750,10 @@ test('no key, no token and no text of source.coop is in an answer or in the log'
     source.state.fail = [planned(status, undefined, { etag: '"canary-of-source"', 'x-more': 'canary-of-source' }), planned(status)];
     await keep(await source.send(CREATE, { body: 'canary-of-body' }));
   }
+  source.outside.memory.notBefore = undefined;
+  source.state.fail = [planned(400, error400('ExpiredToken')), planned(400, error400('ExpiredToken'))];
+  await keep(await source.send(CREATE));
+  source.outside.memory.notBefore = undefined;
   source.state.sts = [{ status: 400, body: 'canary-of-source' }];
   source.outside.memory.session = undefined;
   await keep(await source.send(CREATE));
@@ -660,7 +761,7 @@ test('no key, no token and no text of source.coop is in an answer or in the log'
   source.state.sts = [{ status: 200, body: 'canary-of-source' }];
   await keep(await source.send(CREATE));
   await keep(await source.send(CREATE, { sent: 'canary-of-body' }));
-  assert.ok(answers.length >= 9 && log.length > 0);
+  assert.ok(answers.length >= 10 && log.length > 0);
   assert.ok(log.every((line) => /^(gateway failed|a setting is missing or wrong|source\.coop answered \d{3})$/.test(line)));
   const seen = `${answers.join('\n')}\n${log.join('\n')}`;
   for (const secret of ['canary', key, SOURCE_KEY, MASTER, THING, 'STSPRXY']) assert.ok(!seen.includes(secret), secret);
