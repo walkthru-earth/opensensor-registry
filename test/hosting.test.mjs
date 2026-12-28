@@ -6,10 +6,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 import YAML from 'yaml';
+import { kindOf } from '../gateway/src/files.ts';
 import { checkOf, secretOf } from '../gateway/src/keys.ts';
 import { hostThing as realHostThing } from '../scripts/host-thing.mjs';
 import { parseEntry } from '../scripts/lib/entry.mjs';
 import { boardSettings, checkKeyFile, endedVersions, folderOf, nextVersion, readHosted, readMaster, readSettings, textOf } from '../scripts/lib/hosting.mjs';
+import { MAX_FILES, MAX_STORED } from '../scripts/lib/plan-guard.mjs';
 import { ROOT, checkout } from '../scripts/lib/spec.mjs';
 import { addressOf } from '../scripts/store-catalog.mjs';
 
@@ -145,7 +147,9 @@ test('the settings fit the limits of a board, and lead to the store that the dai
   assert.equal(board['up.source_url'], `https://registry.opensensor.space/#${A}`);
   assert.equal(board['up.public_endpoint'], 'https://data.source.coop');
   assert.notEqual(board['up.endpoint'], board['up.public_endpoint']);
-  for (const name of ['up.source_url', 'up.public_endpoint', 'up.endpoint']) assert.ok(board[name].length <= 96, name);
+  // STAC names as host who offers the data on their storage, and wants a page about the data.
+  assert.deepEqual([board['up.host_name'], board['up.host_url']], ['Source Cooperative', `https://source.coop/${settings.BUCKET}/${settings.PREFIX.split('/')[0]}`]);
+  for (const name of ['up.source_url', 'up.public_endpoint', 'up.endpoint', 'up.host_url']) assert.ok(board[name].length <= 96, name);
   assert.match(board['up.s3.bucket'], /^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/);
   assert.match(board['up.prefix'], /^[A-Za-z0-9][\w.-]*(\/[A-Za-z0-9][\w.-]*)*$/);
   assert.ok(board['up.prefix'].length <= 128 && board['up.host_name'].length <= 64);
@@ -173,6 +177,18 @@ test('the request form asks what the docs promise, and for no secret', () => {
   // Both say it until the first real upload is done, and then neither.
   const waits = /\*\*Places open after .+/;
   assert.equal(waits.exec(form)?.[0], waits.exec(docs)?.[0]);
+});
+
+test('every text says that Source Cooperative hosts the files', () => {
+  const { stdout } = spawnSync('git', ['-C', ROOT, 'grep', '-lIi', 'walkthru', '--', ':!schema/vendor', ':!admin/chunks', ':!admin/sveltia-cms.js', ':!AGENTS.md', ':!test'], { encoding: 'utf8' });
+  const paths = stdout.split('\n').filter(Boolean);
+  assert.ok(paths.includes('docs/hosting.md') && paths.includes('README.md'));
+  for (const path of paths) {
+    assert.doesNotMatch(readFileSync(join(ROOT, path), 'utf8').replace(/\s+/g, ' '), /walkthru\.earth (?:also )?hosts\b|host(?:ed|ing) (?:by|at|with|of) walkthru|stores? of walkthru/i, path);
+  }
+  for (const path of ['docs/hosting.md', 'README.md', '.github/ISSUE_TEMPLATE/hosting.yml']) assert.match(readFileSync(join(ROOT, path), 'utf8'), /Source Cooperative\S* hosts/, path);
+  const page = readFileSync(join(ROOT, 'docs/hosting.md'), 'utf8');
+  for (const [, path] of page.matchAll(/(?:src|srcset)="([^"]+)"/g)) assert.ok(existsSync(join(ROOT, 'docs', path)), path);
 });
 
 test('dropping a Thing takes its links out of the root Catalog once its files are gone', () => {
@@ -336,4 +352,13 @@ test('the docs name the limits that the Worker has', () => {
   const [, limit, period] = /simple = \{ limit = (\d+), period = (\d+) \}/.exec(readFileSync(join(ROOT, 'gateway/wrangler.toml'), 'utf8'));
   assert.deepEqual([limit, period], ['20', '60']);
   assert.match(readFileSync(join(ROOT, 'docs/hosting.md'), 'utf8'), new RegExp(`${limit} files in ${period} seconds`));
+  const docs = readFileSync(join(ROOT, 'docs/hosting.md'), 'utf8');
+  const file = kindOf(A, `thing=${A}/year=2026/month=01/day=01/data_0000.parquet`).bytes;
+  const day = Number(limit) * 24 * 60;
+  assert.ok(docs.includes(`${day.toLocaleString('en')} files with ${file / 1024} KiB in a day, which is **about ${Math.round(day * file / 1024 ** 3)} GiB**`));
+  assert.ok(docs.includes(`One Thing may have ${MAX_FILES.toLocaleString('en')} files and ${MAX_STORED / 1024 ** 3} GiB.`));
+  // A key at full speed is above the limit within the day, so the next daily run names the Thing.
+  assert.ok(day * file > MAX_STORED);
+  for (const [name, size] of [['parquet`, also with `_NN`', '256 KiB'], ['The File Item beside it, `.json`', '40 KiB']]) assert.ok(docs.includes(`${name} | ${size} |`), name);
+  assert.equal(kindOf(A, `thing=${A}/year=2026/month=01/day=01/data_0000.json`).bytes, 40 * 1024);
 });

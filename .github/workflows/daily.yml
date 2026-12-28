@@ -1,6 +1,7 @@
 # The one scheduled workflow. Once a day, and when a pull request that changes
 # things/ is merged, it checks every entry, builds the network site and
-# publishes it, and writes the Catalogs of the store Walkthru.Earth hosts.
+# publishes it, and writes the Catalogs of the shared place at Source
+# Cooperative that Walkthru.Earth runs.
 #
 #   build   reads the documents of all stores. It holds no secret, cannot sign
 #           in anywhere, and hands files to the other two jobs

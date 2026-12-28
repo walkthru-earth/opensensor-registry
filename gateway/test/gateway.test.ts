@@ -258,11 +258,26 @@ test('the body must be the one that was signed, whole and not too large', async 
   await refused(source, CREATE, { body: '{"a":1}', late: { 'content-length': '6' } }, 408, 'RequestTimeout');
   await refused(source, CREATE, { body: '{"a":1}', late: { 'content-length': '8' } }, 408, 'RequestTimeout');
   await refused(source, CREATE, { body: '' }, 400, 'InvalidRequest');
-  const limits: [string, number][] = [[PARQUET, 1024 * 1024], [ITEM, 435_024], [COLLECTION, 96 * 1024], [`thing=${THING}/README.md`, 24 * 1024], [`thing=${THING}/AGENTS.md`, 24 * 1024], [CREATE, 256], [OVERWRITE, 256]];
+  const limits: [string, number][] = [[PARQUET, 256 * 1024], [ITEM, 40 * 1024], [COLLECTION, 96 * 1024], [`thing=${THING}/README.md`, 24 * 1024], [`thing=${THING}/AGENTS.md`, 24 * 1024], [CREATE, 256], [OVERWRITE, 256]];
   for (const [name, bytes] of limits) await refused(source, name, { body: Buffer.alloc(bytes + 1, 0x20) }, 413, 'EntityTooLarge');
   assert.equal(source.got.length, 0);
   assert.equal((await source.send(`thing=${THING}/README.md`, { body: Buffer.alloc(24 * 1024, 0x20) })).status, 200);
-  assert.equal((await source.send(PARQUET, { body: Buffer.alloc(1024 * 1024, 0x20) })).status, 200);
+  assert.equal((await source.send(PARQUET, { body: Buffer.alloc(256 * 1024, 0x20) })).status, 200);
+});
+
+test('the largest file that a board can write goes in', async () => {
+  const source = await start();
+  // From the firmware at b750dc4e. The most columns of a board are 50, and any board may have 128. A File Item of a fixed Thing has one cell.
+  const [columns, most] = [50, 128];
+  // 720 rows in 8 groups, one row each second with nothing compressed. A value has 4 bytes, but 8 in 3 columns and 25 in one. The rest is
+  // the text around each column of a group, the schema and the two texts of the footer, with room to spare.
+  const largest = 720 * ((columns - 4) * 4 + 3 * 8 + 25) + 8 * columns * 180 + 16 * 1024;
+  // The board has 960 bytes for each column of a Collection, in steps of 8 columns.
+  const sizes: [string, number][] = [[PARQUET, largest], [ITEM, most * 256 + 4096 + 11 * 68 + 6], [COLLECTION, 16 * 1024 + 960 * 56], [`thing=${THING}/README.md`, 24 * 1024]];
+  for (const [name, bytes] of sizes) {
+    const text = name === ITEM ? JSON.stringify(item()) : name === COLLECTION ? JSON.stringify(collection(source.env.UPSTREAM)) : '';
+    assert.equal((await source.send(name, { body: Buffer.from(text.padEnd(bytes)) })).status, 200, `${name} ${bytes}`);
+  }
 });
 
 test('a Collection must be of this Thing, with the license, in one place and at the public address', async () => {

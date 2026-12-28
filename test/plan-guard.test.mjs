@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { after, test } from 'node:test';
 import YAML from 'yaml';
 import { CHECK_LIMITS } from '../scripts/lib/collection.mjs';
-import { MAX_BYTES, guardedStore } from '../scripts/lib/plan-guard.mjs';
+import { MAX_BYTES, MAX_FILES, MAX_STORED, guardedStore } from '../scripts/lib/plan-guard.mjs';
 import { ROOT, checkout } from '../scripts/lib/spec.mjs';
 import { plannedFiles } from '../scripts/store-upload.mjs';
 
@@ -103,10 +103,10 @@ for (const [name, [change, why]] of Object.entries(hostile)) {
 }
 
 const page = (doc) => ({ body: Buffer.from(typeof doc === 'string' ? doc : JSON.stringify(doc)) });
-const guarded = (doc, files, options) => {
+const guarded = (doc, files, options, total) => {
   const notes = [];
   const at = `thing=${BAD}`;
-  const store = { filesOf: async () => new Map(files.map((path) => [`${at}/${path}`, undefined])), read: async () => page(doc) };
+  const store = { ...(total ? { totals: new Map([[at, total]]) } : {}), filesOf: async () => new Map(files.map((path) => [`${at}/${path}`, undefined])), read: async () => page(doc) };
   return { notes, at, guard: guardedStore(folder, store, notes, options) };
 };
 
@@ -181,12 +181,109 @@ test('a folder with too many files loses its turn, keeps its links and holds up 
   await stop();
 });
 
+// The names of the files of so many days of the year before the example, which is over. A Parquet file and a File Item for each 15 minutes.
+const card = (days) => Array.from({ length: days }, (_, day) => new Date(Date.UTC(START - 1, 0, 1 + day)).toISOString().split(/[-T]/)).flatMap(([y, m, d]) => (
+  Array.from({ length: 96 }, (_, slot) => `year=${y}/month=${m}/day=${d}/data_${String(Math.floor(slot / 4)).padStart(2, '0')}${String((slot % 4) * 15).padStart(2, '0')}`)
+    .flatMap((name) => [`${name}.parquet`, `${name}.json`])));
+const seen = async (files, total, options = { minutes: 30 }) => {
+  const { notes, at, guard } = guarded(since(START - 1), files, options, total);
+  await guard.store.filesOf(at);
+  const { body } = await guard.store.read(`${at}/collection.json`);
+  await guard.stop();
+  return { notes, isIn: body.length > 2, full: guard.listed.full };
+};
+
+test('a full card of a year and the Things of today are in the plan', async () => {
+  const files = card(365);
+  assert.equal(files.length, 70_080);
+  // The largest Parquet file and File Item of the public store on 2026-12-28, for each 15 minutes.
+  assert.deepEqual(await seen(files, { files: files.length, bytes: 35_040 * (17_522 + 3805) }), { notes: [], isIn: true, full: false });
+  // Nothing compressed and one file more for each hour.
+  assert.deepEqual((await seen(files, { files: files.length * 1.25, bytes: 43_800 * (50_000 + 3805) })).notes, []);
+  // The two real Things on that day.
+  for (const total of [{ files: 1035, bytes: 5_539_418 }, { files: 1033, bytes: 9_300_813 }]) assert.deepEqual(await seen(card(6), total), { notes: [], isIn: true, full: false });
+});
+
+test('a Thing with too many files or bytes is named and left out, only in a shared store', async () => {
+  const most = { files: MAX_FILES, bytes: MAX_STORED };
+  assert.deepEqual(await seen(card(1), most), { notes: [], isIn: true, full: false });
+  for (const more of [{ files: MAX_FILES + 1 }, { bytes: MAX_STORED + 1 }]) {
+    const { notes, isIn, full } = await seen(card(1), { ...most, ...more });
+    assert.deepEqual([notes.length, isIn, full], [1, false, true]);
+    assert.match(notes[0], new RegExp(`^thing=${BAD} has \\d+ files with 4\\.0 GiB, and 200000 files or 4 GiB are the limit`));
+    // An owner with a store of their own has no such limit.
+    assert.deepEqual(await seen(card(1), { ...most, ...more }, {}), { notes: [], isIn: true, full: false });
+  }
+  // A folder on a computer has no sizes, so its files are counted.
+  assert.equal((await seen(Array.from({ length: MAX_FILES + 1 }, (_, i) => `x${i}`))).full, true);
+});
+
+// A listing of a store over http.
+const xml = (inside) => `<?xml version="1.0"?><ListBucketResult>${inside}</ListBucketResult>`;
+const key = (path, bytes = 1) => `<Contents><Key>p/${path}</Key><ETag>"x"</ETag><Size>${bytes}</Size></Contents>`;
+
+test('the daily plan leaves out a Thing with too many bytes, keeps its link and ends red', { timeout: 60_000 }, async () => {
+  const files = storeWith(example(BAD));
+  let isWhole = true;
+  const names = (id) => [itemOf(id), itemOf(id).replace(/json$/, 'parquet'), 'collection.json'];
+  const server = createServer((request, response) => {
+    const url = new URL(request.url, 'http://x');
+    if (url.searchParams.has('list-type')) {
+      const prefix = url.searchParams.get('prefix').slice('p/'.length);
+      if (prefix === '') return response.end(xml(`<IsTruncated>false</IsTruncated>${[BAD, GOOD].map((id) => `<CommonPrefixes><Prefix>p/thing=${id}/</Prefix></CommonPrefixes>`).join('')}`));
+      if (!isWhole) return response.end(xml(`<IsTruncated>true</IsTruncated>${key(`${prefix}x`)}`));
+      // Two pages, and only both together are above the limit. The File Item of the second one has no Parquet file, so the plan skips it.
+      if (prefix.includes(BAD) && !url.searchParams.has('continuation-token')) return response.end(xml(`<IsTruncated>true</IsTruncated><NextContinuationToken>2</NextContinuationToken>${names(BAD).map((path) => key(`${prefix}${path}`)).join('')}`));
+      if (prefix.includes(BAD)) return response.end(xml(`<IsTruncated>false</IsTruncated>${key(`${prefix}${itemOf(BAD).replace(/data_.*/, 'data_2345_99.json')}`, MAX_STORED)}`));
+      return response.end(xml(`<IsTruncated>false</IsTruncated>${names(GOOD).map((path) => key(`${prefix}${path}`)).join('')}`));
+    }
+    const file = join(files, decodeURIComponent(url.pathname).slice('/b/p/'.length));
+    if (existsSync(file)) return response.end(readFileSync(file));
+    response.statusCode = 404;
+    return response.end('<Error><Code>NoSuchKey</Code></Error>');
+  });
+  await new Promise((ready) => { server.listen(0, '127.0.0.1', ready); });
+  const run = async (name, ...args) => {
+    const out = join(scratch, name);
+    const child = spawn(process.execPath, [SCRIPT, `http://127.0.0.1:${server.address().port}/b/p`, '--host', HOST, '--out', out, ...args], { stdio: ['ignore', 'pipe', 'pipe'] });
+    let output = '';
+    for (const stream of [child.stdout, child.stderr]) stream.on('data', (text) => { output += text; });
+    const code = await new Promise((done) => { child.on('close', done); });
+    return { code, output, out, paths: code === 1 ? [] : plannedFiles(out).map(({ path }) => path) };
+  };
+  try {
+    // Without the time for a shared store both are planned, and that root is the published one from here on.
+    const before = await run('own');
+    assert.equal(before.code, 0, before.output);
+    cpSync(before.out, files, { recursive: true });
+    writeFileSync(join(files, `thing=${GOOD}`, 'collection.json'), JSON.stringify({ ...example(GOOD), title: 'Another title' }));
+    const full = await run('full', '--minutes', '30');
+    assert.equal(full.code, 4, full.output);
+    assert.match(full.output, new RegExp(`thing=${BAD} has 4 files with 4\\.0 GiB`));
+    assert.ok(full.paths.includes('catalog.json') && full.paths.every((path) => !path.includes(BAD)), full.paths.join());
+    const { links } = JSON.parse(readFileSync(join(full.out, 'catalog.json'), 'utf8'));
+    assert.deepEqual(links.filter((l) => l.rel === 'child').map((l) => l.href), [BAD, GOOD].map((id) => `./thing=${id}/collection.json`));
+    // One that never wrote a Collection makes the run red too.
+    rmSync(join(files, 'catalog.json'));
+    rmSync(join(files, `thing=${BAD}`, 'collection.json'));
+    const bare = await run('bare', '--minutes', '30');
+    assert.equal(bare.code, 4, bare.output);
+    assert.match(bare.output, new RegExp(`thing=${BAD} has 4 files`));
+    // A listing that says there is more and not where is an error, and no small Thing.
+    isWhole = false;
+    const cut = await run('cut', '--minutes', '30');
+    assert.equal(cut.code, 1);
+    assert.match(cut.output, /cut a listing short/);
+  } finally {
+    server.closeAllConnections();
+    await new Promise((done) => { server.close(done); });
+  }
+});
+
 // The whole command against a store whose listing of one Thing never ends.
 test('the daily plan ends in time while the listing of one Thing goes on', { timeout: 90_000 }, async () => {
   const files = storeWith(example(BAD));
   let pages = 0;
-  const xml = (inside) => `<?xml version="1.0"?><ListBucketResult>${inside}</ListBucketResult>`;
-  const key = (path) => `<Contents><Key>p/${path}</Key><ETag>"x"</ETag></Contents>`;
   const server = createServer((request, response) => {
     const url = new URL(request.url, 'http://x');
     if (url.searchParams.has('list-type')) {

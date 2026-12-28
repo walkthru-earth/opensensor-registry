@@ -12,7 +12,7 @@ export type Place = { thing: string; platform: string; bucket: string; prefix: s
 
 export type Kind = {
   pattern: string;
-  // The largest a board can write, or far above it for a Parquet, which has about 7 to 14 kB.
+  // The largest a board can write, from the firmware at b750dc4e. docs/hosting.md says how each one is found.
   bytes: number;
   type: string;
   // Written once. The board must send If-None-Match, so no key can replace a finished file.
@@ -73,8 +73,8 @@ const collectionFault = (body: Uint8Array, { thing, platform, bucket, prefix, no
 // The root and the year and month folders have a catalog.json, a README.md and an AGENTS.md of the catalog host. No pattern
 // here takes one of those.
 const KINDS: Kind[] = [
-  { pattern: `thing=<id>/${DAY}/${FILE}\\.parquet`, bytes: 1024 * KIB, type: 'application/vnd.apache.parquet', once: true, faultOf: parquetFault },
-  { pattern: `thing=<id>/${DAY}/${FILE}\\.json`, bytes: 435_024, type: 'application/geo+json', once: true, faultOf: itemFault },
+  { pattern: `thing=<id>/${DAY}/${FILE}\\.parquet`, bytes: 256 * KIB, type: 'application/vnd.apache.parquet', once: true, faultOf: parquetFault },
+  { pattern: `thing=<id>/${DAY}/${FILE}\\.json`, bytes: 40 * KIB, type: 'application/geo+json', once: true, faultOf: itemFault },
   { pattern: 'thing=<id>/collection\\.json', bytes: 96 * KIB, type: 'application/json', once: false, cache: 'no-cache', faultOf: collectionFault },
   { pattern: 'thing=<id>/(?:README|AGENTS)\\.md', bytes: 24 * KIB, type: 'text/markdown; charset=utf-8', once: false, cache: 'no-cache' },
   { pattern: `_probe/thing=<id>/create/${PROBE}`, bytes: 256, type: 'application/json', once: true },

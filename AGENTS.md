@@ -121,6 +121,8 @@ Rules that hold in every repo.
 - A fault that is not the board's own is 503 there, never 401, 403 or 404, since a board stops on those. No key, token, UUID or fetched text goes into its log, and
   no secret or text of source.coop into an answer. `SETTINGS_CHECK` finds a wrong secret or setting before any other check.
 - The day of a file may be one day ahead and `updated` of a Collection two, since it is the end of the last file. `files.ts` and `plan-guard.mjs` have the same limits.
+- Source Cooperative hosts the files of the shared store. Walkthru.Earth runs that place and the upload service, gives the keys and does removals. Never write that Walkthru.Earth hosts files. Tests check it.
+- The sizes in `files.ts` are what a board can write, and a file above them stops the board, so follow the firmware. `MAX_FILES` and `MAX_STORED` in `plan-guard.mjs` are the limit of one Thing in a shared store.
 - A file must never cost the other Things their session at source.coop. Only 401 and 403 end it, and a forced sign in waits 10 seconds.
 - `gateway/hosted.json` is written by `scripts/host-thing.mjs` only. A version is always above each one the Thing had before, and `ready.mjs` and CI compare it
   with the past. The text a key is made from never changes. `HOSTNAME` in its `wrangler.toml` never changes, since boards

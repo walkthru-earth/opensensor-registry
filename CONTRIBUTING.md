@@ -26,7 +26,7 @@ another host, and the first entry holds that UUID. Before you merge a new entry
    the bot of this registry may open that pull request. Look at the commits too, since anyone with
    write access can push to its branch, and merge only what the bot or you wrote. Nobody can be
    asked, so close it when the host leaves a doubt.
-6. An address below `https://data.source.coop/walkthru-earth/opensensor-space/dev/` is in the store we share out. Its UUID must be in
+6. An address below `https://data.source.coop/walkthru-earth/opensensor-space/dev/` is in the shared place at Source Cooperative. Its UUID must be in
    `gateway/hosted.json`, or be a Thing of Walkthru.Earth. Compare the author with the issue that asked for
    [the place](docs/hosting.md).
 

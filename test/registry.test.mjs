@@ -1340,7 +1340,9 @@ test('the logo, icons and font are on the site and come from it', { skip: !exist
     }
   }
   for (const path of used) assert.ok(read(path).toString('hex').startsWith(starts[path.split('.').at(-1)]), path);
-  assert.doesNotMatch(read('brand/walkthru-earth.svg').toString().replace('xmlns="http://www.w3.org/2000/svg"', ''), /<script|href|url\(|:\/\/| on[a-z]+=/i);
+  for (const name of ['walkthru-earth', 'source-cooperative-light', 'source-cooperative-dark']) {
+    assert.doesNotMatch(read(`brand/${name}.svg`).toString().replace('xmlns="http://www.w3.org/2000/svg"', ''), /<script|href|url\(|:\/\/| on[a-z]+=/i, name);
+  }
   // The names the CMS 5.22.0 knows. It ignores any other, and the form would lose its look with no error here.
   assert.deepEqual([Object.keys(config.logo), Object.keys(config.theme), Object.keys(config.theme.colors), Object.keys(config.theme.fonts)],
     [['src'], ['colors', 'fonts', 'border_radius'], ['accent', 'neutral'], ['body']]);

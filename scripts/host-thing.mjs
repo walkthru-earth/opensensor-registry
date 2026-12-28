@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Gives a Thing with no store a place in the shared store of Walkthru.Earth, see docs/hosting.md. A maintainer runs it on their
+// Gives a Thing with no store a place in the shared store at Source Cooperative, see docs/hosting.md. A maintainer runs it on their
 // own computer.
 //   node scripts/host-thing.mjs <thing-uuid> --master <file> [--key-file <file>] [--new-key] [--known]
 //   node scripts/host-thing.mjs --check --master <file>     prints SETTINGS_CHECK for wrangler.toml, once in the setup

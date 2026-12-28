@@ -2,10 +2,17 @@
 
 > **Places open after a first test with a board of our own.** You can ask for one now, and the request waits until then.
 
-There are two ways. An owner who has an object store uses their own, and nothing here is needed. An owner without one can ask
-Walkthru.Earth for a place in its store on [Source Cooperative](https://source.coop), with no account there. **What
-Walkthru.Earth hosts is public under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).** Anyone may use it, also for
-business, when they name the owner.
+<a href="https://source.coop"><picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../brand/source-cooperative-dark.svg">
+  <img src="../brand/source-cooperative-light.svg" alt="Source Cooperative" width="182">
+</picture></a>
+
+There are two ways. An owner who has an object store uses their own, and nothing here is needed. An owner without one can get a
+place that is **hosted by [Source Cooperative](https://source.coop)**, with no account there. **The files in it are public under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).** Anyone may use them, also for business, when they name the owner.
+
+Source Cooperative hosts the files. Walkthru.Earth runs the shared place there and the upload service, gives the keys, sets the rules
+and does removals. So ask Walkthru.Earth for a key or a removal.
 
 A hosted Thing is a normal entry in `things/`, with the same form, the same checks and the same review. The registry stays a list.
 
@@ -64,7 +71,7 @@ Read this first. A copy that somebody made of public data cannot be called back.
    | `up.s3.bucket`, `up.prefix` | `walkthru-earth`, `opensensor-space/dev` |
    | `up.s3.key_id` | The UUID of the Thing |
    | `up.s3.secret` | The key from the maintainer |
-   | `up.host_name`, `up.host_url` | `Walkthru.Earth`, `https://walkthru.earth` |
+   | `up.host_name`, `up.host_url` | `Source Cooperative`, `https://source.coop/walkthru-earth/opensensor-space` |
    | `up.source_url` | Your page about the Thing, or `https://registry.opensensor.space/#<uuid>` |
 
    Leave `up.create_only` at `auto`. The board needs a firmware that knows `up.public_endpoint`. Without it the Collection
@@ -96,13 +103,22 @@ In this order. Each answer has the form of an S3 store, and the app shows its co
 | The body is whole and has the signed SHA-256 | 408, 400 `XAmzContentSHA256Mismatch` |
 | The content, below | 400 with a code of its own |
 
-| Name | Most bytes | Content |
+| Name | Most | Content |
 | --- | --- | --- |
-| `thing=<uuid>/year=/month=/day=/data_HHMM.parquet`, also with `_NN` | 1 MiB | `MovingThing` when the footer says that the Thing moves |
-| The File Item beside it, `.json` | 435,024 | `InvalidItem` for another Thing, `MovingThing` when it moves |
+| `thing=<uuid>/year=/month=/day=/data_HHMM.parquet`, also with `_NN` | 256 KiB | `MovingThing` when the footer says that the Thing moves |
+| The File Item beside it, `.json` | 40 KiB | `InvalidItem` for another Thing, `MovingThing` when it moves |
 | `thing=<uuid>/collection.json` | 96 KiB | `InvalidCollection`, `LicenseNotAllowed`, `MovingThing`, `DateInFuture` when `updated` is more than two days ahead, since it is the end of the last file, and `PublicEndpointWrong` when it does not name the store at `data.source.coop` |
 | `thing=<uuid>/README.md` and `AGENTS.md` | 24 KiB | Not looked at |
-| `_probe/thing=<uuid>/create/` and `overwrite/`, the test | 256 | Not looked at |
+| `_probe/thing=<uuid>/create/` and `overwrite/`, the test | 256 bytes | Not looked at |
+
+The sizes are the largest that a board can write, read from the firmware at `b750dc4e`, with some room. A larger file would stop the board,
+so look at them again when a board gets more columns or writes more rows.
+
+- **Parquet.** With 50 columns, the most of any board, one row each 10 seconds and nothing compressed, a file has at most about 95 kB. With one row each second, which the
+  firmware allows and no board does, it has about 245 kB. The largest one in the public store on 2026-12-28 had 17.5 kB.
+- **File Item.** A fixed Thing has one cell, so with the 128 columns that the firmware allows it has less than 38 kB. The largest one in the store had 3.8 kB.
+- **Collection.** The firmware gives it 16 KiB and 960 bytes for each column, which is about 70 kB for the board with the most columns. The larger one of the two in the store has 29 kB.
+- **Guides.** 24 KiB is the limit of the firmware itself.
 
 The root Catalog and the ones of a year and a month belong to the daily workflow, so their names are refused.
 
@@ -161,6 +177,17 @@ boards get 503 and try again later, so nothing is lost. After the deploy turn it
 
 A line that comes back needs a version above each one the Thing had before, so the old key never works again. The script does that by itself. CI and
 `npm run deploy` compare the list with its past and refuse an old version, also after a pull request was taken back.
+
+### A Thing with too much data
+
+The daily job adds up the files and the bytes in the folder of each Thing, as they are now. **One Thing may have 200,000 files and 4 GiB.** A board writes about 70,000 files a year
+with less than 1 GiB, so that is nearly three years. Above it the Thing gets no new links, its published links stay, and the job `store` ends red. The step
+**Plan the store Catalogs** of the job `build` names the Thing with both numbers.
+
+1. Look at it on the same day. `aws s3 ls "$STORE/thing=<uuid>/" --recursive --summarize` shows each file with its size, after the sign in of
+   [the next section](#take-the-files-of-one-thing-down).
+2. **When a board does not explain it**, [end the key](#end-the-key-of-one-thing), which stops the uploads. Then ask the owner in the issue. Take the files down when they are not from the board.
+3. **When it is a real board with years of data**, raise `MAX_FILES` or `MAX_STORED` in `scripts/lib/plan-guard.mjs` in a pull request, and look at [the time for the listings](#limits) too.
 
 ### Take the files of one Thing down
 
@@ -356,6 +383,9 @@ Only for a name on your own domain, after the deploy. Boards answer no question 
   about 480 a day, a Parquet file, a File Item and three documents for each 15 minutes. That is **about 200 Things**, less when boards catch up after a time without
   network. When the day is used up, Cloudflare answers for the Worker with its error 1027 until midnight UTC [4]. What a board does
   with that answer was not tested. A board that sends a full card uses up to 28,800 requests a day, so let two of them start one after the other.
+- **Storage.** A key can fill at most 28,800 files with 256 KiB in a day, which is **about 7 GiB**. The limit for each Thing counts in each Cloudflare location on
+  its own [3], and with all of them together the 100,000 requests of the account end at about 24 GiB. The next daily job then
+  [names the Thing](#a-thing-with-too-much-data). GitHub can start that job some hours late.
 - **CPU.** The free plan gives 10 ms for each request [4]. On a laptop with Node.js a normal file took less than 1 ms, and the largest
   allowed ones about 3 ms.
 - **The daily listing is the first limit to come.** The daily job lists every file of the store. A Thing writes about 70,000 files a year, and source.coop
@@ -363,7 +393,8 @@ Only for a name on your own domain, after the deploy. Boards answer no question 
   together, so 25 Things with one year each or 50 with half a year. A listing by month would lift this, and it is not built.
 
 **One Thing cannot stop the Catalogs of the others.** The daily job looks at each Collection alone first, in a thread with a time limit. One that would
-break a Catalog, has a date in the future, or makes too many or too large documents, is left out, and so is a folder that takes more than about 4 minutes to list.
+break a Catalog, has a date in the future, or makes too many or too large documents, is left out, and so is a folder that takes more than about 4 minutes to list
+or [holds too much](#a-thing-with-too-much-data).
 Its published links stay, the others go on, and the job ends red so that somebody looks. See [store-catalogs.md](store-catalogs.md#one-thing-and-the-others).
 
 ## What was tested

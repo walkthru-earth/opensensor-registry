@@ -3,12 +3,13 @@
 // Moved here from tools/upload_catalog.mjs of opensensor-space-firmware.
 //
 // The planner, the documents and the list of names a host may write are the spec's, scripts/catalog-host.mjs.
-// This file adds five things.
+// This file adds six things.
 // 1. A File Item counts only when its Parquet file is there too.
 // 2. The plan goes into a local folder. Only --upload changes the store.
 // 3. Every document is checked with the spec's validators before anything is written.
 // 4. An upload carries Cache-Control, no-cache, since these names are written again and again.
 // 5. A Thing whose Collection or number of files would stop the plan is left out, and the others go on.
+// 6. In a shared store a Thing with too many files or bytes is left out too, and the run says so.
 import { createHash } from 'node:crypto';
 import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -112,7 +113,8 @@ const checkEndpoints = async (spec, client, { bucket, region }) => {
 };
 
 // The spec's store with a write that also sends Cache-Control. The write holds only while the object is still the
-// one the plan read, or is still missing. The reads, the listing and its paging stay the spec's.
+// one the plan read, or is still missing. The listing of one folder is the spec's, and it also adds up the files and their
+// bytes in totals, since that of the spec gives no size. The reads and the listing of the top stay the spec's.
 export const openS3 = async (spec, address) => {
   const { bucket, prefix, endpoint, region, anonymous } = address;
   // The spec's store makes its own client from the same options, so what is checked here holds for its reads too.
@@ -121,11 +123,29 @@ export const openS3 = async (spec, address) => {
     responseChecksumValidation: 'WHEN_REQUIRED',
     ...(region ? { region } : {}),
     ...(endpoint ? { endpoint, forcePathStyle: true } : {}),
+    ...(anonymous ? { credentials: { accessKeyId: '', secretAccessKey: '' }, signer: { sign: async (request) => request } } : {}),
   });
   if (!anonymous) await checkEndpoints(spec, client, address);
   const store = await spec.s3Store(`s3://${bucket}/${prefix}`, { endpoint, region, anonymous });
+  const totals = new Map();
   return {
     ...store,
+    totals,
+    filesOf: async (folder) => {
+      const at = prefix ? `${prefix}/` : '';
+      const files = new Map();
+      let bytes = 0;
+      for await (const page of spec.aws.paginateListObjectsV2({ client }, { Bucket: bucket, Prefix: `${at}${folder}/` })) {
+        // The SDK takes a page with no token for the last one, also when the store says there is more.
+        if (page.IsTruncated && !page.NextContinuationToken) throw new Error('the store cut a listing short and gave no token for the rest');
+        for (const { Key, ETag, Size } of page.Contents ?? []) {
+          files.set(Key.slice(at.length), ETag);
+          bytes += Size ?? 0;
+        }
+        totals.set(folder, { files: files.size, bytes });
+      }
+      return files;
+    },
     write: async ({ path, body, etag }) => {
       try {
         await client.send(new spec.aws.PutObjectCommand({
@@ -282,7 +302,7 @@ const run = async (options) => {
   say(`${linked} Things linked, ${writes.length} files ${upload ? 'uploaded' : 'to upload'}, ${unchanged} unchanged`);
   say(`Local copy in ${out}`);
   if (!upload) say('Dry run, the store was not changed. Add --upload to change it.');
-  const code = missing ? 3 : invalid ? 4 : 0;
+  const code = missing ? 3 : invalid || guard.listed.full ? 4 : 0;
   // A listing that was cut still runs, and would keep the process alive.
   if (guard.listed.cut) process.exit(code);
   return code;

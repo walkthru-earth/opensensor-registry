@@ -21,6 +21,10 @@ const isAhead = (path) => {
 };
 // One Thing gets a seventh of the time for all listings.
 const SHARE = 7;
+// What one Thing may hold in a shared store. A board writes about 70,000 files a year with less than 1 GiB, so this is nearly three
+// years. More than that needs a look by a person, docs/hosting.md#a-thing-with-too-much-data.
+export const MAX_FILES = 200_000;
+export const MAX_STORED = 4 * 1024 ** 3;
 
 // What the spec's validators say about the documents of a plan. A joined root belongs to someone else, so the planner
 // only notes what is wrong with it.
@@ -76,10 +80,13 @@ const checker = (folder) => {
 // leaves it out, keeps its published link and says so, as with any other Collection that is not valid.
 // minutes is the time for the listings of all Things. A listing that is cut counts as empty, and then the planner keeps each
 // link that is published. listed.cut tells the caller, since such a listing still runs and the process has to be ended.
+// minutes also says that the Things share the store, so each one has a limit on its files and bytes. listed.full tells the caller
+// that one is above it, since the planner has no problem with a folder that has no Collection.
 export const guardedStore = (folder, store, notes, { minutes, ms = GUARD_MS } = {}) => {
   const check = checker(folder);
   const listings = new Map();
-  const listed = { cut: false };
+  const listed = { cut: false, full: false };
+  const full = new Set();
   let left = minutes === undefined ? Infinity : minutes * 60_000;
   const one = left / SHARE;
   const guarded = {
@@ -92,12 +99,20 @@ export const guardedStore = (folder, store, notes, { minutes, ms = GUARD_MS } = 
         // A listing that fails after its time was over is nobody's concern.
         store.filesOf(at).catch((e) => { if (Date.now() - start < limit) throw e; }),
         new Promise((done) => { timer = setTimeout(done, limit); }),
-      ]));
-      clearTimeout(timer);
+        // Also after an error, or the process would wait for the timer before it ends.
+      ]).finally(() => clearTimeout(timer)));
       left = Math.max(0, left - (Date.now() - start));
       if (!files) {
         listed.cut = true;
         notes.push(`${at} was not listed to its end in ${Math.round(limit / 1000)} seconds. Its published links stay and new files are not linked`);
+      }
+      // The listing of a store counts all it saw, also when it was cut and before pairedStore leaves files out.
+      const { files: number, bytes } = store.totals?.get(at) ?? { files: files?.size ?? 0, bytes: 0 };
+      if (minutes !== undefined && (number > MAX_FILES || bytes > MAX_STORED)) {
+        full.add(at);
+        listed.full = true;
+        notes.push(`${at} has ${number} files with ${(bytes / 1024 ** 3).toFixed(1)} GiB, and ${MAX_FILES} files or ${MAX_STORED / 1024 ** 3} GiB are the limit. `
+          + 'Its published links stay and new files are not linked. See docs/hosting.md');
       }
       const later = [...(files ?? new Map()).keys()].filter(isAhead);
       for (const path of later) files.delete(path);
@@ -109,6 +124,7 @@ export const guardedStore = (folder, store, notes, { minutes, ms = GUARD_MS } = 
       const page = await store.read(path);
       const at = dirname(path);
       if (!page || path !== `${at}/collection.json` || !at.startsWith('thing=')) return page;
+      if (full.has(at)) return { ...page, body: Buffer.from('{}') };
       const problem = await check.ask({ at, body: page.body, paths: [...(listings.get(at) ?? new Map()).keys()] }, ms);
       if (!problem) return page;
       await check.stop();

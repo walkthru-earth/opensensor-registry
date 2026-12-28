@@ -20,6 +20,7 @@ differs from `brand/`, or when `intake/public/` has any other file, except the
 | `favicon.ico` | 16 and 32 px. For pages with no icon of their own, such as `index.json` |
 | `apple-touch-icon.png` | 180 px with square corners, a phone rounds them |
 | `walkthru-earth.svg` | The mark of the maker, small, in the footer of the network page and of the page for guests |
+| `source-cooperative-light.svg`, `source-cooperative-dark.svg` | [hosting.md](hosting.md), for a light and a dark page. No page of the site names the store, so none shows it |
 | `quicksand.woff2` | The font of the brand, Latin only, with its licence beside it |
 | `cairo.woff2` | The font for Arabic, weights 200 to 1000, with its licence beside it. The network pages, the page for guests and the form in `admin/` use it |
 | `README.md` | Says that the open licence of this repository does not cover the names and logos |
@@ -29,6 +30,7 @@ differs from `brand/`, or when `intake/public/` has any other file, except the
 - The logo of OpenSensor.Space is the peacock. Do not recolor, redraw or crop it. It
   stands on a light panel, so it reads in light and in dark mode.
 - The mark of walkthru.earth is black or white, never colored.
+- The logo of Source Cooperative belongs to Source Cooperative and is not under our license. Do not change it, and use it only to say who hosts the files.
 - Use one color family. Text on a color is Ink, and text has a contrast of 4.5 to 1 or more.
 - A status is always written as a word. Its color only helps.
 - Write the name as OpenSensor.Space.
@@ -65,6 +67,7 @@ only those. `admin/index.html` loads the fonts. The script is not changed.
 - **Mark of walkthru.earth.** The 28 paths of `public/logo.svg` in the same repository at
   commit `1be98dcfe6c56f30dd062950e0d4026c4f0d9dc1`, unchanged. The text and the editor
   data of that file were left out.
+- **Source Cooperative.** `logotype-light.svg` and `logotype-dark.svg` of <https://docs.source.coop/img/>, unchanged, read on 2026-12-28.
 - **Quicksand.** Version 3.006 of the font, Fontsource 6.0.0, unchanged, from
   `https://cdn.jsdelivr.net/fontsource/fonts/quicksand:vf@6.0.0/latin-wght-normal.woff2`.
   The licence is SIL OFL 1.1, from

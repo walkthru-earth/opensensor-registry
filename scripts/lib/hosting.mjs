@@ -1,4 +1,4 @@
-// The Things that Walkthru.Earth hosts, docs/hosting.md. gateway/hosted.json lists them with the version of their key, and
+// The Things in the shared place at Source Cooperative, docs/hosting.md. gateway/hosted.json lists them with the version of their key, and
 // gateway/wrangler.toml says where their files go. The Worker in gateway/ uses the same two files.
 import { execFileSync } from 'node:child_process';
 import { lstatSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from 'node:fs';
@@ -86,7 +86,7 @@ export const folderOf = (id, { UPSTREAM, BUCKET, PREFIX }) => `${UPSTREAM}/${BUC
 export const boardSettings = (id, { HOSTNAME, UPSTREAM, BUCKET, PREFIX, REGION }) => [
   ['up.kind', 's3'], ['up.s3.flavor', 'generic'], ['up.endpoint', `https://${HOSTNAME}`], ['up.s3.style', 'path'], ['up.s3.region', REGION],
   ['up.s3.bucket', BUCKET], ['up.prefix', PREFIX], ['up.public_endpoint', UPSTREAM], ['up.s3.key_id', id],
-  ['up.host_name', 'Walkthru.Earth'], ['up.host_url', 'https://walkthru.earth'], ['up.source_url', `https://registry.opensensor.space/#${id}`],
+  ['up.host_name', 'Source Cooperative'], ['up.host_url', 'https://source.coop/walkthru-earth/opensensor-space'], ['up.source_url', `https://registry.opensensor.space/#${id}`],
 ];
 
 // With links resolved and the spelling of the disk, since macOS takes a path in upper or lower case for the same one.
