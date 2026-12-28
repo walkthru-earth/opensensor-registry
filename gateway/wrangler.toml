@@ -5,8 +5,8 @@ main = "src/index.ts"
 compatibility_date = "2026-12-01"
 preview_urls = false
 
-# The host name is a PROPOSAL until the owner confirms it, docs/hosting.md#the-host-name. It stands in this file only, here and in
-# HOSTNAME below. The other way is workers_dev = true, no [[routes]] and a HOSTNAME that ends in .workers.dev.
+# The host name stands in this file only, here and in HOSTNAME below, docs/hosting.md#the-host-name. A network of your own can also
+# use workers_dev = true, no [[routes]] and a HOSTNAME that ends in .workers.dev.
 workers_dev = false
 [[routes]]
 pattern = "upload.opensensor.space"

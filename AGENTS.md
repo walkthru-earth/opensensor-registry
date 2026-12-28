@@ -163,7 +163,7 @@ Not built, on purpose.
   Portolan specification asks. A moving Thing has no cell and no Collection names a
   country, so the grouping needs a decision first.
 - List the shared store by month. The listings of `store-catalog.mjs` have 30 minutes, about 25 years of data of all Things together.
-- A hosted place for a Thing that moves. The owner decides, and `gateway/src/files.ts` refuses it until then.
+- A hosted place for a Thing that moves. It is fixed sensors only for now, and `gateway/src/files.ts` refuses the others.
 - Remove `tools/upload_catalog.*` from opensensor-space-firmware and move its test here,
   now that the daily workflow has written to the real store, tested on 2026-12-26.
 - An issue that mentions the contact after some failed days. It needs `issues: write`.

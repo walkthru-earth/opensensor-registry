@@ -168,7 +168,11 @@ test('the request form asks what the docs promise, and for no secret', () => {
   for (const words of [/stays in one place/, /files from a time when it moved/, /CC BY 4\.0/, /test upload/, /people are at home/, /0\.74 km²/]) assert.match(`${form}${text}`, words);
   const docs = readFileSync(join(ROOT, 'docs/hosting.md'), 'utf8');
   for (const words of [/fixed sensors only/i, /test upload is public/i, /people are at home/, /0\.74 km²/, /--drop <uuid>/, /_probe\/thing=<uuid>/]) assert.match(docs, words);
+  assert.match(docs, /within 30 days of the request/);
   assert.doesNotMatch(form, /[\w.]+@[\w.]+/);
+  // Both say it until the first real upload is done, and then neither.
+  const waits = /\*\*Places open after .+/;
+  assert.equal(waits.exec(form)?.[0], waits.exec(docs)?.[0]);
 });
 
 test('dropping a Thing takes its links out of the root Catalog once its files are gone', () => {
@@ -300,7 +304,7 @@ test('the master secret must be the one of the Worker', async () => {
 });
 
 test('the host name is the one Cloudflare gives the Worker, and stands in one file', () => {
-  // The owner may choose either way, so both are made from the file as it is.
+  // A network of its own may choose the other way, so both are made from the file as it is.
   const real = readFileSync(join(ROOT, 'gateway/wrangler.toml'), 'utf8');
   const { HOSTNAME } = readSettings();
   const route = /^workers_dev = false\n\[\[routes\]\]\npattern = "[^"\n]+"\ncustom_domain = true$/m;
@@ -322,7 +326,7 @@ test('the host name is the one Cloudflare gives the Worker, and stands in one fi
   assert.throws(() => read((t) => t.replace(route, 'workers_dev = true')), /HOSTNAME/);
   const dev = read((t) => t.replace(route, 'workers_dev = true').replace(`HOSTNAME = "${own}"`, 'HOSTNAME = "gateway.example.workers.dev"'));
   assert.equal(dev.HOSTNAME, 'gateway.example.workers.dev');
-  // It is a proposal until the owner confirms it, so no other file repeats it.
+  // It is in one place, so that a network of its own has one file to change.
   for (const path of ['docs/hosting.md', 'README.md', 'AGENTS.md', '.github/ISSUE_TEMPLATE/hosting.yml', 'gateway/src/index.ts', 'scripts/host-thing.mjs']) {
     assert.ok(!readFileSync(join(ROOT, path), 'utf8').includes(HOSTNAME), path);
   }

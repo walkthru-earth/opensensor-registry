@@ -1,5 +1,7 @@
 # Host a Thing that has no store
 
+> **Places open after a first test with a board of our own.** You can ask for one now, and the request waits until then.
+
 There are two ways. An owner who has an object store uses their own, and nothing here is needed. An owner without one can ask
 Walkthru.Earth for a place in its store on [Source Cooperative](https://source.coop), with no account there. **What
 Walkthru.Earth hosts is public under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).** Anyone may use it, also for
@@ -19,6 +21,7 @@ flowchart LR
 
 - All hosted Things share the store that the daily workflow already reads, `https://data.source.coop/walkthru-earth/opensensor-space/dev/`.
   Each one has its folder `thing=<uuid>/`. So its Catalogs come from the same daily run.
+- A file is public as soon as the Worker has written it. No person looks at it first.
 - A key of source.coop reaches a whole product and has no smaller scope [1]. So no board gets one. The Worker in `gateway/`
   holds the only key, and each board has a key that opens only its own folder.
 - The Worker takes only an upload. It cannot read, list or delete a file. People read the data at `data.source.coop`, not through it.
@@ -28,8 +31,8 @@ flowchart LR
 
 Read this first. A copy that somebody made of public data cannot be called back.
 
-- **Fixed sensors only.** The files of a sensor that moves show where a person was and when. The Worker refuses them at the
-  first file. The owner of the network can decide otherwise later.
+- **Fixed sensors only, for now.** The files of a sensor that moves show where a person was and when. The Worker refuses them at the
+  first file.
 - **Files from a time when the sensor moved must leave the card first.** A board sends its oldest file first and stops at one that is refused, so
   no newer file would follow. Copy those files, then take them off the card before the first upload. A firmware that skips such a file is not there yet.
 - **Files with a day in the future must leave the card too.** A board whose clock was wrong can have some. The Worker refuses a day more than one day ahead, and the
@@ -37,10 +40,12 @@ Read this first. A copy that somebody made of public data cannot be called back.
   the card and start the upload again. A file stays public under its name for good, so do not wait until its wrong day has come.
 - **The place is public** as an H3 cell of about 0.74 km² [2]. Where few people live, a cell can point to one home.
 - **Indoor readings can show when people are at home.** CO2, noise, light or heat follow the people in a room. Each reading has its time. Everyone who lives
-  or works there should know that the readings are public, and agree.
+  or works there should know that the readings are public, and agree. Then a sensor indoors can have a place too.
 - **A test upload is public too.** The test in the app writes two small files with the UUID of the Thing and the time, before any
   sensor file. The board never deletes them.
 - Your data, the UUID and the times are public, under CC BY 4.0. A Collection with another license is refused.
+- **You can ask for a removal at any time**, as for [any Thing](../CONTRIBUTING.md#remove-a-thing). Walkthru.Earth does it within 30 days of the request. An
+  old version of a deleted file can stay at source.coop for up to 90 more days [13], and copies that others made stay.
 - Walkthru.Earth can stop the upload or take the data down. Keep your own copy. The files also stay on the card of the board.
 
 ## For an owner
@@ -159,7 +164,8 @@ A line that comes back needs a version above each one the Thing had before, so t
 
 ### Take the files of one Thing down
 
-How many days a removal may take is **open for the owner of the network** to decide.
+**Walkthru.Earth does a removal within 30 days of the request.** After that an old version of a deleted file can stay at source.coop for up to 90 days,
+see step 7.
 
 Check who asks, as for [any removal](../CONTRIBUTING.md#remove-a-thing). End the key first, or the board writes the files again.
 You need a login at source.coop with write access to the product, the AWS CLI, and Node.js. **A deleted file is gone**, so read each list
@@ -202,7 +208,7 @@ before you go on, and keep the `/` at the end of each address.
 Do this once. Nothing of it is done by a workflow. You need an owner or maintainer of the account at source.coop and access to
 Cloudflare on the free plan. Commands for the Worker run in `gateway/`.
 
-- [ ] 1. **Decide the host name**, see [below](#the-host-name). **No board is set up before this is decided.**
+- [ ] 1. **Move the DNS of the domain** to Cloudflare, see [below](#the-host-name). The host name stands in `gateway/wrangler.toml` and stays as it is.
 - [ ] 2. **Compare the store.** `UPSTREAM`, `BUCKET` and `PREFIX` in `gateway/wrangler.toml`, put together with a `/`, must be the
   repository variable `CATALOG_STORE_URL`. `gh variable get CATALOG_STORE_URL` shows it.
 - [ ] 3. **Make the service account** for the Worker alone. Its key goes into a new file.
@@ -238,7 +244,6 @@ Cloudflare on the free plan. Commands for the Worker run in `gateway/`.
 - [ ] 6. **Set the rules of the domain**, see [below](#the-rules-of-the-domain).
 - [ ] 7. **Try it with one board of your own**, with the [checklist](#the-first-real-upload). It needs a key like any other board, see [For a maintainer](#for-a-maintainer).
   Nobody else gets a place before that list is done.
-- [ ] 8. **Decide the time for a removal** and write it into this page and the privacy text.
 
 | Later | What to do |
 | --- | --- |
@@ -291,24 +296,22 @@ first upload on, and step 11 takes them down again. `<host>` is `HOSTNAME`, and 
 - [ ] 11. **The removal.** End the key again and follow [Take the files of one Thing down](#take-the-files-of-one-thing-down) to its end. The next daily run ends green and does not bring the Thing back.
 - [ ] 12. **Look at the Worker** in the dashboard of Cloudflare, tab **Metrics** [14]. The CPU time stays below 10 ms, and the number of requests fits the files that were sent.
 - [ ] 13. **Write down** what you saw in [What was tested](#what-was-tested), also what was different, and take it out of the list of what was not.
+- [ ] 14. **Open the places.** Take out the note at the top of this page and the first block of `.github/ISSUE_TEMPLATE/hosting.yml`, both in one pull request. A test
+  checks that they go together. Then answer the requests that waited.
 
 ### The host name
 
 A board remembers its uploads by the address of the Worker. With another name each board sends all its files again and gets a 412 for each. So the
-name stays the same for good once the first board has it. `gateway/wrangler.toml` holds a proposal on the domain of the network, in the route and in
-`HOSTNAME`, and in no other file. There are two ways.
+name stays the same for good once the first board has it. It is a name on the domain of the network, and it stands in `gateway/wrangler.toml` only, in the
+route and in `HOSTNAME`. It can move to another service later, and the boards notice nothing. The DNS of the whole domain has to be at Cloudflare before the first
+deploy, since the free plan has no way to give it one name only [6] [7].
 
-| | A name on your own domain, the proposal | A `workers.dev` name |
-| --- | --- | --- |
-| Before the first deploy | The DNS of the whole domain moves to Cloudflare. The free plan has no way to give it one name only [6] [7] | Nothing |
-| Later | The name can move to another service, and the boards notice nothing | The name belongs to Cloudflare. Another service means a new name |
-| Browser Integrity Check | You can turn it off for the name [8] | It is always on [8]. Whether each board passes it was not tested. A board that gets a 403 stops until a person acts |
-| A rate rule in front of the Worker | One on the free plan [9] | None. Only the limit for each Thing inside the Worker |
-| Cloudflare | Recommends this for production [10] | Says that it is for projects that are not critical [10] |
+**For a network of your own, without a domain at Cloudflare.** A `workers.dev` name needs no DNS. Set `workers_dev = true` in `gateway/wrangler.toml`, take the
+`[[routes]]` out and write the name into `HOSTNAME`. The name belongs to Cloudflare, so another service means a new name. Cloudflare says that it is for projects that
+are not critical [10]. It has no rate rule in front of the Worker, and Browser Integrity Check is always on [8]. Whether each board passes that was not tested.
 
-For the second way set `workers_dev = true` in `gateway/wrangler.toml`, take the `[[routes]]` out and write the `workers.dev` name into `HOSTNAME`. The scripts refuse a
-file where these do not fit together. With the `[[routes]]`, `wrangler dev` gives the Worker the name of the route as its host and not `localhost`, so for a try on your
-computer take it out of a copy.
+The scripts refuse a file where the route, `workers_dev` and `HOSTNAME` do not fit together. With the `[[routes]]`, `wrangler dev` gives the Worker the name of the
+route as its host and not `localhost`, so for a try on your computer take it out of a copy.
 
 **Move the DNS of the domain.** The domain stays at its registrar, and only its name servers change. Nothing that works today should notice it. Take the time for all steps on one day.
 

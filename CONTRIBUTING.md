@@ -39,7 +39,8 @@ another host, and the first entry holds that UUID. Before you merge a new entry
   the person who lives where the Thing stands. Open an issue with the form **Remove a
   Thing**. A maintainer checks it and opens the pull request that deletes the file.
 
-For a [hosted Thing](docs/hosting.md#take-the-files-of-one-thing-down) a maintainer can also delete the data.
+For a [hosted Thing](docs/hosting.md#take-the-files-of-one-thing-down) a maintainer also deletes the data when
+the request asks for it, within 30 days of the request.
 The merge starts a build, and the Thing leaves the network pages when that is done. Other data stays in the store of its
 owner and the file stays in the git history. If the history itself must be cleaned,
 say so in the issue.

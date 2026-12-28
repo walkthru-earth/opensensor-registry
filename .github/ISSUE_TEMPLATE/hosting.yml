@@ -2,6 +2,11 @@ name: Host my Thing
 description: Ask for a place for the data of a sensor that has no store
 title: "Host a Thing"
 body:
+  # The last step of docs/hosting.md#the-first-real-upload takes this block out.
+  - type: markdown
+    attributes:
+      value: |
+        **Places open after a first test with a board of our own.** You can ask for one now, and the request waits until then.
   - type: markdown
     attributes:
       value: |
