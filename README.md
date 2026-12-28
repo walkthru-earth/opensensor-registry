@@ -30,7 +30,8 @@ The data stays in the store of its owner. Nothing is copied here.
 
 ## Add a Thing
 
-You need a Thing whose `collection.json` anyone can read over https. There are three ways, and each
+You need a Thing whose `collection.json` anyone can read over https. With no store of your own, ask for a place first, see
+[docs/hosting.md](docs/hosting.md). There are three ways, and each
 one ends in a pull request that adds one file.
 
 1. **The form, with a GitHub account.** Open the [form](https://registry.opensensor.space/admin/), sign in and
@@ -197,8 +198,8 @@ owner has time to fix it. Then it leaves until it passes again. It stays in `ind
 no workflow deletes its file in `things/`. [docs/output.md](docs/output.md) has each field of `index.json` and
 how the 30 days are counted.
 
-The same workflow writes the Catalogs inside the store Walkthru.Earth hosts, see
-[docs/store-catalogs.md](docs/store-catalogs.md). This registry cannot write into
+The same workflow writes the Catalogs inside the shared place that Walkthru.Earth runs and Source Cooperative hosts, see
+[docs/store-catalogs.md](docs/store-catalogs.md). The [hosted Things](docs/hosting.md) are in that store too. This registry cannot write into
 the bucket of another owner.
 
 ## Languages
@@ -216,9 +217,10 @@ Corrections are welcome.
 | --- | --- | --- |
 | GitHub | The repository, Actions and Pages. Also the pinned checkouts of stac-opensensor and opensensor-validator | The entries are plain files in git. `npm run build` makes the site on any computer, and any web server can host the folder. The store sign in would need another way, such as a key |
 | npm registry | The packages of the scripts. Each run installs them with `npm ci` from the lock file | Runs stop until the packages come from somewhere else. The lock files name each one by hash |
-| Object stores | The data and the Collections. Each owner picks theirs. The store of Walkthru.Earth is on [Source Cooperative](https://source.coop) | The Things in that store become `unreachable` and the others stay. For the store of Walkthru.Earth, move the files, change the repository variables and the `collection` address of its entries. Another store also needs its own sign in step in `daily.yml` |
+| Object stores | The data and the Collections. Each owner picks theirs. [Source Cooperative](https://source.coop) hosts the shared place that Walkthru.Earth runs | The Things in that store become `unreachable` and the others stay. For the shared place, move the files, change the repository variables and the `collection` address of its entries. Another store also needs its own sign in step in `daily.yml` |
 | One Cloudflare Worker, free tier | Only the GitHub sign in of the form in `admin/` | Nobody can sign in to the form. The form without an account and a pull request by hand still work, and so does the daily job |
 | One more Cloudflare Worker with Turnstile, free tier | The page that sends a Thing without a GitHub account, [docs/guest.md](docs/guest.md) | Nobody can send a Thing without an account. Listed Things stay, and everything else works |
+| A third Cloudflare Worker, free tier | The uploads of Things that have no store of their own, [docs/hosting.md](docs/hosting.md) | Hosted boards keep their files on the card and wait. What is uploaded stays readable, and owners with their own store notice nothing. The Worker speaks S3, so it can run elsewhere, best with the same host name |
 | Portolan browser, `browser.portolan-sdi.org` | Nothing the registry needs. The network page only links to it, so that people can explore the Catalog | The link leads nowhere. Take it out of `scripts/lib/network.mjs` |
 
 There is no database. The network pages load nothing from another
@@ -237,6 +239,7 @@ the files and the rules that hold for all of them.
 | [docs/cms.md](docs/cms.md) | The form in `admin/`, its sign in and its update |
 | [docs/guest.md](docs/guest.md) | The Worker for people without a GitHub account |
 | [docs/store-catalogs.md](docs/store-catalogs.md) | The Catalogs inside one store |
+| [docs/hosting.md](docs/hosting.md) | A place for a Thing that has no store, for owners and maintainers |
 | [docs/languages.md](docs/languages.md) | The texts of the pages and how to translate them |
 | [docs/brand.md](docs/brand.md) | The logo, colors and fonts |
 
@@ -252,11 +255,12 @@ part that is not set up, with a notice.
 | The links to the form | `FORM_SIGN_IN` for the form and `FORM_GUEST` for the way without an account, step 9 |
 | The store Catalogs | `CATALOG_STORE_URL` and `CATALOG_ROLE_ARN`, [docs/store-catalogs.md](docs/store-catalogs.md) |
 | The bot for people without an account | `INTAKE_BOT_LOGIN` and a Worker, [docs/guest.md](docs/guest.md#owner-setup) |
+| The place for Things without a store | A service account at source.coop and a Worker, [docs/hosting.md](docs/hosting.md#owner-setup) |
 
 ## License
 
 Code and entries are [CC-BY-4.0](LICENSE), with attribution to Walkthru.Earth. That
-license does not cover the names and logos of OpenSensor.Space and Walkthru.Earth, see
+license does not cover the names and logos of OpenSensor.Space, Walkthru.Earth and Source Cooperative, see
 [Names and logos](#names-and-logos). The
 data of each Thing has the license its Collection names. The npm packages keep
 their own, [yaml](https://github.com/eemeli/yaml) is ISC and
@@ -275,6 +279,8 @@ license of this repository. That means the peacock, the arrow and the wordmark, 
 where they are part of a page or an icon here. All rights to them are reserved. Remove
 or replace them in a copy that is not ours. You may still use the names to say where the
 work comes from, as the license asks. [brand/README.md](brand/README.md) lists the files.
+
+The name and the logo of Source Cooperative belong to Source Cooperative. They are here only to say who hosts the files.
 
 The fonts [Quicksand](brand/quicksand.LICENSE.txt) and [Cairo](brand/cairo.LICENSE.txt) in `brand/` and
 `intake/public/brand/` are the work of others and stay under the SIL Open Font License 1.1.

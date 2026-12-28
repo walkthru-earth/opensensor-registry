@@ -8,17 +8,20 @@ regularly.
 
 `scripts/store-catalog.mjs` does it. It runs the catalog host job of
 stac-opensensor at the commit in [spec.json](../spec.json) [1]. It was moved here
-from `tools/upload_catalog.mjs` of opensensor-space-firmware [2] and adds four
+from `tools/upload_catalog.mjs` of opensensor-space-firmware [2] and adds six
 things to that job.
 
 1. A File Item is linked only when its Parquet file is there too.
 2. The plan goes into a local folder. Only `--upload` changes the store.
 3. Every document is checked with the validators of the spec before a write.
 4. An upload carries `Cache-Control: no-cache`.
+5. One Thing cannot stop the plan for the others, see [below](#one-thing-and-the-others).
+6. With `--minutes` one Thing has a limit on its files and bytes.
 
 ## Who runs it
 
-The daily workflow here serves one store that Walkthru.Earth hosts. A new File
+The daily workflow here serves the shared place that Walkthru.Earth runs and Source Cooperative hosts, with the
+[hosted Things](hosting.md) in it. A new File
 Item is linked there within about a day. The Parquet files can be read at once
 with the `partition:glob` of the Collection. **This
 registry cannot write into the bucket of another owner.** An owner with their own
@@ -49,8 +52,26 @@ changed documents go into `artifacts/store-catalog/`, or the folder after `--out
   file and never writes a name that a board writes.
 - Each run lists every object. The firmware docs measured 0.8 to 1.2 s for a page
   of 1000 on source.coop and estimate 35 to 50 minutes for 18 Things with two
-  years of data [2]. The plan stops after 45 minutes, so a store near that
-  size needs a listing by month, which is not built.
+  years of data [2]. The daily job passes `--minutes 30`, the time for all listings together, so a store near that
+  size needs a listing by month, which is not built. Without `--minutes` there is no limit, also not on the files and bytes of one Thing, since then the store has one owner.
+
+## One Thing and the others
+
+People who do not know each other share the store. So the script looks at each Collection alone before the planner of the spec
+sees it, in a thread with 10 seconds and a limit on memory.
+
+| Case | What happens |
+| --- | --- |
+| The Collection is not valid | The planner of the spec leaves it out, exit code 4 |
+| It has more than 20,000 values or 1,000 items in one list, or a title with more than 200 characters or half a character | The same |
+| Its field `updated` is more than two days ahead | The same. A file whose day is more than one day ahead is not linked, and the others of the Thing are |
+| Its Catalogs break a rule, or it takes too long | The same |
+| It needs more than 400 Catalog documents, or one with more than 8 MiB, which the upload refuses | The same |
+| With `--minutes`, its folder takes more than a seventh of that time to list, or the time is used up | Its new files are not linked, exit code 3 |
+| With `--minutes`, its folder has more than 200,000 files or 4 GiB | Its new files are not linked, exit code 4. [What to do](hosting.md#a-thing-with-too-much-data) |
+
+A link that is published stays in each case. The log names the Thing and the reason. The plan of the others is written and uploaded, and
+then the job `store` fails, so that somebody looks. A Thing with a problem is looked at again in each run.
 
 ## Turn the daily store step on
 

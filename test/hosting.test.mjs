@@ -1,0 +1,364 @@
+// A place for a Thing that has no store. Nothing here reads the network. The Worker itself is tested in gateway/test/.
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, test } from 'node:test';
+import YAML from 'yaml';
+import { kindOf } from '../gateway/src/files.ts';
+import { checkOf, secretOf } from '../gateway/src/keys.ts';
+import { hostThing as realHostThing } from '../scripts/host-thing.mjs';
+import { parseEntry } from '../scripts/lib/entry.mjs';
+import { boardSettings, checkKeyFile, endedVersions, folderOf, nextVersion, readHosted, readMaster, readSettings, textOf } from '../scripts/lib/hosting.mjs';
+import { MAX_FILES, MAX_STORED } from '../scripts/lib/plan-guard.mjs';
+import { ROOT, checkout } from '../scripts/lib/spec.mjs';
+import { addressOf } from '../scripts/store-catalog.mjs';
+
+const [A, B] = ['a', 'b'].map((x) => `${x.repeat(8)}-0000-4000-8000-${x.repeat(12)}`);
+const MASTER = 'canary-master-secret-of-the-tests-0123456789abc';
+const NOW = Date.UTC(2026, 11, 28, 12, 0, 0);
+// The settings of the repository with the check value of the test secret.
+const SETTINGS = { ...readSettings(), SETTINGS_CHECK: await checkOf(MASTER, readSettings()) };
+const hostThing = (id, options, outside) => realHostThing(id, options, { settings: SETTINGS, ...outside });
+const scratch = mkdtempSync(join(tmpdir(), 'registry-hosting-'));
+after(() => rmSync(scratch, { recursive: true, force: true }));
+let count = 0;
+const place = (hosted = {}) => {
+  count += 1;
+  const at = join(scratch, String(count));
+  mkdirSync(join(at, 'things'), { recursive: true });
+  const [file, master] = [join(at, 'hosted.json'), join(at, 'master')];
+  writeFileSync(file, textOf(hosted));
+  writeFileSync(master, `${MASTER}\n`, { mode: 0o600 });
+  const list = (inside) => async () => new Response(`<ListBucketResult>${inside}</ListBucketResult>`);
+  return { file, things: join(at, 'things'), options: { master, keyFile: join(at, 'board.key') }, empty: list(''), full: list('<Contents><Key>x</Key></Contents>') };
+};
+
+test('a Thing is added with a key that the Worker makes again from the list', async () => {
+  const { file, things, options, empty } = place({ [B]: 7 });
+  const asked = [];
+  const { version } = await hostThing(A, options, { file, things, now: NOW, fetcher: (url) => { asked.push(url); return empty(); } });
+  assert.equal(version, 20261228120000);
+  assert.equal(readFileSync(file, 'utf8'), `{\n  "${A}": 20261228120000,\n  "${B}": 7\n}\n`);
+  assert.equal(readFileSync(options.keyFile, 'utf8'), `${await secretOf(MASTER, A, version)}\n`);
+  assert.equal(statSync(options.keyFile).mode & 0o777, 0o600);
+  assert.deepEqual(asked, [`https://data.source.coop/walkthru-earth?list-type=2&max-keys=1&prefix=opensensor-space%2Fdev%2Fthing%3D${A}%2F`]);
+});
+
+test('a new key has a higher version, and no version ever comes back', async () => {
+  const { file, things, options } = place({ [A]: 20261228120000 });
+  const fetcher = () => assert.fail('a hosted Thing is not looked up');
+  await assert.rejects(hostThing(A, options, { file, things, fetcher }), /add --new-key/);
+  await assert.rejects(hostThing(B, { ...options, newKey: true }, { file, things, fetcher }), /is not hosted/);
+  assert.equal(existsSync(options.keyFile), false);
+  assert.equal((await hostThing(A, { ...options, newKey: true }, { file, things, fetcher, now: NOW })).version, 20261228120001);
+  assert.equal(nextVersion(undefined, NOW + 1000), 20261228120001);
+  assert.equal(nextVersion(20301228120000, NOW), 20301228120001);
+});
+
+test('a UUID that is in use is given out only when the maintainer says so', async () => {
+  const { file, things, options, empty, full } = place();
+  const before = readFileSync(file, 'utf8');
+  for (const [fetcher, why] of [[full, /has files of it/], [async () => { throw new Error('x'); }, /did not say/], [async () => new Response('x', { status: 500 }), /did not say/], [async () => new Response('x'), /did not say/]]) {
+    await assert.rejects(hostThing(A, options, { file, things, fetcher }), why);
+  }
+  writeFileSync(join(things, `${A}.yaml`), '');
+  await assert.rejects(hostThing(A, options, { file, things, fetcher: empty }), /entry in things/);
+  assert.equal(readFileSync(file, 'utf8'), before);
+  assert.equal(existsSync(options.keyFile), false);
+  await hostThing(A, { ...options, known: true }, { file, things, fetcher: () => assert.fail() });
+  assert.deepEqual(Object.keys(readHosted(file)), [A]);
+});
+
+test('no key and no master secret lies in this repository, and no key file is overwritten', async () => {
+  const { file, things, options, empty } = place();
+  const go = (more, id = A) => hostThing(id, { ...options, ...more }, { file, things, fetcher: empty });
+  await assert.rejects(go({}, A.toUpperCase()), /UUID/);
+  await assert.rejects(go({}, '../x'), /UUID/);
+  await assert.rejects(go({ keyFile: join(ROOT, 'docs/x') }), /inside this repository/);
+  await assert.rejects(go({ keyFile: join(scratch, 'no/x') }), /does not exist/);
+  const link = join(scratch, 'link');
+  symlinkSync(join(ROOT, 'docs'), link);
+  await assert.rejects(go({ keyFile: join(link, 'x') }), /inside this repository/);
+  // The same folder in another spelling, where the disk takes it for the same.
+  const other = join(ROOT.toUpperCase(), 'docs');
+  if (existsSync(other)) assert.throws(() => checkKeyFile(join(other, 'x')), /inside this repository/);
+  writeFileSync(options.keyFile, 'old');
+  await assert.rejects(go({}), /exists/);
+  assert.equal(readFileSync(options.keyFile, 'utf8'), 'old');
+  // A link that leads nowhere would let the key go where it points.
+  const dangling = join(scratch, 'dangling');
+  symlinkSync(join(scratch, 'elsewhere'), dangling);
+  await assert.rejects(go({ keyFile: dangling }), /exists/);
+
+  assert.throws(() => readMaster(join(ROOT, 'package.json')), /inside this repository/);
+  symlinkSync(join(ROOT, 'package.json'), join(scratch, 'master-link'));
+  assert.throws(() => readMaster(join(scratch, 'master-link')), /inside this repository/);
+  assert.throws(() => readMaster(scratch), /not a file/);
+  if (process.platform !== 'win32') {
+    chmodSync(options.master, 0o644);
+    assert.throws(() => readMaster(options.master), /chmod 600/);
+    chmodSync(options.master, 0o600);
+  }
+  writeFileSync(options.master, 'too short');
+  rmSync(options.keyFile);
+  await assert.rejects(go({}), /43 to 256 random characters/);
+  assert.equal(existsSync(options.keyFile), false);
+});
+
+test('the command shows neither the key nor the master secret', () => {
+  const { options } = place();
+  const script = join(ROOT, 'scripts/host-thing.mjs');
+  // It stops at the UUID or at the key file, so it changes nothing here.
+  for (const args of [[], [A], [A, '--master'], ['x', '--master', options.master], [A, '--master', options.master, '--key-file', options.master]]) {
+    const { status, stdout, stderr } = spawnSync(process.execPath, [script, ...args], { encoding: 'utf8' });
+    assert.equal(status, 1);
+    assert.ok(!`${stdout}${stderr}`.includes(MASTER));
+  }
+  // A copy of the repository, so that the whole way changes nothing here. --known asks no store.
+  const copy = join(scratch, 'copy');
+  for (const path of ['scripts', 'gateway/src', 'gateway/hosted.json', 'gateway/wrangler.toml', 'package.json', 'spec.json']) cpSync(join(ROOT, path), join(copy, path), { recursive: true });
+  const toml = join(copy, 'gateway/wrangler.toml');
+  writeFileSync(toml, readFileSync(toml, 'utf8').replace(/^SETTINGS_CHECK = .*$/m, `SETTINGS_CHECK = "${SETTINGS.SETTINGS_CHECK}"`));
+  const { status, stdout, stderr } = spawnSync(process.execPath, [join(copy, 'scripts/host-thing.mjs'), A, '--master', options.master, '--key-file', options.keyFile, '--known'], { encoding: 'utf8' });
+  assert.equal(status, 0, stderr);
+  const key = readFileSync(options.keyFile, 'utf8').trim();
+  assert.match(key, /^[A-Za-z0-9_-]{43}$/);
+  assert.ok(!`${stdout}${stderr}`.includes(key) && !`${stdout}${stderr}`.includes(MASTER));
+  assert.match(stdout, new RegExp(`up\\.s3\\.key_id=${A}\n`));
+  assert.match(stdout, /up\.source_url is the page of the owner about the Thing when there is one/);
+  assert.match(stdout, /up\.create_only stays on auto/);
+  assert.ok(readHosted(join(copy, 'gateway/hosted.json'))[A]);
+});
+
+test('the list in this repository is one the Worker can use', () => {
+  readHosted();
+  const { file } = place();
+  for (const text of ['[]', 'null', '{"x": 1}\n', '{\n  "x": 1\n}\n', `{"${A}": 1}`, `{\n  "${A}": 0\n}\n`, `{\n  "${A}": "1"\n}\n`, `{\n  "${B}": 1,\n  "${A}": 1\n}\n`, `{\n  "${A}": 1,\n  "${A}": 2\n}\n`]) {
+    writeFileSync(file, text);
+    assert.throws(() => readHosted(file), text);
+  }
+});
+
+test('the settings fit the limits of a board, and lead to the store that the daily job reads', () => {
+  const settings = readSettings();
+  const board = Object.fromEntries(boardSettings(A, settings));
+  assert.equal(board['up.source_url'], `https://registry.opensensor.space/#${A}`);
+  assert.equal(board['up.public_endpoint'], 'https://data.source.coop');
+  assert.notEqual(board['up.endpoint'], board['up.public_endpoint']);
+  // STAC names as host who offers the data on their storage, and wants a page about the data.
+  assert.deepEqual([board['up.host_name'], board['up.host_url']], ['Source Cooperative', `https://source.coop/${settings.BUCKET}/${settings.PREFIX.split('/')[0]}`]);
+  for (const name of ['up.source_url', 'up.public_endpoint', 'up.endpoint', 'up.host_url']) assert.ok(board[name].length <= 96, name);
+  assert.match(board['up.s3.bucket'], /^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/);
+  assert.match(board['up.prefix'], /^[A-Za-z0-9][\w.-]*(\/[A-Za-z0-9][\w.-]*)*$/);
+  assert.ok(board['up.prefix'].length <= 128 && board['up.host_name'].length <= 64);
+  assert.match(board['up.s3.key_id'], /^[\x21-\x2b\x2d\x2e\x30-\x7e]{3,128}$/);
+  const url = `${folderOf(A, settings)}collection.json`;
+  assert.deepEqual(parseEntry(`collection: ${url}\ncontact: octocat\n`).errors, []);
+  const { bucket, prefix, endpoint } = addressOf(url.slice(0, url.indexOf('/thing=')), { upload: true });
+  assert.deepEqual([endpoint, bucket, prefix], [settings.UPSTREAM, settings.BUCKET, settings.PREFIX]);
+});
+
+test('the request form asks what the docs promise, and for no secret', () => {
+  const form = readFileSync(join(ROOT, '.github/ISSUE_TEMPLATE/hosting.yml'), 'utf8');
+  const { body } = YAML.parse(form);
+  const byId = Object.fromEntries(body.filter((part) => part.id).map((part) => [part.id, part]));
+  assert.deepEqual(byId.place.attributes.options, ['Outdoors', 'Indoors']);
+  for (const id of ['thing', 'board', 'place', 'purpose']) assert.equal(byId[id].validations.required, true, id);
+  const terms = byId.terms.attributes.options;
+  assert.ok(terms.every(({ required }) => required));
+  const text = terms.map(({ label }) => label).join('\n');
+  for (const words of [/stays in one place/, /files from a time when it moved/, /CC BY 4\.0/, /test upload/, /people are at home/, /0\.74 km²/]) assert.match(`${form}${text}`, words);
+  const docs = readFileSync(join(ROOT, 'docs/hosting.md'), 'utf8');
+  for (const words of [/fixed sensors only/i, /test upload is public/i, /people are at home/, /0\.74 km²/, /--drop <uuid>/, /_probe\/thing=<uuid>/]) assert.match(docs, words);
+  assert.match(docs, /within 30 days of the request/);
+  assert.doesNotMatch(form, /[\w.]+@[\w.]+/);
+  // Both say it until the first real upload is done, and then neither.
+  const waits = /\*\*Places open after .+/;
+  assert.equal(waits.exec(form)?.[0], waits.exec(docs)?.[0]);
+});
+
+test('every text says that Source Cooperative hosts the files', () => {
+  const { stdout } = spawnSync('git', ['-C', ROOT, 'grep', '-lIi', 'walkthru', '--', ':!schema/vendor', ':!admin/chunks', ':!admin/sveltia-cms.js', ':!AGENTS.md', ':!test'], { encoding: 'utf8' });
+  const paths = stdout.split('\n').filter(Boolean);
+  assert.ok(paths.includes('docs/hosting.md') && paths.includes('README.md'));
+  for (const path of paths) {
+    assert.doesNotMatch(readFileSync(join(ROOT, path), 'utf8').replace(/\s+/g, ' '), /walkthru\.earth (?:also )?hosts\b|host(?:ed|ing) (?:by|at|with|of) walkthru|stores? of walkthru/i, path);
+  }
+  for (const path of ['docs/hosting.md', 'README.md', '.github/ISSUE_TEMPLATE/hosting.yml']) assert.match(readFileSync(join(ROOT, path), 'utf8'), /Source Cooperative\S* hosts/, path);
+  const page = readFileSync(join(ROOT, 'docs/hosting.md'), 'utf8');
+  for (const [, path] of page.matchAll(/(?:src|srcset)="([^"]+)"/g)) assert.ok(existsSync(join(ROOT, 'docs', path)), path);
+});
+
+test('dropping a Thing takes its links out of the root Catalog once its files are gone', () => {
+  const folder = checkout();
+  const [store, out] = [join(scratch, 'store'), join(scratch, 'store-out')];
+  const things = ['3f2b9c1e-6a7d-4e58-9b1c-2d4f6a8e0c13', '7c1e4b9a-3d52-4f86-a0b7-e9d2c5f81a46'];
+  for (const id of things) {
+    mkdirSync(join(store, `thing=${id}`), { recursive: true });
+    cpSync(join(folder, 'examples', `thing=${id}`, 'collection.json'), join(store, `thing=${id}`, 'collection.json'));
+  }
+  const run = (...args) => spawnSync(process.execPath, [join(ROOT, 'scripts/store-catalog.mjs'), store, '--out', out, ...args], { encoding: 'utf8' });
+  assert.equal(run('--host', join(folder, 'fixtures/host.json')).status, 0);
+  cpSync(out, store, { recursive: true });
+  rmSync(join(store, 'store-catalog-plan.json'));
+  rmSync(join(store, `thing=${things[0]}`), { recursive: true });
+  // Without --drop the link stays, so the daily job alone never takes a Thing out.
+  assert.equal(run().status, 3);
+  const dropped = run('--drop', things[0]);
+  assert.equal(dropped.status, 0, dropped.stdout);
+  for (const name of ['catalog.json', 'README.md']) {
+    const text = readFileSync(join(out, name), 'utf8');
+    assert.ok(!text.includes(things[0]) && text.includes(things[1]), name);
+  }
+});
+
+// A repository with one commit for each list, as main gets them.
+const historyOf = (...lists) => {
+  count += 1;
+  const root = join(scratch, `history-${count}`);
+  mkdirSync(join(root, 'gateway'), { recursive: true });
+  const git = (...args) => {
+    const { status, stdout, stderr } = spawnSync('git', ['-C', root, '-c', 'user.name=t', '-c', 'user.email=t@example.org', '-c', 'commit.gpgsign=false', ...args], { encoding: 'utf8' });
+    assert.equal(status, 0, stderr);
+    return stdout;
+  };
+  git('init', '-q', '-b', 'main');
+  const commit = (list) => {
+    writeFileSync(join(root, 'gateway/hosted.json'), typeof list === 'string' ? list : textOf(list));
+    git('add', '-A');
+    git('commit', '-q', '--allow-empty', '-m', 'x');
+  };
+  lists.forEach(commit);
+  return { root, git, commit };
+};
+
+test('a version that was used before is refused, however it comes back', () => {
+  const good = [[{}], [{}, { [A]: 5 }], [{ [A]: 5 }, { [A]: 5, [B]: 1 }], [{ [A]: 5 }, { [A]: 6 }], [{ [A]: 5 }, {}, { [A]: 6 }], [{ [A]: 5 }, {}],
+    // One that came back by mistake is fine again with a higher version, or without its line.
+    [{ [A]: 5 }, { [A]: 6 }, { [A]: 5 }, { [A]: 7 }], [{ [A]: 5 }, {}, { [A]: 5 }, {}]];
+  for (const lists of good) assert.deepEqual(endedVersions(historyOf(...lists).root), [], JSON.stringify(lists));
+  const bad = [[{ [A]: 5 }, {}, { [A]: 5 }], [{ [A]: 5 }, { [A]: 6 }, { [A]: 5 }], [{ [A]: 5 }, {}, { [A]: 4 }], [{ [A]: 5 }, { [A]: 4 }], [{ [A]: 5 }, {}, { [A]: 5 }, { [A]: 5, [B]: 1 }],
+    [{ [A]: 5 }, { [A]: 6 }, { [A]: 5 }, { [A]: 6 }], [{ [A]: 5 }, 'broken', { [A]: 5 }]];
+  for (const lists of bad) assert.deepEqual(endedVersions(historyOf(...lists).root), [A], JSON.stringify(lists));
+});
+
+test('taking the pull request back that ended a key is refused, and so is a checkout without its past', () => {
+  const { root, git, commit } = historyOf({ [A]: 5, [B]: 1 });
+  git('checkout', '-q', '-b', 'end');
+  commit({ [B]: 1 });
+  git('checkout', '-q', 'main');
+  git('merge', '-q', '--no-ff', '-m', 'merge', 'end');
+  assert.deepEqual(endedVersions(root), []);
+  // What a branch did before its merge was never in use, so only the merge counts.
+  const side = historyOf({});
+  side.git('checkout', '-q', '-b', 'side');
+  for (const list of [{ [A]: 5 }, {}, { [A]: 5 }]) side.commit(list);
+  assert.deepEqual(endedVersions(side.root), [A]);
+  side.git('checkout', '-q', 'main');
+  side.git('merge', '-q', '--no-ff', '-m', 'merge', 'side');
+  assert.deepEqual(endedVersions(side.root), []);
+  git('revert', '--no-edit', '-m', '1', 'HEAD');
+  assert.deepEqual(Object.keys(readHosted(join(root, 'gateway/hosted.json'))), [A, B]);
+  assert.deepEqual(endedVersions(root), [A]);
+  const shallow = join(scratch, 'shallow');
+  assert.equal(spawnSync('git', ['clone', '-q', '--depth', '1', `file://${root}`, shallow]).status, 0);
+  assert.throws(() => endedVersions(shallow), /no full history/);
+  assert.throws(() => endedVersions(scratch));
+});
+
+test('CI and the deploy both compare the versions with the past', () => {
+  const { jobs } = YAML.parse(readFileSync(join(ROOT, '.github/workflows/test.yml'), 'utf8'));
+  const { steps } = jobs.test;
+  assert.equal(steps[0].with['fetch-depth'], 0);
+  assert.ok(steps.some(({ run }) => run === 'node gateway/ready.mjs --list'));
+  const { scripts } = JSON.parse(readFileSync(join(ROOT, 'gateway/package.json'), 'utf8'));
+  assert.equal(scripts.deploy, 'node ready.mjs && wrangler deploy');
+  // The script itself, in a copy of the repository with a past of its own.
+  const { root, git, commit } = historyOf({ [A]: 5 }, {}, {});
+  for (const path of ['scripts', 'gateway/src', 'gateway/ready.mjs', 'gateway/wrangler.toml', 'package.json', 'spec.json']) cpSync(join(ROOT, path), join(root, path), { recursive: true });
+  const ready = (...args) => spawnSync(process.execPath, [join(root, 'gateway/ready.mjs'), ...args], { encoding: 'utf8' });
+  commit({});
+  assert.equal(ready('--list').status, 0, ready('--list').stderr);
+  writeFileSync(join(root, 'gateway/hosted.json'), `{"${A}": 7}`);
+  assert.match(ready('--list').stderr, /not written as host-thing\.mjs writes it/);
+  writeFileSync(join(root, 'gateway/hosted.json'), textOf({}));
+  // The checks of a deploy, one after the other. origin is the repository itself.
+  const settings = readFileSync(join(root, 'gateway/wrangler.toml'), 'utf8');
+  if (!readSettings().SETTINGS_CHECK) assert.match(ready().stderr, /SETTINGS_CHECK/);
+  writeFileSync(join(root, 'gateway/wrangler.toml'), settings.replace(/^SETTINGS_CHECK = .*$/m, 'SETTINGS_CHECK = "0123456789abcdef"'));
+  assert.match(ready().stderr, /not committed/);
+  commit({});
+  git('remote', 'add', 'origin', root);
+  assert.equal(ready().status, 0, ready().stderr);
+  git('checkout', '-q', '-b', 'other');
+  commit({ [B]: 1 });
+  assert.match(ready().stderr, /not main/);
+  commit({ [A]: 5 });
+  for (const args of [[], ['--list']]) {
+    const { status, stderr } = ready(...args);
+    assert.equal(status, 1);
+    assert.match(stderr, new RegExp(`used before, for ${A}`));
+  }
+});
+
+test('the master secret must be the one of the Worker', async () => {
+  const { file, things, options, empty } = place();
+  const go = (settings) => hostThing(A, options, { file, things, fetcher: empty, settings });
+  await assert.rejects(go({ ...SETTINGS, SETTINGS_CHECK: '' }), /is empty/);
+  for (const change of [{ SETTINGS_CHECK: '0123456789abcdef' }, { HOSTNAME: 'x.example.org' }, { UPSTREAM: 'https://x.example.org' }, { BUCKET: 'x' }, { PREFIX: 'x' }, { REGION: 'x' }]) {
+    await assert.rejects(go({ ...SETTINGS, ...change }), /not the master secret of the Worker/);
+  }
+  writeFileSync(options.master, `${MASTER}x`);
+  await assert.rejects(go(SETTINGS), /not the master secret of the Worker/);
+  assert.equal(existsSync(options.keyFile), false);
+  assert.deepEqual(readHosted(file), {});
+  assert.match(SETTINGS.SETTINGS_CHECK, /^[0-9a-f]{16}$/);
+  const { status, stdout } = spawnSync(process.execPath, [join(ROOT, 'scripts/host-thing.mjs'), '--check', '--master', place().options.master], { encoding: 'utf8' });
+  assert.deepEqual([status, stdout], [0, `SETTINGS_CHECK = "${SETTINGS.SETTINGS_CHECK}"\n`]);
+});
+
+test('the host name is the one Cloudflare gives the Worker, and stands in one file', () => {
+  // A network of its own may choose the other way, so both are made from the file as it is.
+  const real = readFileSync(join(ROOT, 'gateway/wrangler.toml'), 'utf8');
+  const { HOSTNAME } = readSettings();
+  const route = /^workers_dev = false\n\[\[routes\]\]\npattern = "[^"\n]+"\ncustom_domain = true$/m;
+  const either = new RegExp(`${route.source}|^workers_dev = true$`, 'm');
+  assert.match(real, either);
+  const own = 'gateway.example.org';
+  const text = real.replace(`HOSTNAME = "${HOSTNAME}"`, `HOSTNAME = "${own}"`).replace(either, `workers_dev = false\n[[routes]]\npattern = "${own}"\ncustom_domain = true`);
+  const file = join(scratch, 'wrangler.toml');
+  const read = (change) => { writeFileSync(file, change(text)); return readSettings(file); };
+  assert.equal(read((t) => t).HOSTNAME, own);
+  assert.throws(() => read((t) => t.replace(`HOSTNAME = "${own}"`, 'HOSTNAME = "x.example.org"')), /HOSTNAME/);
+  assert.throws(() => read((t) => t.replace('\ncustom_domain = true', '')), /HOSTNAME/);
+  assert.throws(() => read((t) => t.replace('custom_domain = true', 'custom_domain = false')), /HOSTNAME/);
+  // The same name in both places, and still not one that the Worker can compare.
+  for (const name of [`https://${own}`, own.toUpperCase(), `${own}/`, `${own}:443`, 'localhost']) assert.throws(() => read((t) => t.replaceAll(`"${own}"`, `"${name}"`)), /HOSTNAME/, name);
+  for (const second of ['[[routes]]\npattern = "x.example.org"\ncustom_domain = true\n\n[vars]', '[[ routes ]]\npattern="x.example.org"\n\n[vars]']) assert.throws(() => read((t) => t.replace('[vars]', second)), /more than one route/);
+  assert.throws(() => read((t) => t.replace('workers_dev = false', 'workers_dev = true')), /HOSTNAME/);
+  assert.throws(() => read((t) => t.replace(route, 'workers_dev = false')), /HOSTNAME/);
+  assert.throws(() => read((t) => t.replace(route, 'workers_dev = true')), /HOSTNAME/);
+  const dev = read((t) => t.replace(route, 'workers_dev = true').replace(`HOSTNAME = "${own}"`, 'HOSTNAME = "gateway.example.workers.dev"'));
+  assert.equal(dev.HOSTNAME, 'gateway.example.workers.dev');
+  // It is in one place, so that a network of its own has one file to change.
+  for (const path of ['docs/hosting.md', 'README.md', 'AGENTS.md', '.github/ISSUE_TEMPLATE/hosting.yml', 'gateway/src/index.ts', 'scripts/host-thing.mjs']) {
+    assert.ok(!readFileSync(join(ROOT, path), 'utf8').includes(HOSTNAME), path);
+  }
+});
+
+test('the docs name the limits that the Worker has', () => {
+  const [, limit, period] = /simple = \{ limit = (\d+), period = (\d+) \}/.exec(readFileSync(join(ROOT, 'gateway/wrangler.toml'), 'utf8'));
+  assert.deepEqual([limit, period], ['20', '60']);
+  assert.match(readFileSync(join(ROOT, 'docs/hosting.md'), 'utf8'), new RegExp(`${limit} files in ${period} seconds`));
+  const docs = readFileSync(join(ROOT, 'docs/hosting.md'), 'utf8');
+  const file = kindOf(A, `thing=${A}/year=2026/month=01/day=01/data_0000.parquet`).bytes;
+  const day = Number(limit) * 24 * 60;
+  assert.ok(docs.includes(`${day.toLocaleString('en')} files with ${file / 1024} KiB in a day, which is **about ${Math.round(day * file / 1024 ** 3)} GiB**`));
+  assert.ok(docs.includes(`One Thing may have ${MAX_FILES.toLocaleString('en')} files and ${MAX_STORED / 1024 ** 3} GiB.`));
+  // A key at full speed is above the limit within the day, so the next daily run names the Thing.
+  assert.ok(day * file > MAX_STORED);
+  for (const [name, size] of [['parquet`, also with `_NN`', '256 KiB'], ['The File Item beside it, `.json`', '40 KiB']]) assert.ok(docs.includes(`${name} | ${size} |`), name);
+  assert.equal(kindOf(A, `thing=${A}/year=2026/month=01/day=01/data_0000.json`).bytes, 40 * 1024);
+});

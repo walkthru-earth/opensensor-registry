@@ -12,12 +12,12 @@ import { lstatSync, readFileSync, readdirSync, realpathSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { PLAN_FILE, addressOf, contentTypeOf, mayUseHttp } from './store-catalog.mjs';
+import { MAX_BYTES } from './lib/plan-guard.mjs';
 import { complain, say } from './lib/text.mjs';
 
 // The same names as HOST_FILE in catalog-host.mjs of the spec. A test compares both.
 const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
 export const HOST_FILE = new RegExp(`^(thing=${UUID}/year=[0-9]{4}/(month=(0[1-9]|1[0-2])/)?)?(catalog\\.json|README\\.md|AGENTS\\.md)$`);
-const MAX_BYTES = 8 * 1024 * 1024;
 
 // A folder that is a link is not entered, and is then a file the plan does not name.
 const filesOf = (folder, at = '') => readdirSync(join(folder, at), { withFileTypes: true })

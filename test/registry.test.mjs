@@ -1046,6 +1046,16 @@ test('the Arabic page has no English word of the build, and the files for machin
   assert.deepEqual([catalog.title, catalog.description], [en.network.title, en.network.description]);
 });
 
+test('a link with the UUID of a Thing opens its row in each language, and the row stands out', () => {
+  const ids = [FIXED, FIXED.replace(/^./, 'a')];
+  const things = [...ids.map((id) => ({ id, status: 'valid' })), { id: '"><b>', status: 'invalid' }, { entry: 'x.yaml', status: 'invalid' }];
+  for (const html of Object.values(renderPages({ generated: day(0), things }, languages, {}))) {
+    assert.deepEqual([...html.matchAll(/ id="([^"]*)"/g)].map(([, id]) => id), ids);
+    for (const id of ids) assert.ok(html.includes(`<tr id="${id}">\n<td>`));
+    assert.match(html, /\ntr:target \{ [^}]*background: var\(--head\);[^}]*outline: /);
+  }
+});
+
 test('Cairo has the letters docs/brand.md names, and each page names it after Quicksand', () => {
   const [, range] = /```text\n(U\+20,[^`]*)\n```/.exec(readFileSync(join(ROOT, 'docs/brand.md'), 'utf8'));
   for (const html of Object.values(renderPages({ generated: day(0), things: [] }, languages, {}))) {
@@ -1330,7 +1340,9 @@ test('the logo, icons and font are on the site and come from it', { skip: !exist
     }
   }
   for (const path of used) assert.ok(read(path).toString('hex').startsWith(starts[path.split('.').at(-1)]), path);
-  assert.doesNotMatch(read('brand/walkthru-earth.svg').toString().replace('xmlns="http://www.w3.org/2000/svg"', ''), /<script|href|url\(|:\/\/| on[a-z]+=/i);
+  for (const name of ['walkthru-earth', 'source-cooperative-light', 'source-cooperative-dark']) {
+    assert.doesNotMatch(read(`brand/${name}.svg`).toString().replace('xmlns="http://www.w3.org/2000/svg"', ''), /<script|href|url\(|:\/\/| on[a-z]+=/i, name);
+  }
   // The names the CMS 5.22.0 knows. It ignores any other, and the form would lose its look with no error here.
   assert.deepEqual([Object.keys(config.logo), Object.keys(config.theme), Object.keys(config.theme.colors), Object.keys(config.theme.fonts)],
     [['src'], ['colors', 'fonts', 'border_radius'], ['accent', 'neutral'], ['body']]);

@@ -1,0 +1,26 @@
+// Stops a deploy that is not exactly what is on main, or that would give a key back that has ended. The list of hosted Things is
+// part of the Worker. With --list it looks at the list and the settings only, for CI.
+import { execFileSync } from 'node:child_process';
+import { ROOT } from '../scripts/lib/spec.mjs';
+import { endedVersions, readHosted, readSettings } from '../scripts/lib/hosting.mjs';
+import { complain, say } from '../scripts/lib/text.mjs';
+
+const git = (...args) => execFileSync('git', ['-C', ROOT, ...args], { encoding: 'utf8' }).trim();
+try {
+  const count = Object.keys(readHosted()).length;
+  const { HOSTNAME, UPSTREAM, BUCKET, PREFIX, SETTINGS_CHECK } = readSettings();
+  const ended = endedVersions(ROOT);
+  if (ended.length > 0) throw new Error(`hosted.json has a version that was used before, for ${ended.join(', ')}. Run host-thing.mjs with --new-key, or take the line out`);
+  if (process.argv[2] === '--list') {
+    say(`hosted.json has ${count} Things, and each version is a new one`);
+  } else {
+    if (!SETTINGS_CHECK) throw new Error('SETTINGS_CHECK of wrangler.toml is empty, see docs/hosting.md');
+    if (git('status', '--porcelain')) throw new Error('this checkout has changes that are not committed');
+    const [main] = git('ls-remote', 'origin', 'refs/heads/main').split(/\s/);
+    if (!main || git('rev-parse', 'HEAD') !== main) throw new Error('this checkout is not main as it is on GitHub. Run git switch main and git pull');
+    say(`${HOSTNAME} will take files for ${count} Things and write them to ${UPSTREAM}/${BUCKET}/${PREFIX}`);
+  }
+} catch (e) {
+  complain(`not ready, ${e.message}`);
+  process.exitCode = 1;
+}

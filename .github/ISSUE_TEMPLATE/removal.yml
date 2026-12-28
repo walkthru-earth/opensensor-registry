@@ -8,6 +8,7 @@ body:
         If the contact of the entry is your GitHub username, a pull request that deletes the file is faster.
         This issue is public. Do not write an email address or a secret here.
         The registry only holds a pointer. The data stays in the store of its owner, and the file stays in the git history.
+        When the data is in the shared place at Source Cooperative that Walkthru.Earth runs, say below if it should go too. Walkthru.Earth does that within 30 days of the request, see [docs/hosting.md](https://github.com/walkthru-earth/opensensor-registry/blob/main/docs/hosting.md#take-the-files-of-one-thing-down).
   - type: input
     id: thing
     attributes:

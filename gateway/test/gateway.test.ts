@@ -1,0 +1,682 @@
+// The Worker with a board and a source.coop of the tests. Nothing here reads the network outside of this computer.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { after, afterEach, test } from 'node:test';
+import { encoded, kindOf } from '../src/files.ts';
+import worker, { handle } from '../src/index.ts';
+import { checkOf, masterOf, secretOf, versionOf } from '../src/keys.ts';
+import { OUTSIDE } from '../src/outside.ts';
+import { authorizationOf } from '../src/sigv4.ts';
+import { HOST_FILE } from '../../scripts/store-upload.mjs';
+import { loadScripts, loadSpec } from '../../scripts/lib/spec.mjs';
+import {
+  COLLECTION, CREATE, FOLDER, HOST, ITEM, MASTER, NOW, OTHER, OVERWRITE, PARQUET, SOURCE_KEY, THING, VERSION, amzDate, boardPut, collection, item, parquet, sign,
+  startSource, type Change,
+} from './support.ts';
+
+// Written out here, so that another pause in src/source.ts breaks a test.
+const PAUSE_MS = 10_000;
+const DAY_MS = 24 * 60 * 60_000;
+
+const all: Awaited<ReturnType<typeof startSource>>[] = [];
+const start = async () => { const source = await startSource(); all.push(source); return source; };
+after(() => Promise.all(all.map(({ close }) => close())));
+
+// What the Worker writes to its log, for the test on secrets.
+const log: string[] = [];
+const { error } = console;
+console.error = (...args) => { log.push(args.join(' ')); };
+after(() => { console.error = error; });
+
+const codeOf = async (answer: Response) => [answer.status, /<Code>([^<]*)<\/Code>/.exec(await answer.text())?.[1]];
+const refused = async (source: Awaited<ReturnType<typeof startSource>>, name: string, change: Change, status: number, code: string) => {
+  assert.deepEqual(await codeOf(await source.send(name, change)), [status, code], JSON.stringify([name, change]).slice(0, 300));
+};
+
+// Pinned in tools/test_upload.cpp of opensensor-space-firmware at dc4aa399, test_requests and test_engine_static_keys. The
+// second one is the first PUT of the engine to a generic store with path style, a Parquet of 2500 bytes.
+const EMPTY = 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855';
+const PINNED = [
+  {
+    path: '/opensensor-test/air/thing%3Dx/a.parquet', host: 's3.eu-central-1.amazonaws.com', region: 'eu-central-1', date: '20150830T123600Z',
+    payload: EMPTY, md5: '1B2M2Y8AsgTpgAmY7PhCfg==', signature: '4d6626e86992d98d906dfa42b2d37da4ae70f9bb3f93b99d880322802ff0902d',
+  },
+  {
+    path: `/opensensor/dev/opensensor-space-firmware/cores3/thing%3D${THING}/year%3D2026/month%3D10/day%3D26/data_2300.parquet`,
+    host: '192.168.1.20:9000', region: 'us-east-1', date: '20261027T090507Z', payload: '', md5: '',
+    signature: '8a19e95bdcbc7b2454353d5ed7efa1e359f86613cde5a0a32562601c4ec9cfc8',
+  },
+];
+
+test('both signers make the signatures that the firmware pins', async () => {
+  const { createHash } = await import('node:crypto');
+  const body = 'a'.repeat(2500);
+  for (const { path, host, region, date, signature, ...rest } of PINNED) {
+    const payload = rest.payload || createHash('sha256').update(body).digest('hex');
+    const headers = {
+      'cache-control': 'max-age=31536000, immutable', 'content-md5': rest.md5 || createHash('md5').update(body).digest('base64'),
+      'content-type': 'application/vnd.apache.parquet', host, 'if-none-match': '*', 'x-amz-content-sha256': payload, 'x-amz-date': date,
+    };
+    const [id, secret] = ['AKIAIOSFODNN7EXAMPLE', 'wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY'];
+    const expected = `AWS4-HMAC-SHA256 Credential=${id}/${date.slice(0, 8)}/${region}/s3/aws4_request, SignedHeaders=${Object.keys(headers).join(';')}, Signature=${signature}`;
+    assert.equal(sign({ path, headers, id, secret, region, date, payload }), expected);
+    assert.equal(await authorizationOf({ path, payload, region, date, headers: Object.entries(headers) }, id, secret), expected);
+  }
+});
+
+test('a whole round of a board goes through, a test upload, the files and the Collection', async () => {
+  const source = await start();
+  const round: [string, Buffer | string, number][] = [
+    [CREATE, '{"probe":1}', 200], [CREATE, '{"probe":1}', 412], [OVERWRITE, '{"probe":1}', 200], [OVERWRITE, '{"probe":2}', 200],
+    [PARQUET, parquet(), 200], [ITEM, JSON.stringify(item()), 200], [`thing=${THING}/README.md`, '# Thing\n', 200], [`thing=${THING}/AGENTS.md`, '# Agents\n', 200],
+    [COLLECTION, JSON.stringify(collection(source.env.UPSTREAM)), 200], [COLLECTION, JSON.stringify(collection(source.env.UPSTREAM, { title: 'New' })), 200],
+  ];
+  for (const [name, body, status] of round) {
+    const answer = await source.send(name, { body });
+    assert.equal(answer.status, status, name);
+    assert.match(answer.headers.get('etag') ?? '', /^"[0-9a-f]{32}"$/);
+  }
+  assert.deepEqual([...source.files.keys()].sort(), [...new Set(round.map(([name]) => `${FOLDER}${name}`))].sort());
+  assert.deepEqual(source.files.get(`${FOLDER}${PARQUET}`), parquet());
+  assert.match(String(source.files.get(`${FOLDER}${COLLECTION}`)), /"New"/);
+  // One session for all of them, and each PUT has the type, the cache rule and the condition of its kind.
+  assert.equal(source.state.sessions, 1);
+  const sent = (name: string) => source.handed.find(({ url }) => url === `${source.env.UPSTREAM}${FOLDER}${encoded(name)}`)?.headers;
+  assert.deepEqual([PARQUET, ITEM, COLLECTION, `thing=${THING}/README.md`, OVERWRITE].map((name) => ['content-type', 'cache-control', 'if-none-match'].map((h) => sent(name)?.get(h) ?? undefined)), [
+    ['application/vnd.apache.parquet', undefined, '*'], ['application/geo+json', undefined, '*'], ['application/json', 'no-cache', undefined],
+    ['text/markdown; charset=utf-8', 'no-cache', undefined], ['application/json', undefined, undefined]]);
+  assert.ok(source.limit.keys.every((key) => key === THING));
+});
+
+test('a file that is there stays as it is', async () => {
+  const source = await start();
+  assert.equal((await source.send(PARQUET, { body: parquet() })).status, 200);
+  const other = Buffer.concat([Buffer.from('PAR1other'), parquet()]);
+  const again = await source.send(PARQUET, { body: other });
+  assert.equal(again.headers.get('etag')?.length, 34);
+  assert.deepEqual(await codeOf(again), [412, 'PreconditionFailed']);
+  assert.deepEqual(source.files.get(`${FOLDER}${PARQUET}`), parquet());
+});
+
+test('a key opens only the folders of its own Thing', async () => {
+  const source = await start();
+  source.outside.hosted[OTHER] = VERSION;
+  for (const name of [PARQUET, ITEM, COLLECTION, CREATE, OVERWRITE]) {
+    await refused(source, name.replace(THING, OTHER), {}, 403, 'AccessDenied');
+    // The other Thing with the key of this one, and this one with the id of the other.
+    await refused(source, name, { key: OTHER, secret: await secretOf(MASTER, THING, VERSION) }, 403, 'SignatureDoesNotMatch');
+  }
+  assert.equal(source.got.length, 0);
+});
+
+// Each path is signed as it is, by somebody who holds a good key.
+test('no other spelling of a path gets through', async () => {
+  const source = await start();
+  const own = `thing%3D${THING}`;
+  const day = '/year%3D2026/month%3D10/day%3D26/';
+  const paths = [
+    `${FOLDER}/${own}${day}data_2300.parquet`, `${FOLDER}${own}/${day}data_2300.parquet`, `/${FOLDER}${own}${day}data_2300.parquet`,
+    `${FOLDER}${own}${day}data_2300.parquet/`, `${FOLDER}${own}${day}.%2Fdata_2300.parquet`, `${FOLDER}${own}${day}%2E%2E/day%3D26/data_2300.parquet`,
+    `${FOLDER}${own}/../thing%3D${OTHER}/collection.json`, `${FOLDER}${own}/%2e%2e/thing%3D${OTHER}/collection.json`, `${FOLDER}${own}%2F..%2Fthing%3D${OTHER}%2Fcollection.json`,
+    `${FOLDER}${own}/./collection.json`, `${FOLDER}${own}%2Fcollection.json`, `${FOLDER}${own}//collection.json`, `${FOLDER}${own}/collection%2Ejson`,
+    `${FOLDER}${own}/collection.json%00`, `${FOLDER}${own}/collection.json%0A`, `${FOLDER}${own}/%63ollection.json`, `${FOLDER}${own}/collection.json%2F`,
+    `${FOLDER}thing=${THING}/collection.json`, `${FOLDER}thing%3d${THING}/collection.json`, `${FOLDER}thing%253D${THING}/collection.json`, `${FOLDER}${own.toUpperCase()}/collection.json`,
+    `${FOLDER}${own}\\collection.json`, `${FOLDER}x/../${own}/collection.json`, `/walkthru-earth/opensensor-space/${own}/collection.json`, `/walkthru-earth/other/dev/${own}/collection.json`,
+    `/other/opensensor-space/dev/${own}/collection.json`, `/WALKTHRU-EARTH/opensensor-space/dev/${own}/collection.json`, `/walkthru-earth%2Fopensensor-space/dev/${own}/collection.json`, '/', '//', '/.sts',
+  ];
+  for (const path of paths) {
+    const headers = { 'if-none-match': path.includes('data_') ? '*' : undefined };
+    const answer = await source.send(COLLECTION, { path, headers, body: JSON.stringify(collection(source.env.UPSTREAM)) });
+    assert.equal(answer.status, 403, path);
+  }
+  // Where the address is tidied on the way in, the signature no longer fits or the tidy name is refused.
+  for (const path of paths) {
+    const headers = { 'if-none-match': path.includes('data_') ? '*' : undefined };
+    const tidy = new URL(path.replace(/^\/+/, '/').replace(/\/{2,}/g, '/'), `https://${HOST}`).pathname;
+    if (tidy === path) continue;
+    assert.equal((await source.send(COLLECTION, { path, url: `https://${HOST}${tidy}`, headers })).status, 403, path);
+  }
+  await refused(source, COLLECTION, { url: `https://${HOST}${FOLDER}${encoded(COLLECTION)}?uploads` }, 400, 'InvalidRequest');
+  await refused(source, COLLECTION, { url: `https://${HOST}${FOLDER}${encoded(COLLECTION)}?` }, 400, 'InvalidRequest');
+  assert.equal(source.got.length, 0);
+});
+
+test('only the names of a board are taken, and none of the catalog host', async () => {
+  const good = [PARQUET, ITEM, PARQUET.replace('2300', '0015_02'), ITEM.replace('2300', '2345_99'), COLLECTION, `thing=${THING}/README.md`, `thing=${THING}/AGENTS.md`, CREATE, OVERWRITE, CREATE.replace('-1.', '-4294967295.')];
+  for (const name of good) assert.ok(kindOf(THING, name), name);
+  const folder = `thing=${THING}/`;
+  const host = ['catalog.json', 'README.md', 'AGENTS.md'].flatMap((file) => ['', `${folder}year=2026/`, `${folder}year=2026/month=10/`].map((at) => `${at}${file}`));
+  assert.ok(host.every((name) => HOST_FILE.test(name)));
+  assert.ok(good.every((name) => !HOST_FILE.test(name)));
+  const bad = [...host, `${folder}catalog.json`, `${folder}thumbnail.png`, `${folder}readme.md`, `${folder}year=2026/collection.json`, `${folder}year=2026/month=10/day=26/README.md`,
+    ...['data_2360', 'data_2400', 'data_2301', 'data_2300_01', 'data_2300_1', 'data_2300_100', 'data_23', 'DATA_2300'].map((stem) => PARQUET.replace('data_2300', stem)),
+    PARQUET.replace('year=2026', 'year=2019'), PARQUET.replace('year=2026', 'year=2100'), PARQUET.replace('month=10', 'month=13'), PARQUET.replace('month=10', 'month=1'), PARQUET.replace('day=26', 'day=32'), PARQUET.replace('day=26', 'day=00'),
+    `${PARQUET}.tmp`, PARQUET.replace('.parquet', '.csv'), `x/${PARQUET}`, `${PARQUET}\n`, CREATE.replace('/create/', '/delete/'), CREATE.replace('-1.', '-0.'), CREATE.replace('-1.', '.'), CREATE.replace('_probe', 'probe'), '',
+    // The dot is a dot, and only two guides have a name.
+    `${folder}collectionXjson`, `${folder}READMEXmd`, `${folder}AGENTSXmd`, `${folder}X.md`, `${folder}.md`, PARQUET.replace('.parquet', 'Xparquet'), ITEM.replace('.json', 'Xjson'),
+    CREATE.replace('.json', 'Xjson'), OVERWRITE.replace('.json', 'Xjson'), CREATE.replace('-1.', '-12345678901.')];
+  for (const name of bad) assert.equal(kindOf(THING, name), undefined, name);
+  const source = await start();
+  for (const name of host) await refused(source, name, {}, 403, 'AccessDenied');
+  assert.equal(source.got.length, 0);
+});
+
+test('the names of the files are those of stac-opensensor', async () => {
+  const { canonical } = await loadScripts((await loadSpec()).folder);
+  const spec = new RegExp(`^${canonical.FILE_NAME}$`);
+  const two = (n: number) => String(n).padStart(2, '0');
+  for (let hour = 0; hour < 26; hour += 1) {
+    for (let minute = 0; minute < 100; minute += 1) {
+      const stem = `data_${two(hour)}${two(minute)}`;
+      assert.equal(Boolean(kindOf(THING, PARQUET.replace('data_2300', stem))), spec.test(stem), stem);
+    }
+  }
+  for (let number = 0; number < 100; number += 1) {
+    const stem = `data_2300_${two(number)}`;
+    assert.equal(Boolean(kindOf(THING, ITEM.replace('data_2300', stem))), spec.test(stem), stem);
+  }
+});
+
+test('a key ends when its line is gone or has another version, and a key that was never given does not work', async () => {
+  const source = await start();
+  const old = await secretOf(MASTER, THING, VERSION);
+  source.outside.hosted[THING] = VERSION + 1;
+  await refused(source, CREATE, { secret: old }, 403, 'SignatureDoesNotMatch');
+  assert.equal((await source.send(CREATE, { secret: await secretOf(MASTER, THING, VERSION + 1) })).status, 200);
+  delete source.outside.hosted[THING];
+  await refused(source, CREATE, { secret: old }, 403, 'InvalidAccessKeyId');
+  for (const key of ['constructor', '__proto__', 'toString', 'AKIAIOSFODNN7EXAMPLE', THING.toUpperCase()]) await refused(source, CREATE, { key, secret: 'x'.repeat(43) }, 403, 'InvalidAccessKeyId');
+  for (const version of [0, -1, 1.5, Number.NaN, '1']) assert.equal(versionOf({ [THING]: version as number }, THING), undefined);
+  assert.equal(new Set([secretOf(MASTER, THING, 1), secretOf(MASTER, THING, 2), secretOf(MASTER, OTHER, 1), secretOf(`${MASTER}x`, THING, 1)].map(String)).size, 1);
+  assert.equal(new Set(await Promise.all([secretOf(MASTER, THING, 1), secretOf(MASTER, THING, 2), secretOf(MASTER, OTHER, 1), secretOf(`${MASTER}x`, THING, 1)])).size, 4);
+  assert.equal(await secretOf(`${MASTER}\n`, THING, VERSION), old);
+  assert.match(old, /^[A-Za-z0-9_-]{43}$/);
+  // The text a key is made from never changes, since each board has its key already. Made with node:crypto from the same text.
+  assert.equal(old, 'JxzwEorfNdkSTvbF2L7l6frsKs3mleEm1MCR4MxuHyo');
+  for (const [thing, version] of [[THING.toUpperCase(), 1], [`${THING}\n`, 1], [THING.slice(1), 1], [`x${THING}`, 1], [THING.replaceAll('-', ''), 1], ['', 1], [THING, 0], [THING, -1], [THING, 1.5], [THING, Number.NaN], [THING, 2 ** 53]] as [string, number][]) {
+    await assert.rejects(secretOf(MASTER, thing, version), /no key/);
+  }
+  const long = 'abcdefghijklmnopqrstuvwxyz0123456789'.repeat(8);
+  for (const bad of [undefined, '', long.slice(0, 42), long.slice(0, 257), `${long.slice(0, 50)} ${long.slice(0, 50)}`, 'a'.repeat(43), `${long.slice(0, 50)}\u00e9`]) assert.throws(() => masterOf(bad), /master secret/);
+  assert.throws(() => masterOf(long.slice(0, 15).repeat(3)), /master secret/);
+  for (const good of [long.slice(0, 16).repeat(3), long.slice(0, 43), long.slice(0, 256), ` ${long.slice(0, 43)}\n`]) assert.equal(masterOf(good), good.trim());
+});
+
+test('a request that is not signed right is refused before anything else happens', async () => {
+  const source = await start();
+  const good = (await boardPut(CREATE)).headers.get('authorization') ?? '';
+  for (const authorization of [undefined, '', 'Bearer x', `x${good}`, `x ${good}`, good.replace('host;', 'Host;'), good.replace('host;', 'ho_st;'), good.replace('AWS4-HMAC-SHA256', 'AWS4-HMAC-SHA1'), good.replace('/s3/', '/sts/'), good.replace(/Signature=.*/, 'Signature='), `${good}0`]) {
+    await refused(source, CREATE, { late: { authorization } }, 403, 'AccessDenied');
+  }
+  await refused(source, CREATE, { late: { authorization: good.replace(/.$/, (c) => (c === '0' ? '1' : '0')) } }, 403, 'SignatureDoesNotMatch');
+  await refused(source, CREATE, { secret: 'x'.repeat(43) }, 403, 'SignatureDoesNotMatch');
+  await refused(source, CREATE, { region: 'eu-central-1' }, 400, 'AuthorizationHeaderMalformed');
+  // Changed after the signature, or never part of it.
+  await refused(source, CREATE, { url: `https://${HOST}${FOLDER}${encoded(OVERWRITE)}` }, 403, 'SignatureDoesNotMatch');
+  await refused(source, CREATE, { late: { 'content-md5': 'AAAAAAAAAAAAAAAAAAAAAA==' } }, 403, 'SignatureDoesNotMatch');
+  // Signed right, but the headers are not in order or one is there twice.
+  const names = ['content-md5', 'content-type', 'host', 'if-none-match', 'x-amz-content-sha256', 'x-amz-date'];
+  assert.equal((await source.send(CREATE, { names })).status, 200);
+  source.got.length = 0;
+  source.limit.keys.length = 0;
+  await refused(source, CREATE, { names: [...names].reverse() }, 403, 'SignatureDoesNotMatch');
+  await refused(source, CREATE, { names: [...names, 'x-amz-date'] }, 403, 'SignatureDoesNotMatch');
+  await refused(source, CREATE, { late: { 'if-none-match': undefined } }, 403, 'SignatureDoesNotMatch');
+  await refused(source, OVERWRITE, { late: { 'if-none-match': '*' } }, 403, 'SignatureDoesNotMatch');
+  await refused(source, CREATE, { headers: { host: undefined } }, 403, 'SignatureDoesNotMatch');
+  await refused(source, CREATE, { headers: { host: 'other.example.org' } }, 403, 'SignatureDoesNotMatch');
+  assert.deepEqual([source.got.length, source.limit.keys.length], [0, 0]);
+  for (const method of ['GET', 'HEAD', 'POST', 'DELETE']) assert.equal((await source.send(CREATE, { method })).status, 405);
+  assert.equal(source.got.length, 0);
+});
+
+test('a request counts for 15 minutes', async () => {
+  const source = await start();
+  const minutes = (n: number, s = 0) => amzDate(NOW + (n * 60 + s) * 1000);
+  for (const date of [minutes(-15), minutes(15), minutes(0)]) assert.equal((await source.send(OVERWRITE, { date })).status, 200, date);
+  for (const date of [minutes(-15, -1), minutes(15, 1), minutes(-60 * 24), '20261327T090507Z', '20261027T09050Z', '20261027']) await refused(source, OVERWRITE, { date }, 403, 'RequestTimeTooSkewed');
+  // The day of the key must be the one of the date.
+  const authorization = ((await boardPut(OVERWRITE)).headers.get('authorization') ?? '').replace('/20261027/', '/20261026/');
+  await refused(source, OVERWRITE, { late: { authorization } }, 403, 'RequestTimeTooSkewed');
+});
+
+test('each finished file and the create probe need If-None-Match, and the other files go without', async () => {
+  const source = await start();
+  for (const name of [PARQUET, ITEM, CREATE]) for (const value of [undefined, '"x"']) await refused(source, name, { headers: { 'if-none-match': value } }, 400, 'InvalidRequest');
+  for (const name of [COLLECTION, `thing=${THING}/README.md`, OVERWRITE]) await refused(source, name, { headers: { 'if-none-match': '*' } }, 400, 'InvalidRequest');
+  assert.equal(source.got.length, 0);
+});
+
+test('the body must be the one that was signed, whole and not too large', async () => {
+  const source = await start();
+  await refused(source, CREATE, { body: '{"a":1}', sent: '{"a":2}' }, 400, 'XAmzContentSHA256Mismatch');
+  await refused(source, CREATE, { headers: { 'x-amz-content-sha256': 'UNSIGNED-PAYLOAD' } }, 400, 'InvalidRequest');
+  await refused(source, CREATE, { headers: { 'x-amz-content-sha256': 'STREAMING-AWS4-HMAC-SHA256-PAYLOAD' } }, 400, 'InvalidRequest');
+  await refused(source, CREATE, { late: { 'content-length': undefined } }, 411, 'MissingContentLength');
+  for (const length of ['5', '0x10', '-1', '1e2']) assert.notEqual((await source.send(CREATE, { body: '{"a":1}', late: { 'content-length': length } })).status, 200, length);
+  await refused(source, CREATE, { body: '{"a":1}', late: { 'content-length': '6' } }, 408, 'RequestTimeout');
+  await refused(source, CREATE, { body: '{"a":1}', late: { 'content-length': '8' } }, 408, 'RequestTimeout');
+  await refused(source, CREATE, { body: '' }, 400, 'InvalidRequest');
+  const limits: [string, number][] = [[PARQUET, 256 * 1024], [ITEM, 40 * 1024], [COLLECTION, 96 * 1024], [`thing=${THING}/README.md`, 24 * 1024], [`thing=${THING}/AGENTS.md`, 24 * 1024], [CREATE, 256], [OVERWRITE, 256]];
+  for (const [name, bytes] of limits) await refused(source, name, { body: Buffer.alloc(bytes + 1, 0x20) }, 413, 'EntityTooLarge');
+  assert.equal(source.got.length, 0);
+  assert.equal((await source.send(`thing=${THING}/README.md`, { body: Buffer.alloc(24 * 1024, 0x20) })).status, 200);
+  assert.equal((await source.send(PARQUET, { body: Buffer.alloc(256 * 1024, 0x20) })).status, 200);
+});
+
+test('the largest file that a board can write goes in', async () => {
+  const source = await start();
+  // From the firmware at b750dc4e. The most columns of a board are 50, and any board may have 128. A File Item of a fixed Thing has one cell.
+  const [columns, most] = [50, 128];
+  // 720 rows in 8 groups, one row each second with nothing compressed. A value has 4 bytes, but 8 in 3 columns and 25 in one. The rest is
+  // the text around each column of a group, the schema and the two texts of the footer, with room to spare.
+  const largest = 720 * ((columns - 4) * 4 + 3 * 8 + 25) + 8 * columns * 180 + 16 * 1024;
+  // The board has 960 bytes for each column of a Collection, in steps of 8 columns.
+  const sizes: [string, number][] = [[PARQUET, largest], [ITEM, most * 256 + 4096 + 11 * 68 + 6], [COLLECTION, 16 * 1024 + 960 * 56], [`thing=${THING}/README.md`, 24 * 1024]];
+  for (const [name, bytes] of sizes) {
+    const text = name === ITEM ? JSON.stringify(item()) : name === COLLECTION ? JSON.stringify(collection(source.env.UPSTREAM)) : '';
+    assert.equal((await source.send(name, { body: Buffer.from(text.padEnd(bytes)) })).status, 200, `${name} ${bytes}`);
+  }
+});
+
+test('a Collection must be of this Thing, with the license, in one place and at the public address', async () => {
+  const source = await start();
+  const platform = source.env.UPSTREAM;
+  const wrong = (more: object, code: string) => refused(source, COLLECTION, { body: JSON.stringify(collection(platform, more)) }, 400, code);
+  for (const license of ['CC-BY-SA-4.0', 'proprietary', 'cc-by-4.0', undefined, ['CC-BY-4.0']]) await wrong({ license }, 'LicenseNotAllowed');
+  for (const more of [{ id: OTHER }, { type: 'Catalog' }, { 'opensensor:mobility': 'other' }, { updated: undefined }, { updated: 'soon' }, { updated: 1 }]) await wrong(more, 'InvalidCollection');
+  await wrong({ 'opensensor:mobility': 'moving' }, 'MovingThing');
+  for (const body of ['', '{', '[]', 'null', '"x"', Buffer.from([0x7b, 0xff, 0x7d]),
+    // One byte that is no UTF-8 in a text, and a byte order mark in front.
+    Buffer.from(JSON.stringify(collection(platform, { note: '\xff' })), 'latin1'), `\ufeff${JSON.stringify(collection(platform))}`].filter((b) => b.length > 0)) await refused(source, COLLECTION, { body }, 400, 'InvalidCollection');
+  const store = { type: 'custom-s3', platform, bucket: 'walkthru-earth' };
+  for (const schemes of [undefined, null, {}, { upload: null }, { upload: { ...store, platform: `https://${HOST}` } }, { upload: { ...store, bucket: 'other' } }, { upload: store, more: { ...store, platform: 'https://x.example' } }]) {
+    await wrong({ 'storage:schemes': schemes }, 'PublicEndpointWrong');
+  }
+  await wrong({ 'partition:glob': `s3://walkthru-earth/opensensor-space/dev/thing=${OTHER}/year=*/month=*/day=*/*.parquet` }, 'PublicEndpointWrong');
+  assert.equal(source.got.length, 0);
+});
+
+test('a Thing that moves is stopped at its first file', async () => {
+  const source = await start();
+  await refused(source, PARQUET, { body: parquet('moving') }, 400, 'MovingThing');
+  await refused(source, PARQUET, { body: Buffer.from(parquet('moving').toString('latin1').replace('"mobility":"moving"', '"mobility" : "moving"').replace(/.\0\0\0PAR1$/s, (end) => `${String.fromCharCode(end.charCodeAt(0) + 2)}\0\0\0PAR1`), 'latin1') }, 400, 'MovingThing');
+  // A footer that fills the whole file.
+  const only = Buffer.from('"mobility":"moving"');
+  await refused(source, PARQUET, { body: Buffer.concat([Buffer.from('PAR1'), only, Buffer.from([only.length, 0, 0, 0]), Buffer.from('PAR1')]) }, 400, 'MovingThing');
+  await refused(source, ITEM, { body: JSON.stringify(item({ properties: { 'opensensor:mobility': 'moving' } })) }, 400, 'MovingThing');
+  for (const body of ['{}', '[]', 'x', JSON.stringify(item({ collection: OTHER })), JSON.stringify(item({ properties: null })), JSON.stringify(item({ properties: {} }))]) await refused(source, ITEM, { body }, 400, 'InvalidItem');
+  assert.equal(source.got.length, 0);
+  // Only the footer counts, and a file that has none must not stop a board.
+  const text = Buffer.from('"mobility":"moving"');
+  for (const [at, body] of [Buffer.concat([text, parquet()]), text, Buffer.from('PAR1'), Buffer.alloc(40, 0xff),
+    Buffer.concat([text, Buffer.alloc(12, 0xff), Buffer.from('PAR1')]), parquet('fixed","note":"moving')].entries()) {
+    assert.equal((await source.send(PARQUET.replace('2300', `2300_1${at}`), { body })).status, 200, String(at));
+  }
+});
+
+test('too many files at once are told to wait, by the Thing that signed', async () => {
+  const source = await start();
+  source.limit.success = false;
+  await refused(source, CREATE, {}, 429, 'SlowDown');
+  await refused(source, CREATE, { secret: 'x'.repeat(43) }, 403, 'SignatureDoesNotMatch');
+  assert.deepEqual([source.limit.keys, source.got.length], [[THING], 0]);
+});
+
+const planned = (status: number, body = '<Error><Code>AccessDenied</Code><Message>canary-of-source</Message></Error>', headers = {}) => () => ({ status, body, headers });
+
+test('a fault of source.coop is 503, and never an answer that stops a board', async () => {
+  const source = await start();
+  assert.equal((await source.send(OVERWRITE)).status, 200);
+  for (const status of [301, 307, 400, 401, 403, 404, 409, 411, 500, 501, 502, 503]) {
+    // A refused session gets one more try, so both answers are the planned one.
+    source.state.fail = [planned(status, undefined, { location: 'http://127.0.0.1:9/' }), planned(status)];
+    source.outside.memory.notBefore = undefined;
+    log.length = 0;
+    await refused(source, OVERWRITE, {}, 503, 'ServiceUnavailable');
+    assert.deepEqual(log, [`source.coop answered ${status}`]);
+    source.state.fail = [];
+  }
+  source.outside.memory.notBefore = undefined;
+  source.state.fail = [planned(412)];
+  await refused(source, OVERWRITE, {}, 503, 'ServiceUnavailable');
+  source.state.fail = [planned(429)];
+  await refused(source, OVERWRITE, {}, 429, 'SlowDown');
+  source.state.fail = [() => ({ status: 0, hang: true })];
+  await refused(source, OVERWRITE, {}, 503, 'ServiceUnavailable');
+  assert.equal((await source.send(OVERWRITE)).status, 200);
+  const away = { ...source.env, UPSTREAM: 'http://127.0.0.1:9' };
+  away.SETTINGS_CHECK = await checkOf(MASTER, away);
+  assert.equal((await handle(await boardPut(OVERWRITE), away, { ...source.outside, memory: {} })).status, 503);
+});
+
+test('a setting that is missing or wrong is 503 for each request, also for one that is not signed', async () => {
+  const source = await start();
+  const wrong: Record<string, unknown> = {
+    HOSTNAME: 'other.example.org', UPSTREAM: 'https://other.example.org', BUCKET: 'other-bucket', PREFIX: 'opensensor-space/prod', REGION: 'eu-central-1',
+    SETTINGS_CHECK: '0123456789abcdef', MASTER_SECRET: `${MASTER}x`,
+  };
+  for (const name of ['MASTER_SECRET', 'SOURCE_KEY', 'UPSTREAM', 'BUCKET', 'PREFIX', 'REGION', 'ROLE_ARN', 'HOSTNAME', 'SETTINGS_CHECK', 'LIMITER']) {
+    for (const value of [undefined, ...(name === 'LIMITER' ? [] : ['']), ...(wrong[name] ? [wrong[name]] : [])]) {
+      for (const change of [{}, { secret: 'x'.repeat(43) }, { late: { authorization: undefined } }, { method: 'GET' }]) {
+        log.length = 0;
+        const answer = await handle(await boardPut(OVERWRITE, change), { ...source.env, [name]: value as never }, source.outside);
+        assert.deepEqual(await codeOf(answer), [503, 'ServiceUnavailable'], `${name} ${value}`);
+        assert.deepEqual(log, ['a setting is missing or wrong']);
+      }
+    }
+  }
+  // Both at once, so that nothing fits and nothing is there to compare.
+  assert.deepEqual(await codeOf(await handle(await boardPut(OVERWRITE, { method: 'GET' }), { ...source.env, MASTER_SECRET: '', SETTINGS_CHECK: '' }, source.outside)), [503, 'ServiceUnavailable']);
+  // The text of the check value never changes, or each board would get 503. Made with node:crypto from the same text.
+  assert.equal(await checkOf(MASTER, { HOSTNAME: HOST, UPSTREAM: 'https://data.source.coop', BUCKET: 'walkthru-earth', PREFIX: 'opensensor-space/dev', REGION: 'us-west-2' }), '93ba398b81c5af29');
+  // Another name in front of the same Worker is a wrong setting too. A line break at the end of the master secret is not.
+  const url = `https://other.example.org${FOLDER}${encoded(CREATE)}`;
+  await refused(source, CREATE, { url }, 503, 'ServiceUnavailable');
+  assert.equal(source.got.length, 0);
+  assert.equal((await handle(await boardPut(OVERWRITE), { ...source.env, MASTER_SECRET: `${MASTER}\n`, SOURCE_KEY: `${SOURCE_KEY}\n` }, source.outside)).status, 200);
+});
+
+test('a key of source.coop that no longer works is 503, and nothing is kept of it', async () => {
+  const source = await start();
+  const bad = [
+    { status: 400, body: '<ErrorResponse><Error><Code>InvalidIdentityToken</Code></Error></ErrorResponse>' }, { status: 403, body: '' }, { status: 500, body: 'x' }, { status: 200, body: '' },
+    { status: 200, body: '<Credentials><AccessKeyId>a</AccessKeyId></Credentials>' },
+    { status: 200, body: '<AccessKeyId>a</AccessKeyId><SecretAccessKey>b</SecretAccessKey><SessionToken>c</SessionToken><Expiration>never</Expiration>' },
+    { status: 200, body: `<AccessKeyId>a</AccessKeyId><SecretAccessKey>b</SecretAccessKey><SessionToken>c</SessionToken><Expiration>${new Date(NOW + 60_000).toISOString()}</Expiration>` },
+  ];
+  const until = new Date(NOW + 60 * 60_000).toISOString();
+  // A good text with another status, and values that would not be plain text.
+  bad.push({ status: 500, body: source.credentials('a', 'b', until) }, { status: 201, body: source.credentials('a', 'b', until) }, { status: 200, body: source.credentials('a', 'b&amp;c', until) },
+    { status: 200, body: source.credentials('a<b', 'c', until) }, { status: 200, body: source.credentials('a b', 'c', until) }, { status: 200, body: source.credentials('a', 'c'.repeat(4097), until) });
+  for (const answer of bad) {
+    source.state.sts = [answer];
+    source.outside.memory.notBefore = undefined;
+    await refused(source, OVERWRITE, {}, 503, 'ServiceUnavailable');
+    assert.equal(source.outside.memory.session, undefined);
+  }
+  assert.equal(source.uploads().length, 0);
+  source.outside.memory.notBefore = undefined;
+  assert.equal((await source.send(OVERWRITE)).status, 200);
+  const { body, headers } = source.got.findLast(({ path }) => path === '/.sts') ?? assert.fail();
+  assert.equal(headers['content-type'], 'application/x-www-form-urlencoded');
+  assert.deepEqual(Object.fromEntries(new URLSearchParams(body.toString())), {
+    Action: 'AssumeRoleWithWebIdentity', Version: '2011-06-15', DurationSeconds: '3600', RoleArn: source.env.ROLE_ARN, RoleSessionName: 'opensensor-gateway', WebIdentityToken: SOURCE_KEY,
+  });
+});
+
+test('no redirect of source.coop is followed, so its key and a file go to no other host', async () => {
+  const source = await start();
+  let visits = 0;
+  const other = createServer((_, response) => { visits += 1; response.end(source.credentials('a', 'b', new Date(NOW + 60 * 60_000).toISOString())); });
+  await new Promise<void>((ready) => { other.listen(0, '127.0.0.1', ready); });
+  const location = `http://127.0.0.1:${(other.address() as { port: number }).port}/`;
+  for (const status of [301, 302, 303, 307, 308]) {
+    source.state.sts = [{ status, body: '', headers: { location } }];
+    source.outside.memory.notBefore = undefined;
+    await refused(source, OVERWRITE, {}, 503, 'ServiceUnavailable');
+  }
+  source.outside.memory.notBefore = undefined;
+  assert.equal((await source.send(OVERWRITE)).status, 200);
+  for (const status of [301, 302, 303, 307, 308]) {
+    source.state.fail = [planned(status, '', { location })];
+    await refused(source, OVERWRITE, {}, 503, 'ServiceUnavailable');
+  }
+  assert.equal(visits, 0);
+  other.closeAllConnections();
+  await new Promise((done) => { other.close(done); });
+});
+
+test('one time limit of 25 seconds covers the sign in and the upload', async (t) => {
+  const source = await start();
+  const asked: number[] = [];
+  let late = new AbortController();
+  t.mock.method(AbortSignal, 'timeout', (ms: number) => { asked.push(ms); return late.signal; });
+  assert.equal((await source.send(OVERWRITE)).status, 200);
+  assert.deepEqual(asked, [25_000]);
+  // Each call ends with that signal. A fetch that never answers stands for a store that hangs.
+  for (const memory of [{}, source.outside.memory]) {
+    let started = () => {};
+    const waiting = new Promise<void>((done) => { started = done; });
+    late = new AbortController();
+    const fetcher = ((_: string, init: RequestInit) => new Promise((_done, fail) => { init.signal?.addEventListener('abort', () => fail(new Error('late'))); started(); })) as typeof fetch;
+    const answer = handle(await boardPut(OVERWRITE), source.env, { ...source.outside, fetcher, memory });
+    await waiting;
+    late.abort();
+    assert.equal((await answer).status, 503);
+  }
+});
+
+test('a fault of one file never costs the others their session', async () => {
+  const source = await start();
+  await source.send(OVERWRITE);
+  for (const status of [400, 404, 409, 411, 412, 429, 500, 503]) {
+    for (let n = 0; n < 5; n += 1) {
+      source.state.fail = [planned(status)];
+      await source.send(OVERWRITE);
+    }
+  }
+  // A Content-MD5 of the board, right or wrong, is not handed on.
+  assert.equal((await source.send(OVERWRITE, { headers: { 'content-md5': 'AAAAAAAAAAAAAAAAAAAAAA==' } })).status, 200);
+  assert.ok(source.handed.every(({ headers }) => !headers.has('content-md5')));
+  assert.deepEqual([source.state.sessions, source.uploads().length], [1, 42]);
+});
+
+test('a refused session is given up, and the next sign in waits', async () => {
+  const source = await start();
+  const { memory } = source.outside;
+  for (const status of [401, 403]) {
+    memory.notBefore = undefined;
+    await source.send(OVERWRITE);
+    const before = source.state.sessions;
+    source.state.fail = [planned(status), planned(status)];
+    await refused(source, OVERWRITE, {}, 503, 'ServiceUnavailable');
+    assert.deepEqual([source.state.sessions - before, memory.session], [1, undefined]);
+    // Nobody signs in for ten seconds, whatever comes.
+    const calls = source.got.length;
+    for (let n = 0; n < 5; n += 1) await refused(source, OVERWRITE, {}, 503, 'ServiceUnavailable');
+    source.clock.now += PAUSE_MS - 1;
+    await refused(source, OVERWRITE, {}, 503, 'ServiceUnavailable');
+    assert.equal(source.got.length, calls);
+    source.clock.now += 1;
+    assert.equal((await source.send(OVERWRITE)).status, 200);
+  }
+  // A sign in that fails waits the same way.
+  memory.session = undefined;
+  source.state.sts = [{ status: 403, body: '' }];
+  const calls = source.got.length;
+  for (let n = 0; n < 5; n += 1) await refused(source, OVERWRITE, {}, 503, 'ServiceUnavailable');
+  assert.equal(source.got.length, calls + 1);
+  // The same when the session was refused first. Nothing of it stays.
+  source.clock.now += PAUSE_MS;
+  await source.send(OVERWRITE);
+  source.state.fail = [planned(403)];
+  source.state.sts = [{ status: 403, body: '' }];
+  await refused(source, OVERWRITE, {}, 503, 'ServiceUnavailable');
+  assert.equal(memory.session, undefined);
+  // A refused session that another request has replaced already needs no sign in at all.
+  source.clock.now += PAUSE_MS;
+  await source.send(OVERWRITE);
+  const good = memory.session;
+  const sessions = source.state.sessions;
+  memory.session = { id: 'old', secret: 'old', token: 'old', until: NOW + 60 * 60_000 };
+  source.state.fail = [() => { memory.session = good; return { status: 403 }; }];
+  assert.equal((await source.send(OVERWRITE)).status, 200);
+  assert.deepEqual([source.state.sessions, memory.session], [sessions, good]);
+  // A refused session never throws a newer good one away.
+  memory.session = undefined;
+  source.state.fail = [() => { memory.session = good; return { status: 403 }; }];
+  await refused(source, OVERWRITE, {}, 503, 'ServiceUnavailable');
+  assert.equal(memory.session, good);
+});
+
+test('30 uploads at once with an ended session make one sign in', async () => {
+  const source = await start();
+  await source.send(OVERWRITE);
+  source.state.valid.clear();
+  // The sign in ends only when all 30 were refused, almost ten seconds later. So each of them has to decide by itself.
+  const { fetcher } = source.outside;
+  let refusals = 0;
+  let allRefused = () => {};
+  const waiting = new Promise<void>((done) => { allRefused = done; });
+  source.outside.fetcher = (async (url: string, init: RequestInit) => {
+    if (url.endsWith('/.sts')) {
+      source.clock.now += PAUSE_MS - 1;
+      await waiting;
+      return fetcher(url, init);
+    }
+    const answer = await fetcher(url, init);
+    if (answer.status === 403) refusals += 1;
+    if (refusals === 30) setTimeout(allRefused, 20);
+    return answer;
+  }) as typeof fetch;
+  const answers = await Promise.all(Array.from({ length: 30 }, () => source.send(OVERWRITE)));
+  assert.equal(source.state.sessions, 2);
+  assert.deepEqual([200, 503].map((status) => answers.filter((answer) => answer.status === status).length), [1, 29]);
+  assert.equal((await source.send(OVERWRITE)).status, 200);
+  assert.equal(source.state.sessions, 2);
+});
+
+test('a new session that is refused at once is not asked for again with the next file', async () => {
+  const source = await start();
+  source.state.fail = [planned(403)];
+  await refused(source, OVERWRITE, {}, 503, 'ServiceUnavailable');
+  await refused(source, OVERWRITE, {}, 503, 'ServiceUnavailable');
+  assert.deepEqual([source.state.sessions, source.uploads().length], [1, 1]);
+  source.clock.now += PAUSE_MS;
+  assert.equal((await source.send(OVERWRITE)).status, 200);
+});
+
+test('the Worker that is deployed keeps its session for the next file', async () => {
+  const source = await start();
+  source.state.minutes = (Date.now() - NOW) / 60_000 + 60;
+  OUTSIDE.hosted[THING] = VERSION;
+  try {
+    for (let n = 0; n < 2; n += 1) assert.equal((await worker.fetch(await boardPut(OVERWRITE, { date: amzDate(Date.now()) }), source.env)).status, 200);
+  } finally {
+    delete OUTSIDE.hosted[THING];
+    delete OUTSIDE.memory.session;
+  }
+  assert.deepEqual([source.state.sessions, source.uploads().length], [1, 2]);
+});
+
+test('no file is more than one day ahead, and no Collection more than the end of such a file', async () => {
+  const source = await start();
+  // NOW is the 27th at 09:05.
+  const at = (day: string) => PARQUET.replace('month=10/day=26', day);
+  assert.equal((await source.send(at('month=10/day=28'), { body: parquet() })).status, 200);
+  for (const day of ['month=10/day=29', 'month=11/day=01']) {
+    await refused(source, at(day), { body: parquet() }, 400, 'DateInFuture');
+    await refused(source, at(day).replace('parquet', 'json'), { body: JSON.stringify(item()) }, 400, 'DateInFuture');
+  }
+  await refused(source, PARQUET.replace('2026', '2099'), { body: parquet() }, 400, 'DateInFuture');
+  const body = (ms: number) => JSON.stringify(collection(source.env.UPSTREAM, { updated: new Date(NOW + ms).toISOString() }));
+  assert.equal((await source.send(COLLECTION, { body: body(2 * DAY_MS) })).status, 200);
+  await refused(source, COLLECTION, { body: body(2 * DAY_MS + 1) }, 400, 'DateInFuture');
+  // The first and the last moment of a day. A board whose last file goes in gets its Collection in too, whose time is the end of that file.
+  source.state.minutes = 3 * 24 * 60;
+  for (const now of [Date.UTC(2026, 9, 27), Date.UTC(2026, 9, 28) - 1]) {
+    source.clock.now = now;
+    source.outside.memory.session = undefined;
+    const date = amzDate(now);
+    const last = at('month=10/day=28').replace('2300', '2345');
+    assert.ok([200, 412].includes((await source.send(last, { body: parquet(), date })).status));
+    assert.ok([200, 412].includes((await source.send(last.replace('parquet', 'json'), { body: JSON.stringify(item()), date })).status));
+    assert.equal((await source.send(COLLECTION, { body: JSON.stringify(collection(source.env.UPSTREAM, { updated: '2026-10-29T00:00:00Z' })), date })).status, 200);
+    await refused(source, at('month=10/day=29'), { body: parquet(), date }, 400, 'DateInFuture');
+  }
+});
+
+test('the Worker that is deployed uses the real list, the real clock and the real fetch', async () => {
+  assert.deepEqual({ ...OUTSIDE, memory: undefined }, { fetcher: fetch, clock: Date.now, hosted: JSON.parse(readFileSync(new URL('../hosted.json', import.meta.url), 'utf8')), memory: undefined });
+  const source = await start();
+  // A Thing of the tests is not in the list, and nothing goes out for it.
+  assert.deepEqual(await codeOf(await worker.fetch(await boardPut(OVERWRITE, { date: amzDate(Date.now()) }), source.env)), [403, 'InvalidAccessKeyId']);
+  assert.equal(source.got.length, 0);
+});
+
+test('the parts of the Authorization text have limits', async () => {
+  const source = await start();
+  const secret = 'x'.repeat(43);
+  for (const [key, code] of [['ab', 'AccessDenied'], ['abc', 'InvalidAccessKeyId'], ['a'.repeat(128), 'InvalidAccessKeyId'], ['a'.repeat(129), 'AccessDenied'], ['a b', 'AccessDenied'], ['a,b', 'AccessDenied']]) await refused(source, CREATE, { key, secret }, 403, code);
+  const names = (length: number) => ['a'.repeat(length)];
+  await refused(source, CREATE, { key: 'abc', secret, names: names(512) }, 403, 'InvalidAccessKeyId');
+  await refused(source, CREATE, { key: 'abc', secret, names: names(513) }, 403, 'AccessDenied');
+  await refused(source, CREATE, { key: 'abc', secret, names: names(0) }, 403, 'AccessDenied');
+});
+
+test('no answer is kept in a cache, and none can be read as a page', async () => {
+  const source = await start();
+  const answers = [await source.send(CREATE), await source.send(CREATE), await source.send(CREATE, { late: { authorization: undefined } }), await source.send(CREATE, { method: 'GET' })];
+  assert.deepEqual(answers.map(({ status }) => status), [200, 412, 403, 405]);
+  for (const { headers } of answers) assert.equal(headers.get('cache-control'), 'no-store');
+  for (const { headers } of answers.slice(1)) assert.deepEqual([headers.get('x-content-type-options'), headers.get('content-type')], ['nosniff', 'application/xml']);
+});
+
+test('an error text with a key in it reaches neither the answer nor the log', async () => {
+  const source = await start();
+  await source.send(CREATE);
+  log.length = 0;
+  const fetcher = (async (url: string, init: RequestInit) => { throw new Error(`canary ${url} ${SOURCE_KEY} ${MASTER} ${JSON.stringify(init.headers)}`); }) as typeof fetch;
+  for (const memory of [{}, source.outside.memory]) {
+    const answer = await handle(await boardPut(OVERWRITE), source.env, { ...source.outside, fetcher, memory });
+    assert.equal(await answer.text(), '<?xml version="1.0" encoding="UTF-8"?>\n<Error><Code>ServiceUnavailable</Code><Message>Try again later</Message></Error>');
+    assert.ok(!JSON.stringify([...answer.headers]).includes('canary'));
+  }
+  assert.deepEqual(log, ['gateway failed', 'gateway failed']);
+});
+
+test('a session is used until shortly before its end, and a refused one is replaced once', async () => {
+  const source = await start();
+  await source.send(OVERWRITE);
+  source.clock.now = NOW + 54 * 60_000;
+  await source.send(OVERWRITE, { date: amzDate(source.clock.now) });
+  assert.equal(source.state.sessions, 1);
+  source.clock.now = NOW + 56 * 60_000;
+  source.state.minutes = 120;
+  await source.send(OVERWRITE, { date: amzDate(source.clock.now) });
+  assert.equal(source.state.sessions, 2);
+  source.state.valid.clear();
+  const answer = await source.send(PARQUET, { body: parquet(), date: amzDate(source.clock.now) });
+  assert.deepEqual([answer.status, source.state.sessions, source.uploads().length], [200, 3, 5]);
+});
+
+test('no key, no token and no text of source.coop is in an answer or in the log', async () => {
+  const source = await start();
+  const key = await secretOf(MASTER, THING, VERSION);
+  const answers: string[] = [];
+  const keep = async (answer: Response) => { answers.push(`${answer.status} ${JSON.stringify([...answer.headers])} ${await answer.text()}`); };
+  await keep(await source.send(PARQUET, { body: parquet() }));
+  await keep(await source.send(PARQUET, { body: parquet() }));
+  for (const status of [200, 412, 400, 403, 500]) {
+    source.state.fail = [planned(status, undefined, { etag: '"canary-of-source"', 'x-more': 'canary-of-source' }), planned(status)];
+    await keep(await source.send(CREATE, { body: 'canary-of-body' }));
+  }
+  source.state.sts = [{ status: 400, body: 'canary-of-source' }];
+  source.outside.memory.session = undefined;
+  await keep(await source.send(CREATE));
+  source.outside.memory.notBefore = undefined;
+  source.state.sts = [{ status: 200, body: 'canary-of-source' }];
+  await keep(await source.send(CREATE));
+  await keep(await source.send(CREATE, { sent: 'canary-of-body' }));
+  assert.ok(answers.length >= 9 && log.length > 0);
+  assert.ok(log.every((line) => /^(gateway failed|a setting is missing or wrong|source\.coop answered \d{3})$/.test(line)));
+  const seen = `${answers.join('\n')}\n${log.join('\n')}`;
+  for (const secret of ['canary', key, SOURCE_KEY, MASTER, THING, 'STSPRXY']) assert.ok(!seen.includes(secret), secret);
+  // The key of source.coop goes only into the body of the sign in, and the key of the board nowhere.
+  assert.ok(source.got.every(({ path, headers }) => !JSON.stringify([path, headers]).includes(SOURCE_KEY)));
+  assert.ok(source.got.every(({ path, headers, body }) => !`${path}${JSON.stringify(headers)}${body}`.includes(key)));
+});
+
+test('the Worker can only write one file, runs no package and is apart from the one with the key of GitHub', () => {
+  const read = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
+  const code = ['index', 'files', 'keys', 'outside', 'sigv4', 'source'].map((name) => read(`src/${name}.ts`)).join('\n');
+  assert.deepEqual([...new Set([...code.matchAll(/method: '([A-Z]+)'/g)].map((m) => m[1]))].sort(), ['POST', 'PUT']);
+  assert.equal(code.match(/await fetcher\(/g)?.length, 2);
+  assert.ok([...code.matchAll(/from '([^']+)'/g)].every(([, from]) => from.startsWith('./') || from === '../hosted.json'));
+  assert.equal(JSON.parse(read('package.json')).dependencies, undefined);
+  const settings = read('wrangler.toml');
+  assert.doesNotMatch(settings, /GITHUB|GUEST|^MASTER_SECRET|^SOURCE_KEY/m);
+  assert.match(settings, /\[observability\]\nenabled = false/);
+});
