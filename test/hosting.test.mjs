@@ -125,6 +125,8 @@ test('the command shows neither the key nor the master secret', () => {
   assert.match(key, /^[A-Za-z0-9_-]{43}$/);
   assert.ok(!`${stdout}${stderr}`.includes(key) && !`${stdout}${stderr}`.includes(MASTER));
   assert.match(stdout, new RegExp(`up\\.s3\\.key_id=${A}\n`));
+  assert.match(stdout, /up\.source_url is the page of the owner about the Thing when there is one/);
+  assert.match(stdout, /up\.create_only stays on auto/);
   assert.ok(readHosted(join(copy, 'gateway/hosted.json'))[A]);
 });
 

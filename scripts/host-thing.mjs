@@ -74,6 +74,8 @@ if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.me
     say('Settings for the board');
     for (const [name, value] of boardSettings(id, settings)) say(`  ${name}=${value}`);
     say('  up.s3.secret is the text in the key file');
+    say('  up.source_url is the page of the owner about the Thing when there is one, and the line above when there is none');
+    say('  up.create_only stays on auto, since the gateway needs the header If-None-Match that it sends');
     say(`The address to register after the first upload, ${folderOf(id, settings)}collection.json`);
   } catch (e) {
     complain(e.message);
