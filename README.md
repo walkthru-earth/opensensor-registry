@@ -1,12 +1,13 @@
 # OpenSensor registry
 
 An [OpenSensor](https://github.com/walkthru-earth/opensensor-space-firmware)
-Thing is a sensor board that uploads its data to an object store its owner picks.
+Thing is a sensor board that uploads its data to an object store. An owner uses a store of their own, or gets a place in a
+[shared one](docs/hosting.md).
 This registry makes the Things of different owners discoverable as one network.
 Each owner adds one small file that points at their Thing, and the registry
 checks it and builds one STAC Catalog that links them all.
 
-The data stays in the store of its owner. Nothing is copied here.
+The data stays in that store. Nothing is copied into this repository.
 
 | What | Where |
 | --- | --- |
@@ -15,7 +16,7 @@ The data stays in the store of its owner. Nothing is copied here.
 | The Catalog for programs | <https://registry.opensensor.space/catalog.json> |
 | Every registered Thing with its place, dates and errors | <https://registry.opensensor.space/index.json> |
 | The entries | [things/](things) |
-| The data | In the store of each owner. The Collection of a Thing leads to it |
+| The data | In the store of each Thing. The Collection of the Thing leads to it |
 
 ## How the parts fit together
 
@@ -217,7 +218,7 @@ Corrections are welcome.
 | --- | --- | --- |
 | GitHub | The repository, Actions and Pages. Also the pinned checkouts of stac-opensensor and opensensor-validator | The entries are plain files in git. `npm run build` makes the site on any computer, and any web server can host the folder. The store sign in would need another way, such as a key |
 | npm registry | The packages of the scripts. Each run installs them with `npm ci` from the lock file | Runs stop until the packages come from somewhere else. The lock files name each one by hash |
-| Object stores | The data and the Collections. Each owner picks theirs. [Source Cooperative](https://source.coop) hosts the shared place that Walkthru.Earth runs | The Things in that store become `unreachable` and the others stay. For the shared place, move the files, change the repository variables and the `collection` address of its entries. Another store also needs its own sign in step in `daily.yml` |
+| Object stores | The data and the Collections. Each owner picks their own store or asks for a place in the shared one. [Source Cooperative](https://source.coop) hosts the shared place that Walkthru.Earth runs | The Things in that store become `unreachable` and the others stay. For the shared place, move the files, change the repository variables and the `collection` address of its entries. Another store also needs its own sign in step in `daily.yml` |
 | One Cloudflare Worker, free tier | Only the GitHub sign in of the form in `admin/` | Nobody can sign in to the form. The form without an account and a pull request by hand still work, and so does the daily job |
 | One more Cloudflare Worker with Turnstile, free tier | The page that sends a Thing without a GitHub account, [docs/guest.md](docs/guest.md) | Nobody can send a Thing without an account. Listed Things stay, and everything else works |
 | A third Cloudflare Worker, free tier | The uploads of Things that have no store of their own, [docs/hosting.md](docs/hosting.md) | Hosted boards keep their files on the card and wait. What is uploaded stays readable, and owners with their own store notice nothing. The Worker speaks S3, so it can run elsewhere, best with the same host name |
