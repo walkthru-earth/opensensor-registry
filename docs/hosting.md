@@ -308,9 +308,9 @@ first upload on, and step 11 takes them down again. `<host>` is `HOSTNAME`, and 
 - [ ] 7. **A session that ends.** A session at source.coop lasts an hour. Leave the board on for three hours. Each file of 15 minutes arrives, and the app shows no fault that stays. Then run
   `source-coop service-account edit walkthru-earth--opensensor-gateway --disable`, wait for the next file, and the app shows a 503 and no stop. After `--enable` all waiting files arrive.
   The pause of a board doubles with each 503, up to an hour. So wait that long, or use retry in the app.
-- [ ] 8. **The answer to an ended session.** The Worker expects 401 or 403, and takes a 400 as a fault of one file. Run `source-coop auth login`, then
-  `source-coop creds | grep -o '"Expiration[^,}]*'`, which shows when your own session ends, and `eval "$(source-coop creds --format env)"` in the same terminal. After that time run this there. It prints 403 and writes nothing. When it prints 400, do not go on.
-  `isRefused` in `gateway/src/source.ts` needs that case first.
+- [ ] 8. **The answer to an ended session.** The Worker takes 401, 403 and a 400 with the code `ExpiredToken` as an ended session, and any other 400 as a fault of one file. Run `source-coop auth login`, then
+  `source-coop creds | grep -o '"Expiration[^,}]*'`, which shows when your own session ends, and `eval "$(source-coop creds --format env)"` in the same terminal. After that time run this there. It prints 401, 403, or 400 with `<Code>ExpiredToken`,
+  and writes nothing. When it prints another code with a 400, do not go on. `gateway/src/source.ts` needs that case first.
 
   ```sh
   aws s3api put-object --endpoint-url https://data.source.coop --region us-west-2 --bucket walkthru-earth --body probe.json --debug \

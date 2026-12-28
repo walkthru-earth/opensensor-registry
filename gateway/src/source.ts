@@ -13,6 +13,8 @@ const MARGIN_MS = 5 * 60_000;
 // A board waits 30 seconds for its answer.
 const TOTAL_MS = 25_000;
 const PAUSE_MS = 10_000;
+// The part of an error answer that is read for its code. S3 writes the code near the start.
+const CODE_BYTES = 4096;
 
 const field = (xml: string, name: string) => {
   const value = new RegExp(`<${name}>([\\x21-\\x7e]{1,4096})</${name}>`).exec(xml)?.[1];
@@ -36,6 +38,28 @@ const signIn = async (env: SourceEnv, fetcher: typeof fetch, now: number, signal
   return { id: field(xml, 'AccessKeyId'), secret: field(xml, 'SecretAccessKey'), token: field(xml, 'SessionToken'), until };
 };
 
+// A session that has ended can be a 400 too, with the code ExpiredToken as at AWS. Only this yes or no leaves here, never the text.
+// A body that breaks off, or has the code later than this, is no such answer.
+const saysExpired = async (answer: Response) => {
+  const reader = answer.body?.getReader();
+  if (!reader) return false;
+  const decoder = new TextDecoder();
+  let text = '';
+  try {
+    for (let size = 0; size < CODE_BYTES;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      text += decoder.decode(value.subarray(0, CODE_BYTES - size), { stream: true });
+      size += value.length;
+    }
+    return /<Code>([^<]*)<\/Code>/.exec(text)?.[1] === 'ExpiredToken';
+  } catch {
+    return false;
+  } finally {
+    await reader.cancel().catch(() => {});
+  }
+};
+
 export type Upload = { path: string; kind: Kind; body: Uint8Array<ArrayBuffer>; payload: string };
 
 const send = async ({ path, kind, body, payload }: Upload, session: Session, env: SourceEnv, fetcher: typeof fetch, now: number, signal: AbortSignal) => {
@@ -52,14 +76,14 @@ const send = async ({ path, kind, body, payload }: Upload, session: Session, env
     method: 'PUT', redirect: 'manual', signal, body,
     headers: [...signed.headers.filter(([name]) => name !== 'host'), ['authorization', authorization]],
   });
+  // 401, 403 and a 400 with the code ExpiredToken are about the session or the account, since each file goes to the same product
+  // under an exact name. Any other answer, also any other 400, is about one file, and that must not cost the other Things their session.
+  const { status } = answer;
+  const refused = status === 401 || status === 403 || (status === 400 && await saysExpired(answer));
   // What source.coop says in the body is for nobody but itself.
-  await answer.body?.cancel();
-  return { status: answer.status, etag: answer.headers.get('etag') };
+  if (!answer.body?.locked) await answer.body?.cancel();
+  return { status, refused, etag: answer.headers.get('etag') };
 };
-
-// 401 and 403 are about the session or the account, since each file goes to the same product under an exact name. Any other
-// answer, also a 400, is about one file, and that must not cost the other Things their session.
-const isRefused = ({ status }: { status: number }) => status === 401 || status === 403;
 
 export const put = async (upload: Upload, env: SourceEnv, fetcher: typeof fetch, clock: () => number, memory: Memory) => {
   const signal = AbortSignal.timeout(TOTAL_MS);
@@ -67,7 +91,7 @@ export const put = async (upload: Upload, env: SourceEnv, fetcher: typeof fetch,
   const known = usable(memory.session);
   if (known) {
     const answer = await send(upload, known, env, fetcher, clock(), signal);
-    if (!isRefused(answer)) return answer;
+    if (!answer.refused) return answer;
   }
   // The same PUT goes once more, with the session another request got in the meantime or with a new one.
   let session = memory.session === known ? undefined : usable(memory.session);
@@ -84,7 +108,7 @@ export const put = async (upload: Upload, env: SourceEnv, fetcher: typeof fetch,
     memory.session = session;
   }
   const answer = await send(upload, session, env, fetcher, clock(), signal);
-  if (isRefused(answer)) {
+  if (answer.refused) {
     if (memory.session === session) memory.session = undefined;
     memory.notBefore = clock() + PAUSE_MS;
   }
