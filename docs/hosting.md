@@ -262,17 +262,21 @@ first upload on, and step 11 takes them down again. `<host>` is `HOSTNAME`, and 
 - [ ] 4. **The test upload.** Give the board its key and settings and run the test in the app. It passes, so the browser check lets a board through.
 - [ ] 5. **The first files.** Wait for a Parquet file, its File Item and the Collection. `https://data.source.coop/walkthru-earth/opensensor-space/dev/thing=<uuid>/collection.json` opens in a browser with no login. Its `updated`
   is the end of the last file, its license is `CC-BY-4.0` and it names `data.source.coop` and not `<host>`. The Parquet file there has the same SHA-256 as the one on the card.
-- [ ] 6. **A wrong MD5.** The Worker does not use it, so it answers with an ETag, and the next file of the board goes in as before.
+  `curl -sS <address> | shasum -a 256` prints the one of the store, and `shasum -a 256 <file>` the one of the card.
+- [ ] 6. **A wrong MD5.** The Worker does not use it, so it answers with an ETag, and the next file of the board goes in as before. The
+  setting in `aws.config` makes the AWS CLI sign the body. Without it the CLI sends no SHA-256 over https, and the Worker refuses that.
 
   ```sh
   echo '{}' > probe.json
-  (export AWS_ACCESS_KEY_ID=<uuid> AWS_SECRET_ACCESS_KEY="$(cat <key file>)" AWS_REGION=us-west-2 AWS_REQUEST_CHECKSUM_CALCULATION=when_required
+  printf '[default]\ns3 =\n  payload_signing_enabled = true\n' > aws.config
+  (export AWS_CONFIG_FILE=aws.config AWS_ACCESS_KEY_ID=<uuid> AWS_SECRET_ACCESS_KEY="$(cat <key file>)" AWS_REGION=us-west-2 AWS_REQUEST_CHECKSUM_CALCULATION=when_required
   aws s3api put-object --endpoint-url https://<host> --bucket walkthru-earth --body probe.json --content-md5 AAAAAAAAAAAAAAAAAAAAAA== \
     --key "opensensor-space/dev/_probe/thing=<uuid>/overwrite/0123456789abcdef0123456789abcdef-1.json")
   ```
 - [ ] 7. **A session that ends.** A session at source.coop lasts an hour. Leave the board on for three hours. Each file of 15 minutes arrives, and the app shows no fault that stays. Then run
   `source-coop service-account edit walkthru-earth--opensensor-gateway --disable`, wait for the next file, and the app shows a 503 and no stop. After `--enable` all waiting files arrive.
-- [ ] 8. **The answer to an ended session.** The Worker expects 401 or 403, and takes a 400 as a fault of one file. Run
+  The pause of a board doubles with each 503, up to an hour. So wait that long, or use retry in the app.
+- [ ] 8. **The answer to an ended session.** The Worker expects 401 or 403, and takes a 400 as a fault of one file. Run `source-coop auth login`, then
   `source-coop creds | grep -o '"Expiration[^,}]*'`, which shows when your own session ends, and `eval "$(source-coop creds --format env)"` in the same terminal. After that time run this there. It prints 403 and writes nothing. When it prints 400, do not go on.
   `isRefused` in `gateway/src/source.ts` needs that case first.
 

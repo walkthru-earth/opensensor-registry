@@ -22,15 +22,28 @@ after(() => rmSync(scratch, { recursive: true, force: true }));
 const example = (id) => JSON.parse(readFileSync(join(folder, 'examples', `thing=${id}`, 'collection.json'), 'utf8'));
 const itemOf = (id) => readdirSync(join(folder, 'examples', `thing=${id}`), { recursive: true }).find((path) => /data_[0-9_]*\.json$/.test(path));
 
-// A Collection that follows the profile and names each year since then.
-const since = (first) => {
+// The example with a link for each of these years, as a board writes one for each year from its start to updated.
+const withYears = (first, last) => {
   const doc = example(BAD);
   const child = doc.links.find((l) => l.rel === 'child');
-  const last = /year=(\d{4})/.exec(child.href)[1];
-  const years = Array.from({ length: Number(last) - first + 1 }, (_, i) => JSON.parse(JSON.stringify(child).replaceAll(last, String(first + i))));
+  const [, year] = /year=(\d{4})/.exec(child.href);
+  const years = Array.from({ length: last - first + 1 }, (_, i) => JSON.parse(JSON.stringify(child).replaceAll(year, String(first + i))));
   doc.links = doc.links.filter((l) => l.rel !== 'child').toSpliced(doc.links.indexOf(child), 0, ...years);
+  return doc;
+};
+const START = new Date(example(BAD).extent.temporal.interval[0][0]).getUTCFullYear();
+
+// A Collection that follows the profile and names each year since then.
+const since = (first) => {
+  const doc = withYears(first, new Date(example(BAD).updated).getUTCFullYear());
   doc.extent.temporal.interval[0][0] = `${first}-01-01T00:00:00Z`;
   return doc;
+};
+
+// One that was updated so many hours from now.
+const ahead = (hours) => {
+  const updated = new Date(Date.now() + hours * 60 * 60_000);
+  return { ...withYears(START, updated.getUTCFullYear()), updated: updated.toISOString() };
 };
 
 let count = 0;
@@ -56,7 +69,7 @@ const plan = (store, ...args) => {
 
 test('a Collection that ends with the last file of tomorrow is planned', () => {
   // The last file that is allowed ends less than 48 hours from now.
-  const { status, linked, stderr } = plan(storeWith({ ...example(BAD), updated: new Date(Date.now() + 47 * 60 * 60_000).toISOString() }));
+  const { status, linked, stderr } = plan(storeWith(ahead(47)));
   assert.equal(status, 0, stderr);
   assert.equal(linked.length, 2);
 });
@@ -75,7 +88,7 @@ const hostile = {
   'a title too long for a pattern': [{ title: long }, /its title is no text/],
   'no title': [{ title: undefined }, /its title is no text/],
   'a start in the year 1200': [since(1200), /Catalog documents, and 400 are the limit/],
-  'a date more than two days ahead': [{ updated: new Date(Date.now() + 49 * 60 * 60_000).toISOString() }, /updated is more than two days ahead/],
+  'a date more than two days ahead': [ahead(49), /updated is more than two days ahead/],
   'too many values': [{ keywords: Array.from({ length: CHECK_LIMITS.items + 1 }, (_, i) => `k${i}`) }, /more than 1000 items/],
 };
 for (const [name, [change, why]] of Object.entries(hostile)) {
