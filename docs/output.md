@@ -24,6 +24,12 @@ stale.
 | `title`, `mobility`, `bbox`, `temporal`, `updated` | As in the Collection, with the title on one line, without the characters that change the direction of the text around it, and cut at 200 characters. `temporal` is start and end, and the end is `null` while it runs |
 | `grid_code` | `H3-` and the cell of a fixed Thing. The Collection does not name the cell, so it comes from the bbox, and only when the bbox is exactly that of one cell. Otherwise `null` |
 
+## The link to one row
+
+Each row of the network page has the UUID of its Thing as its `id`, in every language. So
+`https://registry.opensensor.space/#<uuid>` opens the page at that Thing and marks the row. A Collection can use this
+address for the `via` link when the owner has no page about the Thing. An id is there for each entry, also while the Thing fails.
+
 ## The 30 days
 
 A Thing that stops passing stays in `catalog.json` for 30 days, counted from its

@@ -164,6 +164,8 @@ table { border-collapse: collapse; width: 100%; }
 th, td { text-align: start; padding: .75rem 1rem; white-space: nowrap; }
 th { background: var(--head); font-weight: 700; }
 td { border-top: 1px solid var(--line); }
+tr[id] { scroll-margin-block: 4rem; }
+tr:target { background: var(--head); outline: 3px solid var(--link); outline-offset: -3px; }
 td:first-child { min-width: 14rem; white-space: normal; overflow-wrap: anywhere; font-weight: 600; }
 td:nth-child(2) { min-width: 12rem; white-space: normal; }
 td span bdi:not([lang]) { white-space: nowrap; }
@@ -182,6 +184,7 @@ const isolated = (text) => (text ? `<bdi>${escapeHtml(text)}</bdi>` : '');
 const leftToRight = (text) => (text ? `<bdi dir="ltr">${escapeHtml(text)}</bdi>` : '');
 const dayOf = (time) => leftToRight(time?.slice(0, 10));
 const minuteOf = (time, zone = '') => leftToRight(time && `${time.slice(0, 16).replace('T', ' ')}${zone}`);
+const THING = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 // The words of the build itself, which the language files have.
 const WORDS = { status: ['valid', 'invalid', 'unreachable', 'unread'], mobility: ['fixed', 'moving'] };
 // html is escaped already.
@@ -218,7 +221,8 @@ const renderPage = (index, language, languages, { form, site }) => {
     if (isCarried(t, index)) add('network.status_carried', { date: dayOf(t.last_checked) });
     return html;
   };
-  const row = (t) => `<tr>
+  // A Collection can link to its row, the address of the page with # and the UUID.
+  const row = (t) => `<tr${THING.test(t.id ?? '') ? ` id="${t.id}"` : ''}>
 <td>${linkTo(t.collection, isolated(t.title) || leftToRight(t.id ?? t.entry))}</td>
 <td><span class="${escapeHtml(t.status)}">${statusOf(t)}</span></td>
 <td>${wordOf('mobility', t.mobility)}</td>

@@ -1046,6 +1046,16 @@ test('the Arabic page has no English word of the build, and the files for machin
   assert.deepEqual([catalog.title, catalog.description], [en.network.title, en.network.description]);
 });
 
+test('a link with the UUID of a Thing opens its row in each language, and the row stands out', () => {
+  const ids = [FIXED, FIXED.replace(/^./, 'a')];
+  const things = [...ids.map((id) => ({ id, status: 'valid' })), { id: '"><b>', status: 'invalid' }, { entry: 'x.yaml', status: 'invalid' }];
+  for (const html of Object.values(renderPages({ generated: day(0), things }, languages, {}))) {
+    assert.deepEqual([...html.matchAll(/ id="([^"]*)"/g)].map(([, id]) => id), ids);
+    for (const id of ids) assert.ok(html.includes(`<tr id="${id}">\n<td>`));
+    assert.match(html, /\ntr:target \{ [^}]*background: var\(--head\);[^}]*outline: /);
+  }
+});
+
 test('Cairo has the letters docs/brand.md names, and each page names it after Quicksand', () => {
   const [, range] = /```text\n(U\+20,[^`]*)\n```/.exec(readFileSync(join(ROOT, 'docs/brand.md'), 'utf8'));
   for (const html of Object.values(renderPages({ generated: day(0), things: [] }, languages, {}))) {
