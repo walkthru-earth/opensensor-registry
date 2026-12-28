@@ -281,10 +281,18 @@ Cloudflare on the free plan. Commands for the Worker run in `gateway/`.
 ### The first real upload
 
 The tests run against a stand in for source.coop. This list shows the rest, with one board of your own that stays in one place. Its readings are public from the
-first upload on, and step 11 takes them down again. `<host>` is `HOSTNAME`, and `<uuid>` the Thing. Stop at the first step that does not show what it should.
+first upload on. `<host>` is `HOSTNAME`, and `<uuid>` the Thing. Stop at the first step that does not show what it should.
 
-**Take a Thing with no entry in `things/` and no files in the store, since step 11 deletes all it has there.** The board needs a firmware that knows
-`up.public_endpoint`. Run the commands of steps 6 and 8 in one folder outside of this repository, since they write files and `npm run deploy` refuses a checkout with new files in it.
+**Which Thing.** Step 11 deletes all files that the Thing has in the store. No other step deletes anything.
+
+- **A Thing with no entry in `things/` and no files in the store** does the whole list.
+- **A Thing of your own that has files already** can do steps 1 to 10. Its key needs `--known` in `host-thing.mjs`, and step 9 needs no new entry. The board sends the files on its card again
+  and gets a 412 for each one that is there, so a new file can take a while. **Leave step 11 out.** Do it later with a Thing that may lose its files. The places do not open before that.
+
+**Before the switch**, note the old upload target of the board, since the new one replaces it with its key.
+
+The board needs a firmware that knows `up.public_endpoint`. Run the commands of steps 6 and 8 in one folder outside of this repository, since they write files and `npm run deploy` refuses a
+checkout with new files in it. The sign in of step 8 stays in its terminal, so use a new one after that step.
 
 - [ ] 1. **The name.** `curl -sS -o /dev/null -w '%{http_code}\n' https://<host>/` prints 405, with no warning about the certificate. 503 means that a secret or a setting does not fit.
 - [ ] 2. **The other names of the domain** still open over https, and `dig +short` shows the same address or name for each as before.
@@ -312,14 +320,14 @@ first upload on, and step 11 takes them down again. `<host>` is `HOSTNAME`, and 
   `source-coop service-account edit walkthru-earth--opensensor-gateway --disable`, wait for the next file, and the app shows a 503 and no stop. After `--enable` all waiting files arrive.
   The pause of a board doubles with each 503, up to an hour. So wait that long, or use retry in the app.
 - [ ] 8. **The answer to an ended session.** The Worker expects 401 or 403, and takes a 400 as a fault of one file. Run `source-coop auth login`, then
-  `source-coop creds | grep -o '"Expiration[^,}]*'`, which shows when your own session ends, and `eval "$(source-coop creds --format env)"` in the same terminal. After that time run this there, and use a new terminal for the next steps. It prints 403 and writes nothing. When it prints 400, do not go on.
+  `source-coop creds | grep -o '"Expiration[^,}]*'`, which shows when your own session ends, and `eval "$(source-coop creds --format env)"` in the same terminal. After that time run this there. It prints 403 and writes nothing. When it prints 400, do not go on.
   `isRefused` in `gateway/src/source.ts` needs that case first.
 
   ```sh
   aws s3api put-object --endpoint-url https://data.source.coop --region us-west-2 --bucket walkthru-earth --body probe.json --debug \
     --key "opensensor-space/dev/_probe/thing=<uuid>/overwrite/0123456789abcdef0123456789abcdef-1.json" 2>&1 | grep -oE '"PUT [^"]+" [0-9]{3}|<Code>[A-Za-z]+'
   ```
-- [ ] 9. **The daily run.** Add the Thing to `things/` as [any other](../README.md#add-a-thing). The merge starts the daily workflow. It ends green, the Thing is on the network page with its last reading, and
+- [ ] 9. **The daily run.** Add the Thing to `things/` as [any other](../README.md#add-a-thing). The merge starts the daily workflow. With an entry that is there already, wait for the next daily run. It ends green, the Thing is on the network page with its last reading, and
   the root `catalog.json` of the store links it. The year and month Catalogs open. Look once more after the scheduled run of the next day.
 - [ ] 10. **The end of a key.** Follow [End the key of one Thing](#end-the-key-of-one-thing). The key still works after the merge and no more after the deploy. The board gets a 403 and stops. Then
   make a new key, merge and deploy. The Thing has files now, so the script wants `--known`, and it never writes over a key file, so give it another name.
@@ -329,10 +337,10 @@ first upload on, and step 11 takes them down again. `<host>` is `HOSTNAME`, and 
   ```
 
   The command of step 6 with the old key file now prints `SignatureDoesNotMatch`. The board sends what waited once it has the new key. Then delete both key files.
-- [ ] 11. **The removal.** End the key again and follow [Take the files of one Thing down](#take-the-files-of-one-thing-down) to its end. The next daily run ends green and does not bring the Thing back.
+- [ ] 11. **The removal**, only with a Thing that may lose all its files. End the key again and follow [Take the files of one Thing down](#take-the-files-of-one-thing-down) to its end. The next daily run ends green and does not bring the Thing back.
 - [ ] 12. **Look at the Worker** in the dashboard of Cloudflare, tab **Metrics** [14]. The CPU time stays below 10 ms, and the number of requests fits the files that were sent.
 - [ ] 13. **Write down** what you saw in [What was tested](#what-was-tested), also what was different, and take it out of the list of what was not.
-- [ ] 14. **Open the places.** Take out the note at the top of this page and the first block of `.github/ISSUE_TEMPLATE/hosting.yml`, both in one pull request. A test
+- [ ] 14. **Open the places**, once step 11 was done too. Take out the note at the top of this page and the first block of `.github/ISSUE_TEMPLATE/hosting.yml`, both in one pull request. A test
   checks that they go together. Then answer the requests that waited.
 
 ### The host name
