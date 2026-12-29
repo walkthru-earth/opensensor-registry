@@ -47,8 +47,12 @@ changed documents go into `artifacts/store-catalog/`, or the folder after `--out
 - Credentials go over https, or over http only to this computer or a private IPv4
   address. The script asks the AWS SDK for the address it will really use, also the one
   that signs in, and stops before the first request when it breaks this rule.
-- A write holds only while the document is still the one the plan read. When another
-  run changed it, this one stops. Run it again.
+- Each write has a condition, the ETag the plan read or that nothing is there yet. In a store
+  that honors it, a run stops when another one changed the document. Run it again then. A store
+  that ignores the condition, as Garage does with `If-None-Match` [2], has no such guard, so let only
+  one run at a time write there. A store that refuses the condition cannot be written.
+- `--join` adds the Thing links to a root Catalog that someone else wrote. Without it such a root
+  is left alone.
 - The store can also be `s3://bucket/prefix` with `--region`, and with
   `--endpoint` for a store that is not Amazon S3, or a local folder, which is
   only read. Azure is not supported.
@@ -75,24 +79,25 @@ The daily workflow needs no key. This is for a person who runs `--upload` by han
    mkdir -p ~/.source-coop && chmod 700 ~/.source-coop
    (umask 077; cat > ~/.source-coop/store-catalog.key)
    ```
-3. Set **all four** variables in the terminal. The first line is there since the SDK would
-   take these before the key file.
+3. Run **all** of these lines in the terminal, with your own values in the last two. The first
+   three lines turn off your other AWS settings. The SDK can take keys or a sign in from
+   them before the key file, or ignore the address in the line for STS.
 
    ```sh
-   unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN AWS_PROFILE
+   unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN AWS_PROFILE AWS_IGNORE_CONFIGURED_ENDPOINT_URLS
+   export AWS_CONFIG_FILE=/dev/null
+   export AWS_SHARED_CREDENTIALS_FILE=/dev/null
    export AWS_REGION=us-west-2
    export AWS_ENDPOINT_URL_STS=https://data.source.coop/.sts
    export AWS_ROLE_ARN=arn:aws:iam::<account>--<name>:role/FullAccess
    export AWS_WEB_IDENTITY_TOKEN_FILE=/absolute/path/of/the/key/file
    ```
 
-   **Without `AWS_ENDPOINT_URL_STS` the key goes to AWS and not to source.coop.** The SDK
-   trades the key for a session at that address, and its own default is AWS. The script does
-   not stop this, since AWS is an https address too. If it happened, revoke the key and
-   issue a new one.
-
-   A `default` profile with keys in `~/.aws` also comes before the key file. If you have
-   one, set `AWS_SHARED_CREDENTIALS_FILE` and `AWS_CONFIG_FILE` to `/dev/null` too.
+   **When `AWS_ENDPOINT_URL_STS` is missing or ignored, the key goes to AWS and not to
+   source.coop.** The SDK trades the key for a session at that address, and its own default is
+   AWS. It ignores the variable when `AWS_IGNORE_CONFIGURED_ENDPOINT_URLS` is `true`, or
+   `ignore_configured_endpoint_urls` in the profile. The script does not stop this, since AWS is
+   an https address too. If it happened, revoke the key and issue a new one.
 4. Look at the plan first, then run the same command with `--upload`.
 
    ```sh
@@ -197,8 +202,11 @@ Tested on 2026-12-29 from a computer, with a small S3 server on it in
 
 - The whole command, with uploads, a second writer, a key over http, links in the output
   folder and text of a store that tries to control the terminal.
-- The four variables above with a false key. The key went only to the address in
-  `AWS_ENDPOINT_URL_STS`. Without that variable the SDK names `sts.us-west-2.amazonaws.com`.
+- A sign in with a false key and `AWS_ENDPOINT_URL_STS`. The key went only to that address, and
+  the session it gave went to the store.
+- The pinned SDK, asked for its STS address with nothing sent. It names
+  `sts.us-west-2.amazonaws.com` without the variable and with each of the two settings that ignore
+  it. After the lines of step 3 it names `data.source.coop`, also when all of that was set before.
 
 **Not tested.** A store with many months, and an upload by hand to source.coop with a real key.
 

@@ -42,6 +42,11 @@ const isDayFile = (name) => name.includes('/day=');
 const pair = (path) => ({ [`${path}.json`]: '{}', [`${path}.parquet`]: 'x' });
 const hrefs = (catalog, rel) => JSON.parse(catalog).links.filter((l) => l.rel === rel).map((l) => l.href);
 
+// Each document of a month is written before the Catalog of its year, which links the month.
+const assertMonthsFirst = (puts) => {
+  for (const name of puts.filter((n) => n.includes('/month='))) assert.ok(puts.indexOf(name) < puts.indexOf(join(dirname(dirname(name)), 'catalog.json')), name);
+};
+
 // The examples as the boards leave them, each File Item with a Parquet file.
 const boardFiles = () => {
   const files = only(EXAMPLES, (name) => name.startsWith('thing=') && !HOST_FILE.test(name));
@@ -183,7 +188,7 @@ test('an upload writes each document before the one that links it, and a second 
   assert.deepEqual(puts.toSorted(), Object.keys(HOST_DOCS).sort());
   assert.deepEqual(store.asked('DELETE'), []);
   assert.equal(puts.at(-1), 'catalog.json');
-  assert.ok(puts.indexOf(`${MONTH}/catalog.json`) < puts.indexOf(`${THING}/year=2026/catalog.json`));
+  assertMonthsFirst(puts);
   assert.ok(text.lastIndexOf('will upload') < text.indexOf('uploaded '), 'the list did not come before the first write');
   for (const { key, signed, headers } of store.log.filter((r) => r.method === 'PUT')) {
     assert.ok(signed);
@@ -233,6 +238,7 @@ test('a new year gets its Catalogs, and one more file changes only its own month
   assert.deepEqual(hrefs(docs[`${THING}/year=2025/month=12/catalog.json`], 'item'), ['./day=31/data_2345.json']);
   assert.deepEqual(hrefs(docs[`${january}/catalog.json`], 'item'), ['./day=01/data_0000.json']);
   assert.ok(store.asked('PUT').every((name) => !isDayFile(name)), 'a Catalog of a day was written');
+  assertMonthsFirst(store.asked('PUT'));
   for (const [name, body] of Object.entries(pair(`${january}/day=01/data_0015`))) store.set(name, body);
   store.log.length = 0;
   await tool(0, [store.url, ...HOST, '--out', out, '--upload']);
@@ -284,7 +290,7 @@ test('a store that refuses a condition on a write gets no write', async () => {
   assert.equal(store.asked('PUT').length, 1);
 });
 
-// The four variables of the guide, with this server in place of source.coop.
+// The sign in of the guide, with this server in place of source.coop.
 test('a source.coop key goes only to the STS that is set, and only its session goes to the store', async () => {
   const store = await storeWith(boardFiles());
   const at = newFolder();
@@ -297,6 +303,7 @@ test('a source.coop key goes only to the STS that is set, and only its session g
   assert.deepEqual(store.docs(), HOST_DOCS);
   const trades = store.log.filter((r) => r.method === 'POST');
   assert.ok(trades.length > 0 && trades.every((r) => r.key.startsWith('/.sts') && r.body.includes(`WebIdentityToken=${KEY}`)));
+  assert.ok(store.log.filter((r) => r.method !== 'POST').every((r) => r.signed && r.headers['x-amz-security-token'] === 'token'));
   assert.ok(store.log.filter((r) => r.method !== 'POST').every((r) => !JSON.stringify([r.key, r.headers]).includes(KEY) && !r.body.includes(KEY)));
 });
 
