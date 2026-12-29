@@ -42,9 +42,10 @@ const isDayFile = (name) => name.includes('/day=');
 const pair = (path) => ({ [`${path}.json`]: '{}', [`${path}.parquet`]: 'x' });
 const hrefs = (catalog, rel) => JSON.parse(catalog).links.filter((l) => l.rel === rel).map((l) => l.href);
 
-// Each document of a month is written before the Catalog of its year, which links the month.
-const assertMonthsFirst = (puts) => {
+// Each document of a month is written before the Catalog of its year, which links the month, and the root is the last one.
+const assertInOrder = (puts) => {
   for (const name of puts.filter((n) => n.includes('/month='))) assert.ok(puts.indexOf(name) < puts.indexOf(join(dirname(dirname(name)), 'catalog.json')), name);
+  assert.equal(puts.at(-1), 'catalog.json');
 };
 
 // The examples as the boards leave them, each File Item with a Parquet file.
@@ -187,8 +188,7 @@ test('an upload writes each document before the one that links it, and a second 
   const puts = store.asked('PUT');
   assert.deepEqual(puts.toSorted(), Object.keys(HOST_DOCS).sort());
   assert.deepEqual(store.asked('DELETE'), []);
-  assert.equal(puts.at(-1), 'catalog.json');
-  assertMonthsFirst(puts);
+  assertInOrder(puts);
   assert.ok(text.lastIndexOf('will upload') < text.indexOf('uploaded '), 'the list did not come before the first write');
   for (const { key, signed, headers } of store.log.filter((r) => r.method === 'PUT')) {
     assert.ok(signed);
@@ -238,7 +238,7 @@ test('a new year gets its Catalogs, and one more file changes only its own month
   assert.deepEqual(hrefs(docs[`${THING}/year=2025/month=12/catalog.json`], 'item'), ['./day=31/data_2345.json']);
   assert.deepEqual(hrefs(docs[`${january}/catalog.json`], 'item'), ['./day=01/data_0000.json']);
   assert.ok(store.asked('PUT').every((name) => !isDayFile(name)), 'a Catalog of a day was written');
-  assertMonthsFirst(store.asked('PUT'));
+  assertInOrder(store.asked('PUT'));
   for (const [name, body] of Object.entries(pair(`${january}/day=01/data_0015`))) store.set(name, body);
   store.log.length = 0;
   await tool(0, [store.url, ...HOST, '--out', out, '--upload']);
