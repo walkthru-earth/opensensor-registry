@@ -43,6 +43,16 @@ changed documents go into `artifacts/store-catalog/`, or the folder after `--out
   with the `id`, `title` and `description` of the root.
 - `--upload` plans again and then writes. Credentials come only from the
   standard AWS environment variables or profile, and need read, list and write.
+  For source.coop see [below](#a-key-of-sourcecoop-for---upload).
+- Credentials go over https, or over http only to this computer or a private IPv4
+  address. The script asks the AWS SDK for the address it will really use, also the one
+  that signs in, and stops before the first request when it breaks this rule.
+- Each write has a condition, the ETag the plan read or that nothing is there yet. In a store
+  that honors it, a run stops when another one changed the document. Run it again then. A store
+  that ignores the condition, as Garage does with `If-None-Match` [2], has no such guard, so let only
+  one run at a time write there. A store that refuses the condition cannot be written.
+- `--join` adds the Thing links to a root Catalog that someone else wrote. Without it such a root
+  is left alone.
 - The store can also be `s3://bucket/prefix` with `--region`, and with
   `--endpoint` for a store that is not Amazon S3, or a local folder, which is
   only read. Azure is not supported.
@@ -54,6 +64,46 @@ changed documents go into `artifacts/store-catalog/`, or the folder after `--out
   of 1000 on source.coop and estimate 35 to 50 minutes for 18 Things with two
   years of data [2]. The daily job passes `--minutes 30`, the time for all listings together, so a store near that
   size needs a listing by month, which is not built. Without `--minutes` there is no limit, also not on the files and bytes of one Thing, since then the store has one owner.
+
+### A key of source.coop for `--upload`
+
+The daily workflow needs no key. This is for a person who runs `--upload` by hand.
+
+1. At source.coop create a service account for this job alone, with **Read and
+   write** on the product. Under **Signs in with** add an **API key** [6]. The key starts
+   with `sck_` and is shown once. It reaches the whole product, so it never goes on a
+   board or into a repository folder.
+2. Save it in a file that only you can read. Paste the key, press Enter and then Ctrl-D.
+
+   ```sh
+   mkdir -p ~/.source-coop && chmod 700 ~/.source-coop
+   (umask 077; cat > ~/.source-coop/store-catalog.key)
+   ```
+3. Run **all** of these lines in the terminal, with your own values in the last two. The first
+   three lines turn off your other AWS settings. The SDK can take keys or a sign in from
+   them before the key file, or ignore the address in the line for STS.
+
+   ```sh
+   unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN AWS_PROFILE AWS_IGNORE_CONFIGURED_ENDPOINT_URLS
+   export AWS_CONFIG_FILE=/dev/null
+   export AWS_SHARED_CREDENTIALS_FILE=/dev/null
+   export AWS_REGION=us-west-2
+   export AWS_ENDPOINT_URL_STS=https://data.source.coop/.sts
+   export AWS_ROLE_ARN=arn:aws:iam::<account>--<name>:role/FullAccess
+   export AWS_WEB_IDENTITY_TOKEN_FILE=/absolute/path/of/the/key/file
+   ```
+
+   **When `AWS_ENDPOINT_URL_STS` is missing or ignored, the key goes to AWS and not to
+   source.coop.** The SDK trades the key for a session at that address, and its own default is
+   AWS. It ignores the variable when `AWS_IGNORE_CONFIGURED_ENDPOINT_URLS` is `true`, or
+   `ignore_configured_endpoint_urls` in the profile. The script does not stop this, since AWS is
+   an https address too. If it happened, revoke the key and issue a new one.
+4. Look at the plan first, then run the same command with `--upload`.
+
+   ```sh
+   npm run store-catalog -- https://data.source.coop/<account>/<product>/<prefix>
+   npm run store-catalog -- https://data.source.coop/<account>/<product>/<prefix> --upload
+   ```
 
 ## One Thing and the others
 
@@ -147,7 +197,18 @@ Tested on 2026-12-26 on GitHub.
 - After that run the December Catalogs of the two Things linked 332 and 333 File Items.
   Before it they linked 36 and 37.
 
-**Not tested.** A store with many months.
+Tested on 2026-12-29 from a computer, with a small S3 server on it in
+`test/store-catalog.test.mjs`.
+
+- The whole command, with uploads, a second writer, a key over http, links in the output
+  folder and text of a store that tries to control the terminal.
+- A sign in with a false key and `AWS_ENDPOINT_URL_STS`. The key went only to that address, and
+  the session it gave went to the store.
+- The pinned SDK, asked for its STS address with nothing sent. It names
+  `sts.us-west-2.amazonaws.com` without the variable and with each of the two settings that ignore
+  it. After the lines of step 3 it names `data.source.coop`, also when all of that was set before.
+
+**Not tested.** A store with many months, and an upload by hand to source.coop with a real key.
 
 ## Sources
 
@@ -158,3 +219,4 @@ Tested on 2026-12-26 on GitHub.
 3. <https://docs.source.coop/automated-access#github-actions>
 4. <https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule>
 5. <https://github.com/walkthru-earth/opensensor-registry/actions/runs/51957825678>
+6. <https://docs.source.coop/automated-access#api-keys>
