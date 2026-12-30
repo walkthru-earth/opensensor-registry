@@ -22,7 +22,26 @@ stale.
 | `store_mark` | The `status` and `errors` that a check of the store set, until a later check clears them, or `null` |
 | `store_waiting_since` | Since when the store waits for its check, when the last read of the Thing left no time for it. Otherwise `null` |
 | `title`, `mobility`, `bbox`, `temporal`, `updated` | As in the Collection, with the title on one line, without the characters that change the direction of the text around it, and cut at 200 characters. `temporal` is start and end, and the end is `null` while it runs |
-| `grid_code` | `H3-` and the cell of a fixed Thing. The Collection does not name the cell, so it comes from the bbox, and only when the bbox is exactly that of one cell. Otherwise `null` |
+| `grid_code` | `H3-` and the cell where a fixed Thing is now, see [A Thing that moved](#a-thing-that-moved). `null` for a moving Thing and when no cell is known |
+
+## A Thing that moved
+
+The owner of a fixed Thing can move it to another place. It stays fixed, and each change of its cell counts as a movement. The
+Collection then has one `bbox` over all cells it was ever in, which never gets smaller. So the middle of `bbox` is not where
+the Thing is, and `grid_code` is.
+
+These are tried in this order.
+
+1. The cell of the last stay in `places` of the opensensor-validator report, which is that of the newest File Item. When a run
+   could not read the newest files, that can be an old place. So it counts only when the check was complete, or when the stay
+   goes on to the `updated` of the Collection. In a store with no listing the files are found through its Catalogs, which can be
+   up to two days late, so a movement can show that much later.
+2. The cell of the `bbox`, when that is exactly the box of one cell. This is a Thing that never moved.
+3. The cell of the last index, when this run could not tell where the Thing is, such as when the time ran out or a Catalog gave
+   no answer. It must lie in the present `bbox`. `store_checked` says when the newest files were last read.
+
+When the check saw that no file is left, only the second one counts. The cells and times before the present one are not in
+`index.json`. They are in the File Items of the store. A run of opensensor-validator on the whole Thing lists the newest 100 stays.
 
 ## The link to one row
 

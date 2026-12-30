@@ -129,7 +129,10 @@ const pairsOf = (findings, counts) => {
 // A report of the validator in a few entries, one for each rule and writer, with how often and the first place.
 // The report leaves findings out above a limit for each rule and kind of document, and those count for the entry of that writer.
 // Its kind board is also the one of a finding that is about no document, so such a rule can have no entry of the board.
-export const summaryOf = ({ findings, findings_left_out: more = {}, counts, listing }, RULES, thumbnail) => {
+// cell and cellEnd are those of the last stay of a fixed Thing, from the File Items that were read. The run is on one Thing,
+// so it has one place at most. placeOf says whether it is where the Thing is now. noFile says that nothing failed on the way
+// to the files, so when there is no cell no file has one. A dead link to a File Item is no failed read, its file is gone.
+export const summaryOf = ({ findings, findings_left_out: more = {}, counts, listing, places = [] }, RULES, thumbnail) => {
   // A full listing with no data file, or only with some that start after the check. Then only a Catalog of the host names a
   // File Item that the validator asks for.
   // Some stores answer 403 for one that its owner deleted, which is no failed read of a document of the board. All other
@@ -141,6 +144,8 @@ export const summaryOf = ({ findings, findings_left_out: more = {}, counts, list
   const isLeftover = ({ path, listed }) => listed === false && ahead.some((start) => path.startsWith(start));
   const writerIn = (f) => (['OST-CRL-001', 'OST-CRL-008'].includes(f.rule) && f.path.includes('/day=') && (isEmpty || isLeftover(f)) ? 'host' : writerOf(f.path, thumbnail));
   const tried = triedOf(findings);
+  const settled = !sawNothing(findings, counts, listing) && !findings.some((f) => keepsMark(f, writerIn(f)));
+  const isHeld = (f) => !['OST-CRL-009', 'OST-LNK-001'].includes(f.rule) && missed(f, { thumbnail, listing, tried });
   const rules = new Map();
   for (const finding of findings) {
     const { rule, severity, path, message } = finding;
@@ -155,7 +160,8 @@ export const summaryOf = ({ findings, findings_left_out: more = {}, counts, list
   }
   return {
     rules: [...rules.values()], pairs: pairsOf(findings, counts), complete: counts.data_files > 0 && !findings.some((f) => missed(f, { thumbnail, listing, tried })),
-    settled: !sawNothing(findings, counts, listing) && !findings.some((f) => keepsMark(f, writerIn(f))),
+    settled, noFile: settled && (isEmpty || !findings.some(isHeld)),
+    cell: places[0]?.stays.at(-1)?.grid_code, cellEnd: places[0]?.stays.at(-1)?.end,
   };
 };
 
@@ -173,7 +179,8 @@ const levelOf = ({ rule, severity, writer }, pairs) => {
 //             read, such as older months, does not count, see sawNothing
 //   missed    the run had no time for the check, or could not start it
 //   reported  the validator gave a report
-export const verdictOf = ({ rules, pairs, complete, settled }) => {
+// cell, cellEnd and noFile are those of summaryOf.
+export const verdictOf = ({ rules, pairs, complete, settled, cell, cellEnd, noFile }) => {
   if (typeof complete !== 'boolean') throw new Error('the report does not say whether it is complete');
   const levels = rules.map((r) => ({ ...r, level: levelOf(r, pairs) }));
   const lines = (level) => levels.filter((f) => f.level === level)
@@ -184,14 +191,25 @@ export const verdictOf = ({ rules, pairs, complete, settled }) => {
     errors: [...broken, ...unread].slice(0, MAX_LINES),
     // First, so that a cut never takes it away.
     warnings: [...(complete ? [] : ['the store was not checked in full']), ...lines('warning')].slice(0, MAX_LINES),
-    complete, read: pairs > 0, settled: settled === true, missed: false, reported: true,
+    complete, read: pairs > 0, settled: settled === true, missed: false, reported: true, cell: cell ?? null, cellEnd: cellEnd ?? null, noFile: noFile === true,
   };
+};
+
+// Where a fixed Thing is now, as { known, cell }. updated is that of its Collection, the end of the last file that the board
+// sent. When the newest files were not read, the last stay can be an old place. So its cell counts only when the check
+// found and read them, or when the stay goes on to updated. With known false the check does not say where the Thing is. No
+// cell with known true means that no file names one, such as when the owner deleted them. A store with no listing is complete
+// too while its Catalogs are up to BEHIND_MS late, so there a new cell can come that much later.
+export const placeOf = ({ complete, noFile, cell, cellEnd }, updated, { canonical }) => {
+  if (!cell) return { known: noFile === true, cell: null };
+  const known = complete === true || canonical.microsOf(cellEnd) >= canonical.microsOf(updated);
+  return { known, cell: known ? cell : null };
 };
 
 // The check gave no result. It never marks a Thing, and it never clears a mark, see carry in history.mjs. missed says
 // that the run had no time for the check or could not start it. No document can cause that, since checkStore bounds what
 // the process gets. A check that started and then failed or ran out of the time for one Thing is not missed.
-const NOTHING = { complete: false, read: false, settled: false, missed: false, reported: false };
+const NOTHING = { complete: false, read: false, settled: false, missed: false, reported: false, cell: null, cellEnd: null, noFile: false };
 export const notChecked = (why, missed = false) => ({
   ...NOTHING, status: 'valid', errors: [], warnings: [`the store was not checked, ${why}`.slice(0, MAX_TEXT)], missed,
 });

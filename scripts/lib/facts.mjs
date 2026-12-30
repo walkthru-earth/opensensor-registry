@@ -16,6 +16,7 @@ export const oneLine = (text) => String(text).replace(/[\u202a-\u202e\u2066-\u20
 const isSeen = (text) => /[^\s\p{Default_Ignorable_Code_Point}]/u.test(text);
 
 const need = (good, what) => { if (!good) throw new Error(`${what} cannot be used`); };
+const isCell = (value) => typeof value === 'string' && /^H3-[0-9a-f]{15}$/.test(value);
 const isObject = (value) => typeof value === 'object' && value !== null;
 
 // The last known facts of an earlier index.json come through here too, so the same rules hold for them.
@@ -32,7 +33,7 @@ export const checkedFacts = ({ title: given, mobility, bbox, grid_code: cell, te
   need(Array.isArray(bbox) && [4, 6].includes(bbox.length) && bbox.every(Number.isFinite), 'extent.spatial.bbox');
   const half = bbox.length / 2;
   need([bbox[0], bbox[half]].every((v) => Math.abs(v) <= 180) && [bbox[1], bbox[half + 1]].every((v) => Math.abs(v) <= 90), 'extent.spatial.bbox');
-  need(cell === null || (typeof cell === 'string' && /^H3-[0-9a-f]{15}$/.test(cell)), 'grid_code');
+  need(cell === null || isCell(cell), 'grid_code');
   need(Array.isArray(temporal) && temporal.length === 2, 'extent.temporal.interval');
   return {
     title: short(title), mobility, bbox: [...bbox], grid_code: cell,
@@ -40,8 +41,10 @@ export const checkedFacts = ({ title: given, mobility, bbox, grid_code: cell, te
   };
 };
 
-// The Collection names no cell, only its File Items do. A fixed Thing with one cell has the bbox of that cell, so the
-// cell in the middle is the right one exactly when its own bbox is the same. Anything else gives null.
+// The Collection names no cell, only its File Items do. The check of the store reads the newest ones, see placeOf in store.mjs.
+// This is for a Thing whose store gave no cell. A fixed Thing that never moved has the bbox of its one cell, so the cell in the
+// middle is the right one exactly when its own bbox is the same. The bbox of a Thing that moved covers all its cells and
+// never gets smaller, so it gives null, and so does anything else.
 const cellOf = ({ mobility, bbox }, { canonical, h3 }) => {
   if (mobility !== 'fixed' || bbox.length !== 4) return null;
   const cell = h3.latLngToCell((bbox[1] + bbox[3]) / 2, (bbox[0] + bbox[2]) / 2, canonical.RESOLUTION);
@@ -56,4 +59,16 @@ export const factsOf = (collection, spec) => {
     temporal: temporal?.interval?.[0], updated: collection?.updated,
   }, spec);
   return { ...facts, grid_code: cellOf(facts, spec) };
+};
+
+// The facts with the cell where a fixed Thing is now. A value that is no cell changes nothing.
+export const withCell = (facts, cell) => (facts.mobility === 'fixed' && isCell(cell) ? { ...facts, grid_code: cell } : facts);
+
+// Whether the whole cell lies in the bbox of the Collection, which covers every cell a Thing was ever in.
+// A text can have the shape of a cell and be none, and h3 throws on that.
+export const isInside = (cell, bbox, { canonical, h3 }) => {
+  if (!isCell(cell) || !h3.isValidCell(cell.slice(3)) || bbox?.length !== 4) return false;
+  const [west, south, east, north] = canonical.bboxOf(canonical.geometryOf([cell.slice(3)]));
+  const near = canonical.TOLERANCE;
+  return bbox[0] <= west + near && bbox[1] <= south + near && bbox[2] >= east - near && bbox[3] >= north - near;
 };

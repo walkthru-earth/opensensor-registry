@@ -1,7 +1,7 @@
 // The network documents, made from checked Things. Nothing here reads the network or the clock.
 import { createHash } from 'node:crypto';
-import { checkedFacts, oneLine, short } from './facts.mjs';
-import { GRACE_DAYS, HISTORY_BYTES, carry } from './history.mjs';
+import { checkedFacts, oneLine, short, withCell } from './facts.mjs';
+import { GRACE_DAYS, HISTORY_BYTES, carry, lastCell } from './history.mjs';
 import { partsOf } from './languages.mjs';
 import { escapeHtml } from './text.mjs';
 
@@ -43,6 +43,7 @@ export const buildIndex = (results, spec, now, history) => ({
     let { known, errors, warnings, ...state } = carry(result, history, now);
     // The facts of a good Collection are not shown while its store keeps the Thing marked, like those of any failing one.
     let facts = state.status === 'valid' ? result.facts : undefined;
+    if (facts?.grid_code === null) facts = withCell(facts, lastCell(result, history, spec));
     try {
       if (known) facts = checkedFacts(known, spec);
     } catch {

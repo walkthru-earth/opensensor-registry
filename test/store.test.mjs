@@ -9,11 +9,12 @@ import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { checkThing, checkThings } from '../scripts/lib/collection.mjs';
+import { isInside, withCell } from '../scripts/lib/facts.mjs';
 import { carry, lastRead, loadHistory } from '../scripts/lib/history.mjs';
 import { readLanguages } from '../scripts/lib/languages.mjs';
 import { buildCatalog, buildIndex, indexText, renderPages } from '../scripts/lib/network.mjs';
 import { ROOT, loadSpec } from '../scripts/lib/spec.mjs';
-import { NOT_READ, POLICY, STORE_LIMITS, checkStore, notChecked, selfTest, summaryOf, verdictOf, writerOf } from '../scripts/lib/store.mjs';
+import { NOT_READ, POLICY, STORE_LIMITS, checkStore, notChecked, placeOf, selfTest, summaryOf, verdictOf, writerOf } from '../scripts/lib/store.mjs';
 import { checkOnce, inTurns } from './quick.mjs';
 import { fileOf, monthsBack, writeMonths } from './store-months.mjs';
 import { BASE, webFetcher } from './store-web.mjs';
@@ -665,8 +666,7 @@ const LIMIT = notChecked('the validator stopped with SIGKILL');
 const MISSED = notChecked('the time for this run was used up', true);
 const NO_ANSWER = { busy: { '*': 503 } };
 const NO_TIME = { budgetMs: 0 };
-const series = () => {
-  const root = storeWith();
+const series = (root = storeWith()) => {
   const world = { last: undefined };
   // more is what the store check gives, or how the read of the Collection ends.
   world.run = async (n, more, at = entry) => {
@@ -681,6 +681,105 @@ const series = () => {
   };
   return world;
 };
+const HOME = 'H3-883e62b129fffff';
+const NEXT = 'H3-883e62b167fffff';
+// A store whose Things moved from HOME to NEXT and back, so far as cells says, one for each data file of the fixture.
+const movedStore = (cells) => storeWith((at) => {
+  updated(at);
+  ['data_0300', 'data_0300_02', 'data_0315'].forEach((name, i) => edit(join(at, MONTH, `day=23/${name}.json`), (d) => { d.properties['grid:code'] = cells[i]; }));
+});
+
+test('the cell of a store is that of its newest File Item, also after a movement', async () => {
+  for (const [cells, now] of [[[HOME, HOME, NEXT], NEXT], [[HOME, NEXT, HOME], HOME], [[NEXT, NEXT, NEXT], NEXT]]) {
+    const { cell, report } = await readsOf({ root: movedStore(cells) });
+    assert.equal(cell, now);
+    assert.equal(report.places.length, 1);
+  }
+  const { cellEnd, report } = await readsOf({ root: movedStore([HOME, HOME, NEXT]) });
+  assert.equal(cellEnd, report.places[0].stays[1].end);
+  // No File Item names a cell, no store was read, and a report of a validator without places.
+  assert.equal((await readsOf({ root: movedStore([null, 'x', {}]) })).cell, null);
+  assert.equal(LIMIT.cell, null);
+  assert.equal(verdict([]).cell, null);
+});
+
+test('a Thing that moved shows the cell it is in now, and keeps it when a run has no report of its store', async () => {
+  // The Collection of a Thing that moved, with one box over both cells.
+  const root = storeWith((at) => edit(join(at, 'collection.json'), (d) => { d.extent.spatial.bbox[0] = [31.483661593741953, 30.053616173112793, 31.50493258006497, 30.06691390684265]; }));
+  const { run } = series(root);
+  assert.equal((await run(0, { ...GOOD, cell: null })).grid_code, null);
+  assert.equal((await run(1, { ...GOOD, cell: HOME })).grid_code, HOME);
+  assert.equal((await run(2, { ...GOOD, cell: NEXT })).grid_code, NEXT);
+  // Neither a run with no report nor one that did not read the newest files says where the Thing is.
+  const old = { ...PART, cell: HOME, cellEnd: '2026-12-23T03:10:00Z' };
+  for (const [n, more] of [[3, LIMIT], [4, MISSED], [5, NO_TIME], [6, NO_ANSWER], [7, LIMIT], [7, PART], [7, old]]) assert.equal((await run(n, more)).grid_code, NEXT, `day ${n}`);
+  // When the stay goes on to the updated of the Collection, no newer file is missing.
+  const { updated: end } = JSON.parse(readFileSync(join(root, `thing=${THING}`, 'collection.json'), 'utf8'));
+  assert.equal((await run(7, { ...old, cellEnd: end })).grid_code, HOME);
+  await run(7, { ...GOOD, cell: NEXT });
+  // Another address is another document, so what the last index said of the old one does not count.
+  const moved = { ...entry, entry: { ...entry.entry, collection: URL_OF_THING.replace(BASE, 'https://moved.example.org/') } };
+  assert.equal((await run(8, LIMIT, moved)).grid_code, null);
+  // A check that stopped still gives a report, and that is no word on the files.
+  await run(9, { ...GOOD, cell: NEXT });
+  const cut = { ...GOOD, warnings: ['the store was not checked in full'], complete: false, read: false, settled: false, cell: null };
+  for (const more of [cut, { ...cut, missed: true }, { ...cut, settled: true }]) assert.equal((await run(10, more)).grid_code, NEXT);
+  // The check saw that no file is left, such as when the owner deleted them.
+  assert.equal((await run(10, { ...cut, settled: true, noFile: true })).grid_code, null);
+  // What was null does not come back.
+  assert.equal((await run(10, LIMIT)).grid_code, null);
+  // A text that is no cell never reaches the index.
+  for (const cell of ['<b>', 8, {}, `${NEXT}\n`, 'H3-']) assert.equal((await run(11, { ...GOOD, cell })).grid_code, null, String(cell));
+});
+
+test('the cell of the store comes before that of the bbox, and a moving Thing has none', async () => {
+  const { run } = series();
+  const { grid_code: own } = await run(0, { ...GOOD, cell: null });
+  assert.match(own, /^H3-88/);
+  assert.equal((await run(1, { ...GOOD, cell: NEXT })).grid_code, NEXT);
+  const facts = { mobility: 'moving', grid_code: null };
+  assert.equal(withCell(facts, NEXT), facts);
+});
+
+test('a cell counts only when the run knows where the Thing is', () => {
+  const at = (change) => placeOf({ complete: false, settled: false, cell: HOME, cellEnd: '2026-12-23T03:10:00Z', ...change }, '2026-12-23T03:10:00.5Z', spec);
+  const no = { known: false, cell: null };
+  assert.deepEqual(at({}), no);
+  // A check can be settled and still not know the newest file, when the store gives no listing and the Catalogs are behind.
+  assert.deepEqual(at({ settled: true }), no);
+  assert.deepEqual(at({ complete: true }), { known: true, cell: HOME });
+  for (const cellEnd of ['2026-12-23T03:10:00.5Z', '2026-12-23T03:20:00Z']) assert.deepEqual(at({ cellEnd }), { known: true, cell: HOME });
+  for (const cellEnd of [null, 'x']) assert.deepEqual(at({ cellEnd }), no);
+  assert.deepEqual(at({ cell: null }), no);
+  assert.deepEqual(at({ cell: null, settled: true }), no);
+  assert.deepEqual(at({ cell: null, noFile: true }), { known: true, cell: null });
+});
+
+test('the check says that no file is left only when nothing failed on the way to the files', async () => {
+  const noFile = async (web, limits) => {
+    const { cell, ...how } = await readsOf(web, limits);
+    assert.equal(cell, null);
+    return how.noFile;
+  };
+  const empty = storeWith((at) => rmSync(join(at, YEAR), { recursive: true }));
+  assert.equal(await noFile({ root: empty }), true);
+  // Only the files of the board are gone, and the Catalogs of the host still link them.
+  const gone = storeWith((at) => { for (const name of ['data_0300', 'data_0300_02', 'data_0315']) without(`${MONTH}/day=23/${name}.json`, `${MONTH}/day=23/${name}.parquet`)(at); });
+  for (const listing of [true, false]) assert.equal(await noFile({ root: gone, listing }), true, String(listing));
+  // A Catalog on the way to the files gives no answer, with files and without.
+  for (const name of [`${YEAR}/catalog.json`, `${MONTH}/catalog.json`]) {
+    for (const root of [storeWith(), gone]) assert.equal(await noFile({ root, listing: false, busy: { [name]: 503 } }), false, name);
+  }
+  assert.equal(await noFile({ root: storeWith() }, { totalBytes: 45_000 }), false);
+});
+
+test('a kept cell lies in the bbox of the Collection of today', () => {
+  const box = [31.483661593741953, 30.053616173112793, 31.50493258006497, 30.06691390684265];
+  for (const cell of [HOME, NEXT]) assert.equal(isInside(cell, box, spec), true);
+  assert.equal(isInside(NEXT, [31.49302267818382, 30.053616173112793, 31.50493258006497, 30.063030478861148], spec), false);
+  for (const [cell, bbox] of [[HOME, [10, 10, 11, 11]], [HOME, undefined], [HOME, [1, 2, 3, 4, 5, 6]], [null, box], ['x', box], ['H3-000000000000000', box], ['H3-fffffffffffffff', box]]) assert.equal(isInside(cell, bbox, spec), false);
+});
+
 const markIn = (t) => [t.status, t.errors, t.invalid_since, t.unreachable_since];
 
 test('only a full check that finds the store good clears the mark of an earlier check', async () => {
