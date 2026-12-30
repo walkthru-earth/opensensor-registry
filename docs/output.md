@@ -34,7 +34,8 @@ These are tried in this order.
 
 1. The cell of the last stay in `places` of the opensensor-validator report, which is that of the newest File Item. When a run
    could not read the newest files, that can be an old place. So it counts only when the check was complete, or when the stay
-   goes on to the `updated` of the Collection.
+   goes on to the `updated` of the Collection. In a store with no listing the files are found through its Catalogs, which can be
+   up to two days late, so a movement can show that much later.
 2. The cell of the `bbox`, when that is exactly the box of one cell. This is a Thing that never moved.
 3. The cell of the last index, when this run could not tell where the Thing is, such as when the time ran out or a Catalog gave
    no answer. It must lie in the present `bbox`. `store_checked` says when the newest files were last read.

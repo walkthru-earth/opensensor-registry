@@ -80,7 +80,7 @@ Rules that hold in every repo.
 - Text from a store or an entry is hostile. Print it with `say` and put it in HTML
   with `escapeHtml`. A value of a Collection reaches the output only through `factsOf`,
   since its owner can change it at any time and no schema is a limit on size. The cell of a File Item
-  reaches it only through `withCell`, and only when `placeOf` says that no newer file can be missing.
+  reaches it only through `withCell`, and only when `placeOf` says that the run knows where the Thing is.
 - No text of a network page stands in the code. It comes from `readLanguages`, goes through
   `escapeHtml` and only then gets our own elements at its placeholders. A text that is missing in a
   language is in English and marked with `lang` and `dir`. `index.json`, the Catalog and its two

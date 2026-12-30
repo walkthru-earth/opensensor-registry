@@ -198,7 +198,8 @@ export const verdictOf = ({ rules, pairs, complete, settled, cell, cellEnd, noFi
 // Where a fixed Thing is now, as { known, cell }. updated is that of its Collection, the end of the last file that the board
 // sent. When the newest files were not read, the last stay can be an old place. So its cell counts only when the check
 // found and read them, or when the stay goes on to updated. With known false the check does not say where the Thing is. No
-// cell with known true means that no file names one, such as when the owner deleted them.
+// cell with known true means that no file names one, such as when the owner deleted them. A store with no listing is complete
+// too while its Catalogs are up to BEHIND_MS late, so there a new cell can come that much later.
 export const placeOf = ({ complete, noFile, cell, cellEnd }, updated, { canonical }) => {
   if (!cell) return { known: noFile === true, cell: null };
   const known = complete === true || canonical.microsOf(cellEnd) >= canonical.microsOf(updated);

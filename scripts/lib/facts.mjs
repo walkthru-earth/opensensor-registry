@@ -65,8 +65,9 @@ export const factsOf = (collection, spec) => {
 export const withCell = (facts, cell) => (facts.mobility === 'fixed' && isCell(cell) ? { ...facts, grid_code: cell } : facts);
 
 // Whether the whole cell lies in the bbox of the Collection, which covers every cell a Thing was ever in.
-export const isInside = (cell, bbox, { canonical }) => {
-  if (!isCell(cell) || bbox?.length !== 4) return false;
+// A text can have the shape of a cell and be none, and h3 throws on that.
+export const isInside = (cell, bbox, { canonical, h3 }) => {
+  if (!isCell(cell) || !h3.isValidCell(cell.slice(3)) || bbox?.length !== 4) return false;
   const [west, south, east, north] = canonical.bboxOf(canonical.geometryOf([cell.slice(3)]));
   const near = canonical.TOLERANCE;
   return bbox[0] <= west + near && bbox[1] <= south + near && bbox[2] >= east - near && bbox[3] >= north - near;

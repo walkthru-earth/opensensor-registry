@@ -741,7 +741,7 @@ test('the cell of the store comes before that of the bbox, and a moving Thing ha
   assert.equal(withCell(facts, NEXT), facts);
 });
 
-test('a cell counts only when no newer file can be missing', () => {
+test('a cell counts only when the run knows where the Thing is', () => {
   const at = (change) => placeOf({ complete: false, settled: false, cell: HOME, cellEnd: '2026-12-23T03:10:00Z', ...change }, '2026-12-23T03:10:00.5Z', spec);
   const no = { known: false, cell: null };
   assert.deepEqual(at({}), no);
@@ -777,7 +777,7 @@ test('a kept cell lies in the bbox of the Collection of today', () => {
   const box = [31.483661593741953, 30.053616173112793, 31.50493258006497, 30.06691390684265];
   for (const cell of [HOME, NEXT]) assert.equal(isInside(cell, box, spec), true);
   assert.equal(isInside(NEXT, [31.49302267818382, 30.053616173112793, 31.50493258006497, 30.063030478861148], spec), false);
-  for (const [cell, bbox] of [[HOME, [10, 10, 11, 11]], [HOME, undefined], [HOME, [1, 2, 3, 4, 5, 6]], [null, box], ['x', box]]) assert.equal(isInside(cell, bbox, spec), false);
+  for (const [cell, bbox] of [[HOME, [10, 10, 11, 11]], [HOME, undefined], [HOME, [1, 2, 3, 4, 5, 6]], [null, box], ['x', box], ['H3-000000000000000', box], ['H3-fffffffffffffff', box]]) assert.equal(isInside(cell, bbox, spec), false);
 });
 
 const markIn = (t) => [t.status, t.errors, t.invalid_since, t.unreachable_since];
