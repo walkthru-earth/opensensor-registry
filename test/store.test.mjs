@@ -9,6 +9,7 @@ import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { checkThing, checkThings } from '../scripts/lib/collection.mjs';
+import { withCell } from '../scripts/lib/facts.mjs';
 import { carry, lastRead, loadHistory } from '../scripts/lib/history.mjs';
 import { readLanguages } from '../scripts/lib/languages.mjs';
 import { buildCatalog, buildIndex, indexText, renderPages } from '../scripts/lib/network.mjs';
@@ -665,8 +666,7 @@ const LIMIT = notChecked('the validator stopped with SIGKILL');
 const MISSED = notChecked('the time for this run was used up', true);
 const NO_ANSWER = { busy: { '*': 503 } };
 const NO_TIME = { budgetMs: 0 };
-const series = () => {
-  const root = storeWith();
+const series = (root = storeWith()) => {
   const world = { last: undefined };
   // more is what the store check gives, or how the read of the Collection ends.
   world.run = async (n, more, at = entry) => {
@@ -681,6 +681,53 @@ const series = () => {
   };
   return world;
 };
+const HOME = 'H3-883e62b129fffff';
+const NEXT = 'H3-883e62b167fffff';
+// A store whose Things moved from HOME to NEXT and back, so far as cells says, one for each data file of the fixture.
+const movedStore = (cells) => storeWith((at) => {
+  updated(at);
+  ['data_0300', 'data_0300_02', 'data_0315'].forEach((name, i) => edit(join(at, MONTH, `day=23/${name}.json`), (d) => { d.properties['grid:code'] = cells[i]; }));
+});
+
+test('the cell of a store is that of its newest File Item, also after a movement', async () => {
+  for (const [cells, now] of [[[HOME, HOME, NEXT], NEXT], [[HOME, NEXT, HOME], HOME], [[NEXT, NEXT, NEXT], NEXT]]) {
+    const { cell, report } = await readsOf({ root: movedStore(cells) });
+    assert.equal(cell, now);
+    assert.equal(report.places.length, 1);
+  }
+  // No File Item names a cell, no store was read, and a report of a validator without places.
+  assert.equal((await readsOf({ root: movedStore([null, 'x', {}]) })).cell, null);
+  assert.equal(LIMIT.cell, null);
+  assert.equal(verdict([]).cell, null);
+});
+
+test('a Thing that moved shows the cell it is in now, and keeps it when a run has no report of its store', async () => {
+  // The Collection of a Thing that moved, with one box over both cells.
+  const root = storeWith((at) => edit(join(at, 'collection.json'), (d) => { d.extent.spatial.bbox[0] = [31.483661593741953, 30.053616173112793, 31.50493258006497, 30.06691390684265]; }));
+  const { run } = series(root);
+  assert.equal((await run(0, { ...GOOD, cell: null })).grid_code, null);
+  assert.equal((await run(1, { ...GOOD, cell: HOME })).grid_code, HOME);
+  assert.equal((await run(2, { ...GOOD, cell: NEXT })).grid_code, NEXT);
+  for (const [n, more] of [[3, LIMIT], [4, MISSED], [5, NO_TIME], [6, NO_ANSWER], [7, LIMIT]]) assert.equal((await run(n, more)).grid_code, NEXT, `day ${n}`);
+  // Another address is another document, so what the last index said of the old one does not count.
+  const moved = { ...entry, entry: { ...entry.entry, collection: URL_OF_THING.replace(BASE, 'https://moved.example.org/') } };
+  assert.equal((await run(8, LIMIT, moved)).grid_code, null);
+  // A report that names no cell says that there is none any more, such as when the owner deleted the files.
+  await run(9, { ...GOOD, cell: NEXT });
+  assert.equal((await run(10, { ...GOOD, cell: null })).grid_code, null);
+  // A text that is no cell never reaches the index.
+  for (const cell of ['<b>', 8, {}, `${NEXT}\n`, 'H3-']) assert.equal((await run(11, { ...GOOD, cell })).grid_code, null, String(cell));
+});
+
+test('the cell of the store comes before that of the bbox, and a moving Thing has none', async () => {
+  const { run } = series();
+  const { grid_code: own } = await run(0, { ...GOOD, cell: null });
+  assert.match(own, /^H3-88/);
+  assert.equal((await run(1, { ...GOOD, cell: NEXT })).grid_code, NEXT);
+  const facts = { mobility: 'moving', grid_code: null };
+  assert.equal(withCell(facts, NEXT), facts);
+});
+
 const markIn = (t) => [t.status, t.errors, t.invalid_since, t.unreachable_since];
 
 test('only a full check that finds the store good clears the mark of an earlier check', async () => {

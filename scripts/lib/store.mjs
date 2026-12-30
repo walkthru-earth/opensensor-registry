@@ -129,7 +129,8 @@ const pairsOf = (findings, counts) => {
 // A report of the validator in a few entries, one for each rule and writer, with how often and the first place.
 // The report leaves findings out above a limit for each rule and kind of document, and those count for the entry of that writer.
 // Its kind board is also the one of a finding that is about no document, so such a rule can have no entry of the board.
-export const summaryOf = ({ findings, findings_left_out: more = {}, counts, listing }, RULES, thumbnail) => {
+// cell is where a fixed Thing is now, from the newest File Item that was read. The run is on one Thing, so it has one place at most.
+export const summaryOf = ({ findings, findings_left_out: more = {}, counts, listing, places = [] }, RULES, thumbnail) => {
   // A full listing with no data file, or only with some that start after the check. Then only a Catalog of the host names a
   // File Item that the validator asks for.
   // Some stores answer 403 for one that its owner deleted, which is no failed read of a document of the board. All other
@@ -156,6 +157,7 @@ export const summaryOf = ({ findings, findings_left_out: more = {}, counts, list
   return {
     rules: [...rules.values()], pairs: pairsOf(findings, counts), complete: counts.data_files > 0 && !findings.some((f) => missed(f, { thumbnail, listing, tried })),
     settled: !sawNothing(findings, counts, listing) && !findings.some((f) => keepsMark(f, writerIn(f))),
+    cell: places[0]?.stays.at(-1)?.grid_code,
   };
 };
 
@@ -173,7 +175,8 @@ const levelOf = ({ rule, severity, writer }, pairs) => {
 //             read, such as older months, does not count, see sawNothing
 //   missed    the run had no time for the check, or could not start it
 //   reported  the validator gave a report
-export const verdictOf = ({ rules, pairs, complete, settled }) => {
+// cell is that of summaryOf, or null.
+export const verdictOf = ({ rules, pairs, complete, settled, cell }) => {
   if (typeof complete !== 'boolean') throw new Error('the report does not say whether it is complete');
   const levels = rules.map((r) => ({ ...r, level: levelOf(r, pairs) }));
   const lines = (level) => levels.filter((f) => f.level === level)
@@ -184,14 +187,14 @@ export const verdictOf = ({ rules, pairs, complete, settled }) => {
     errors: [...broken, ...unread].slice(0, MAX_LINES),
     // First, so that a cut never takes it away.
     warnings: [...(complete ? [] : ['the store was not checked in full']), ...lines('warning')].slice(0, MAX_LINES),
-    complete, read: pairs > 0, settled: settled === true, missed: false, reported: true,
+    complete, read: pairs > 0, settled: settled === true, missed: false, reported: true, cell: cell ?? null,
   };
 };
 
 // The check gave no result. It never marks a Thing, and it never clears a mark, see carry in history.mjs. missed says
 // that the run had no time for the check or could not start it. No document can cause that, since checkStore bounds what
 // the process gets. A check that started and then failed or ran out of the time for one Thing is not missed.
-const NOTHING = { complete: false, read: false, settled: false, missed: false, reported: false };
+const NOTHING = { complete: false, read: false, settled: false, missed: false, reported: false, cell: null };
 export const notChecked = (why, missed = false) => ({
   ...NOTHING, status: 'valid', errors: [], warnings: [`the store was not checked, ${why}`.slice(0, MAX_TEXT)], missed,
 });

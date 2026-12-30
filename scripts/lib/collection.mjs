@@ -9,6 +9,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Worker } from 'node:worker_threads';
+import { withCell } from './facts.mjs';
 import { OutOfTime, Unreachable, fetchDocument } from './fetch.mjs';
 import { checkStore, notChecked } from './store.mjs';
 
@@ -130,7 +131,7 @@ const readThing = async ({ name, id, entry, errors }, spec, options) => {
   const store = options?.store ?? checkStore;
   const { status, errors: broken, warnings, ...how } = await storeOf(store, entry.collection, spec, options, collection);
   const checked = { ...result, status, errors: broken, warnings, storeChecked: how.complete === true, store: how };
-  return status === 'valid' ? { ...checked, collection, facts, notes } : checked;
+  return status === 'valid' ? { ...checked, collection, facts: withCell(facts, how.cell), notes } : checked;
 };
 
 // Reads and checks one entry. The status is valid, invalid, unreachable, or unread when the time of the run ended first,

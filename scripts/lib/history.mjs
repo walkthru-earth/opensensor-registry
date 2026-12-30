@@ -55,6 +55,13 @@ export const lastRead = ({ id, entry }, history, now) => {
   return waiting ? Date.parse(waiting) - 1 : Date.parse(last.read);
 };
 
+// The cell that the last index has for a Thing whose store gave no report in this run, or null. Without it the cell of a
+// Thing that moved would be gone for a day whenever the time runs out. A report with no cell says that there is none.
+export const lastCell = ({ id, url, store }, history) => {
+  const old = history.things.get(id);
+  return store?.reported === false && url && old?.collection === url && old.mobility === 'fixed' ? old.grid_code : null;
+};
+
 const knownOf = (old) => Object.fromEntries(KNOWN.map((key) => [key, old[key] ?? null]));
 
 // How much of the time since first, the first failure, does not count to the 30 days, in ms. The last index knows it up

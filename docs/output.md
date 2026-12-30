@@ -22,7 +22,20 @@ stale.
 | `store_mark` | The `status` and `errors` that a check of the store set, until a later check clears them, or `null` |
 | `store_waiting_since` | Since when the store waits for its check, when the last read of the Thing left no time for it. Otherwise `null` |
 | `title`, `mobility`, `bbox`, `temporal`, `updated` | As in the Collection, with the title on one line, without the characters that change the direction of the text around it, and cut at 200 characters. `temporal` is start and end, and the end is `null` while it runs |
-| `grid_code` | `H3-` and the cell of a fixed Thing. The Collection does not name the cell, so it comes from the bbox, and only when the bbox is exactly that of one cell. Otherwise `null` |
+| `grid_code` | `H3-` and the cell where a fixed Thing is now, see [A Thing that moved](#a-thing-that-moved). `null` for a moving Thing and when no cell is known |
+
+## A Thing that moved
+
+The owner of a fixed Thing can move it to another place. It stays fixed, and each change of its cell counts as a movement. The
+Collection then has one `bbox` over all cells it was ever in, which never gets smaller. So the middle of `bbox` is not where
+the Thing is, and `grid_code` is.
+
+- `grid_code` is the cell of the newest File Item that the check of the store read. opensensor-validator gives it, as the last
+  stay in `places` of its report.
+- When the store gave no cell, it comes from the `bbox`, but only when that is exactly the box of one cell.
+- When the store was not checked in a run, such as when the time ran out, the cell of the last index stays.
+- The cells and times before that are not in `index.json`. They are in the File Items of the store, and
+  opensensor-validator lists them all when it reads the whole Thing.
 
 ## The link to one row
 
