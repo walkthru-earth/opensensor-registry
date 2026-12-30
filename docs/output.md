@@ -30,12 +30,17 @@ The owner of a fixed Thing can move it to another place. It stays fixed, and eac
 Collection then has one `bbox` over all cells it was ever in, which never gets smaller. So the middle of `bbox` is not where
 the Thing is, and `grid_code` is.
 
-- `grid_code` is the cell of the newest File Item that the check of the store read. opensensor-validator gives it, as the last
-  stay in `places` of its report.
-- When the store gave no cell, it comes from the `bbox`, but only when that is exactly the box of one cell.
-- When the store was not checked in a run, such as when the time ran out, the cell of the last index stays.
-- The cells and times before that are not in `index.json`. They are in the File Items of the store, and
-  opensensor-validator lists them all when it reads the whole Thing.
+These are tried in this order.
+
+1. The cell of the last stay in `places` of the opensensor-validator report, which is that of the newest File Item. When a run
+   could not read the newest files, that can be an old place. So it counts only when the check was complete, or when the stay
+   goes on to the `updated` of the Collection.
+2. The cell of the `bbox`, when that is exactly the box of one cell. This is a Thing that never moved.
+3. The cell of the last index, when this run could not tell where the Thing is, such as when the time ran out or a Catalog gave
+   no answer. It must lie in the present `bbox`. `store_checked` says when the newest files were last read.
+
+When the check saw that no file is left, only the second one counts. The cells and times before the present one are not in
+`index.json`. They are in the File Items of the store. A run of opensensor-validator on the whole Thing lists the newest 100 stays.
 
 ## The link to one row
 

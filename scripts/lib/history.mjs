@@ -1,4 +1,5 @@
 // What the last published index.json knew. It is the only memory of the build, since no job can write to the repository.
+import { isInside } from './facts.mjs';
 import { Unreachable, fetchDocument } from './fetch.mjs';
 
 export const GRACE_DAYS = 30;
@@ -55,11 +56,12 @@ export const lastRead = ({ id, entry }, history, now) => {
   return waiting ? Date.parse(waiting) - 1 : Date.parse(last.read);
 };
 
-// The cell that the last index has for a Thing whose store gave no report in this run, or null. Without it the cell of a
-// Thing that moved would be gone for a day whenever the time runs out. A report with no cell says that there is none.
-export const lastCell = ({ id, url, store }, history) => {
+// The cell that the last index has for a good Thing when this run does not say where it is, see placeOf, or null. Without
+// it the cell of a Thing that moved would be gone for a day whenever the time runs out. A cell outside the bbox of today is
+// from another life of the Thing, such as before its owner deleted all files and began again.
+export const lastCell = ({ id, url, placeKnown, facts }, history, spec) => {
   const old = history.things.get(id);
-  return store?.reported === false && url && old?.collection === url && old.mobility === 'fixed' ? old.grid_code : null;
+  return placeKnown === false && url && old?.collection === url && old.mobility === 'fixed' && isInside(old.grid_code, facts?.bbox, spec) ? old.grid_code : null;
 };
 
 const knownOf = (old) => Object.fromEntries(KNOWN.map((key) => [key, old[key] ?? null]));

@@ -11,7 +11,7 @@ import { join } from 'node:path';
 import { Worker } from 'node:worker_threads';
 import { withCell } from './facts.mjs';
 import { OutOfTime, Unreachable, fetchDocument } from './fetch.mjs';
-import { checkStore, notChecked } from './store.mjs';
+import { checkStore, notChecked, placeOf } from './store.mjs';
 
 // A check can take the square of the length of a list, so a document of 1 MiB could run for hours. The largest known
 // Collection has about 1500 values, and 50 in its longest list. A document that stays under these numbers and is still
@@ -131,7 +131,9 @@ const readThing = async ({ name, id, entry, errors }, spec, options) => {
   const store = options?.store ?? checkStore;
   const { status, errors: broken, warnings, ...how } = await storeOf(store, entry.collection, spec, options, collection);
   const checked = { ...result, status, errors: broken, warnings, storeChecked: how.complete === true, store: how };
-  return status === 'valid' ? { ...checked, collection, facts: withCell(facts, how.cell), notes } : checked;
+  if (status !== 'valid') return checked;
+  const place = placeOf(how, facts.updated, spec);
+  return { ...checked, collection, facts: withCell(facts, place.cell), notes, placeKnown: place.known };
 };
 
 // Reads and checks one entry. The status is valid, invalid, unreachable, or unread when the time of the run ended first,

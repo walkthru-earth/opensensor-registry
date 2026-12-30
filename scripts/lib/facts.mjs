@@ -41,8 +41,8 @@ export const checkedFacts = ({ title: given, mobility, bbox, grid_code: cell, te
   };
 };
 
-// The Collection names no cell, only its File Items do. The check of the store reads the newest ones, see withCell. This is
-// for a Thing whose store gave no cell. A fixed Thing that never moved has the bbox of its one cell, so the cell in the
+// The Collection names no cell, only its File Items do. The check of the store reads the newest ones, see placeOf in store.mjs.
+// This is for a Thing whose store gave no cell. A fixed Thing that never moved has the bbox of its one cell, so the cell in the
 // middle is the right one exactly when its own bbox is the same. The bbox of a Thing that moved covers all its cells and
 // never gets smaller, so it gives null, and so does anything else.
 const cellOf = ({ mobility, bbox }, { canonical, h3 }) => {
@@ -61,5 +61,13 @@ export const factsOf = (collection, spec) => {
   return { ...facts, grid_code: cellOf(facts, spec) };
 };
 
-// The facts with the cell of the newest File Item, which is where a fixed Thing is now. A value that is no cell changes nothing.
+// The facts with the cell where a fixed Thing is now. A value that is no cell changes nothing.
 export const withCell = (facts, cell) => (facts.mobility === 'fixed' && isCell(cell) ? { ...facts, grid_code: cell } : facts);
+
+// Whether the whole cell lies in the bbox of the Collection, which covers every cell a Thing was ever in.
+export const isInside = (cell, bbox, { canonical }) => {
+  if (!isCell(cell) || bbox?.length !== 4) return false;
+  const [west, south, east, north] = canonical.bboxOf(canonical.geometryOf([cell.slice(3)]));
+  const near = canonical.TOLERANCE;
+  return bbox[0] <= west + near && bbox[1] <= south + near && bbox[2] >= east - near && bbox[3] >= north - near;
+};
