@@ -212,7 +212,7 @@ Tested on 2026-12-29 from a computer, with a small S3 server on it in
 
 ## Sources
 
-1. <https://github.com/walkthru-earth/stac-opensensor/blob/3e0b05687dfab94c673f75c763667bed745d9a9f/docs/catalog-host.md>
+1. <https://github.com/walkthru-earth/stac-opensensor/blob/770f0886eb8c72a7b3a3abd609f17c245ea10ec0/docs/catalog-host.md>
 2. `tools/upload_catalog.mjs` and `docs/shared/development.md` in
    <https://github.com/walkthru-earth/opensensor-space-firmware>, read at commit
    `019d3fab`
