@@ -2,9 +2,11 @@
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { createServer } from 'node:http';
+import { connect } from 'node:net';
 import { join } from 'node:path';
+import { Readable } from 'node:stream';
 import { after, afterEach, test } from 'node:test';
-import { encoded, kindOf } from '../src/files.ts';
+import { DROPPED_BYTES, encoded, kindOf } from '../src/files.ts';
 import worker, { handle } from '../src/index.ts';
 import { checkOf, masterOf, secretOf, versionOf } from '../src/keys.ts';
 import { OUTSIDE } from '../src/outside.ts';
@@ -439,6 +441,84 @@ test('the largest File Item of a moving Thing goes in', async () => {
   assert.equal((await source.send(ITEM, { body })).status, 200, String(body.length));
   // The numbers in docs/hosting.md.
   assert.deepEqual([JSON.stringify(geometry).length, body.length].map((bytes) => Math.round(bytes / 1000)), [27, 33]);
+});
+
+// A server on this computer in front of the Worker. Like the runtime of Cloudflare it closes the connection when the answer is there and the
+// body is still on its way. That one waits for 64 KiB or a second more, and this one for nothing.
+const serve = async (source: Awaited<ReturnType<typeof start>>) => {
+  const server = createServer(async (incoming, response) => {
+    const headers = Object.fromEntries(Object.entries(incoming.headers).map(([name, value]) => [name, String(value)]));
+    const request = new Request(`https://${HOST}${incoming.url}`, { method: incoming.method, headers, body: Readable.toWeb(incoming), duplex: 'half' } as unknown as RequestInit);
+    const answer = await handle(request, source.env, source.outside);
+    const text = await answer.text();
+    if (!incoming.complete) return incoming.socket.resetAndDestroy();
+    response.writeHead(answer.status, { connection: 'close' }).end(text);
+  });
+  await new Promise<void>((ready) => { server.listen(0, '127.0.0.1', ready); });
+  after(() => { server.close(); server.closeAllConnections(); });
+  return (server.address() as { port: number }).port;
+};
+// A client that does what HttpsTransport of the firmware does. It sends the whole file in parts and only then reads. The answer, or what
+// went wrong before it.
+const sendAll = async (port: number, name: string, body: Uint8Array) => {
+  const request = await boardPut(name, { body });
+  const lines = [`PUT ${new URL(request.url).pathname} HTTP/1.1`, `host: ${HOST}`, ...[...request.headers].filter(([key]) => key !== 'host').map(([key, value]) => `${key}: ${value}`)];
+  const socket = connect(port, '127.0.0.1');
+  socket.pause();
+  let failed = false;
+  socket.on('error', () => { failed = true; });
+  const write = (data: string | Uint8Array) => new Promise<void>((done) => { socket.write(data, () => done()); });
+  await write(`${lines.join('\r\n')}\r\n\r\n`);
+  for (let at = 0; at < body.length && !failed; at += 4096) {
+    await write(body.subarray(at, at + 4096));
+    // As over a radio, so that an early answer has the time to close the connection.
+    await new Promise((done) => { setImmediate(done); });
+  }
+  if (failed) return 'the send failed';
+  const parts: Buffer[] = [];
+  await new Promise<void>((done) => { socket.on('data', (part: Buffer) => parts.push(part)).on('close', () => done()).resume(); });
+  const text = Buffer.concat(parts).toString();
+  return failed || !text ? 'the send failed' : `${text.slice(9, 12)} ${/<Code>([^<]*)</.exec(text)?.[1]}`;
+};
+
+test('a board that sends all before it reads gets each refusal of a file', async () => {
+  const source = await start();
+  const port = await serve(source);
+  const [far, blank] = [(name: string) => name.replace('year=2026', 'year=2029'), (bytes: number) => Buffer.alloc(bytes, 0x20)];
+  // By the date, the size, the footer, and the two that stop the board. Its person needs the code too.
+  const cases: [string, Uint8Array, string][] = [
+    [far(PARQUET), parquet(), '400 ObjectNotAccepted'], [far(PARQUET), padded(256 * 1024), '400 ObjectNotAccepted'],
+    [PARQUET, padded(256 * 1024 + 1), '400 ObjectNotAccepted'], [PARQUET, padded(DROPPED_BYTES), '400 ObjectNotAccepted'], [ITEM, blank(435_024), '400 ObjectNotAccepted'],
+    [PARQUET, parquet('moving', undefined, ' '.repeat(200_000)), '400 ObjectNotAccepted'], [PARQUET, blank(256 * 1024), '400 ObjectNotAccepted'],
+    [far(ITEM), blank(40 * 1024), '400 DateInFuture'], [ITEM, Buffer.from(JSON.stringify(item({ properties: { 'opensensor:mobility': 'moving' } })).padEnd(40 * 1024)), '400 MovingThing'],
+    [COLLECTION, blank(300_000), '413 EntityTooLarge'],
+  ];
+  assert.deepEqual(await Promise.all(cases.map(([name, body]) => sendAll(port, name, body))), cases.map(([, , answer]) => answer));
+  assert.equal(source.got.length, 0);
+  // A file that no board writes. The answer comes at once, and this client never sees it.
+  assert.equal(await sendAll(port, PARQUET, blank(4 * DROPPED_BYTES)), 'the send failed');
+});
+
+test('a refused file is read up to a limit, and nothing of one that says it is longer', async () => {
+  const source = await start();
+  const count = async (length: string | undefined, name = PARQUET.replace('year=2026', 'year=2029')) => {
+    const signed = await boardPut(name, { late: { 'content-length': length } });
+    let bytes = 0;
+    // It never ends by itself.
+    const body = new ReadableStream({ pull: (to) => { bytes += 64 * 1024; to.enqueue(new Uint8Array(64 * 1024)); } }, { highWaterMark: 0 });
+    const answer = await handle(new Request(signed, { method: 'PUT', body, duplex: 'half' } as unknown as RequestInit), source.env, source.outside);
+    return [bytes, ...await codeOf(answer)];
+  };
+  assert.deepEqual(await count(String(DROPPED_BYTES)), [DROPPED_BYTES + 64 * 1024, 400, 'ObjectNotAccepted']);
+  assert.deepEqual(await count(undefined), [DROPPED_BYTES + 64 * 1024, 400, 'ObjectNotAccepted']);
+  assert.deepEqual(await count(String(DROPPED_BYTES + 1)), [0, 400, 'ObjectNotAccepted']);
+  assert.deepEqual(await count(String(DROPPED_BYTES + 1), PARQUET), [0, 400, 'ObjectNotAccepted']);
+  // A stranger is not read at all.
+  const stranger = await boardPut(PARQUET, { secret: 'x' });
+  assert.deepEqual(await codeOf(await handle(stranger, source.env, source.outside)), [403, 'SignatureDoesNotMatch']);
+  assert.equal(stranger.bodyUsed, false);
+  // The largest that the firmware can write with all 128 columns, 8 groups of 90 rows and nothing compressed, as in the test of the sizes.
+  assert.ok(720 * (124 * 4 + 3 * 8 + 25) + 8 * 128 * 180 + 16 * 1024 < DROPPED_BYTES);
 });
 
 test('a file that is hours ahead goes in, and only one of a day too far is refused for good', async () => {

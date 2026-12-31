@@ -135,6 +135,11 @@ const KINDS: Kind[] = [
   { pattern: `_probe/thing=<id>/overwrite/${PROBE}`, bytes: 256, type: 'application/json', once: false },
 ];
 
+// A board reads an answer only after it has sent the whole file. When the connection ends before that, it takes it for a fault of the network
+// and sends the same file again for ever. So a file that is refused by its name or its size is read first, up to this many bytes. The firmware
+// can write no data file of more than about 600 kB and no File Item of more than 435,024 bytes, also with all 128 columns, docs/hosting.md.
+export const DROPPED_BYTES = 1024 * KIB;
+
 // thing is a UUID that was checked, so it holds nothing a pattern reads.
 export const kindOf = (thing: string, name: string) => KINDS.find(({ pattern }) => new RegExp(`^${pattern.replace('<id>', thing)}$`).test(name));
 

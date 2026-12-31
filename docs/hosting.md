@@ -216,6 +216,10 @@ so look at them again when a board gets more columns or writes more rows.
 - **Collection.** The firmware gives it 16 KiB and 960 bytes for each column, which is about 70 kB for the board with the most columns. The larger one of the two in the store has 29 kB.
 - **Guides.** 24 KiB is the limit of the firmware itself.
 
+**A refused file is read first.** A board reads an answer only after it has sent the whole file, and a connection that ends before that is a fault of the network to it, so it would send the same file for ever. So the Worker
+reads a file that it refuses for its date or size to the end, up to 1 MiB, and keeps nothing of it. No board can write a larger one. With all 128 columns and 720 rows, the most of the firmware, a data file has less than 600 kB,
+and the largest File Item is 435,024 bytes. A file above 1 MiB, such as one that a person put on the card, gets the same answer at once, and the board may not see it and try again. Take that file off the card.
+
 The root Catalog and the ones of a year and a month belong to the daily workflow, so their names are refused.
 
 - **A finished file is never replaced.** The store answers 412 when the name is there, and the Worker passes that on with the ETag.
