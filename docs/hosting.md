@@ -81,7 +81,8 @@ Everyone may ask for it, by their own choice. It is off until then. Read this to
    "Host my Thing" as well. Read [which names become public](#which-names-become-public) before you ask.
 2. Leave the upload off until a maintainer says that the place is open for its trips, and from what time on, which is about a day after the yes is written down. Do not carry a sensor that is set to Fixed, since all its rows would name the wrong place.
    A sensor that has no key yet gets one now. Do steps 2 and 3 [for an owner](#for-an-owner), and step 4 after its first upload.
-3. Copy the files from before that time that it made as Moving, and take them off the card.
+3. Copy the files from before that time that it made as Moving, and take them off the card. They are in the folder `output/thing=<uuid>/` on it, by year, month and day. **The folders and the names have the time in UTC**, and
+   so has the time that the maintainer names. So `data_2300` starts at 23:00 UTC. Turn the board off before you take the card out.
 4. **Set the sensor to Moving only after that answer**, and then turn the upload on. The change starts a new file, and each file from then on goes in. The yes counts from the start of a quarter of an
    hour, the same as each file, so no file is partly before it.
 
@@ -93,11 +94,21 @@ All files of a sensor have its UUID. So one public place with your name next to 
 | --- | --- | --- |
 | The request | The form shows your GitHub name | Ask by mail, and take a yes back or ask for a removal by mail too |
 | The Collection and its `README.md` on the store, and the pages and Catalogs that are made from them | The site name, the organisation, the description and the link that you type into the app. The app needs an organisation, and it is the name that others have to give when they use the data | Type a name that is not yours, before the first upload. It can be a made up one. For `up.source_url` take `https://registry.opensensor.space/#<uuid>` |
+| Each data file | The **Deployment ID** and the serial number of a sensor, when you type them into the app. A finished file never changes, so they stay in it | Leave both empty before the first file is made. A change counts for new files only |
 | The entry in the registry | The contact, which is a GitHub name or an email address, and who opened the pull request | Choose **Continue without an account** in [the form](https://registry.opensensor.space/admin/), or ask in the mail that a maintainer adds the entry. Both write `guest: true` and no contact |
 | The list of those who said yes | The UUID and the time | Nothing to do. It has no name |
 
-**A sensor that stands next to your name already**, in an entry, an issue or its Collection, stays there, since the past of this repository is public too. A factory reset gives it a new UUID and keeps the
-files on the card. Copy them and take them off, then ask with the new UUID. Do not type the serial number of a sensor in again, since it stands in each file. A trip can still show who you are by the places it goes to.
+A trip can still show who you are by the places it goes to.
+
+**A new name alone needs no reset.** Change the site name, the organisation, the description or the link in the app. The board writes its Collection and `README.md` again with the next upload. Copies that others made keep the old name.
+
+**When your name stands next to the UUID already**, in an entry, an issue or a data file that is public, it stays there, since the past of this repository is public too. Then only a new UUID helps, and that needs a factory reset of the board.
+
+- It keeps all files. They stay on the card under the old UUID, and the board does not upload them any more.
+- It gives the board a new UUID. The old key does not fit it, so ask with the new one.
+- It erases all settings, such as the Wi-Fi, the PIN, the place, the names and the upload target with its key. The board records nothing until you have set it up again.
+- The app cannot do it. It needs a USB cable, a computer and the PIN of the board, with the command `parquet factory-reset <pin>`.
+  [The firmware](https://github.com/walkthru-earth/opensensor-space-firmware/blob/main/docs/shared/security-hardening.md#factory-reset) has the details. Write to hi@walkthru.earth if you want help, and never send the PIN.
 
 ### Stop
 
@@ -116,7 +127,7 @@ You can do it at any time.
 2. Set the sensor to Fixed. If not, its Collection still says moving, the board stops and [the daily check](checks.md#a-hosted-thing-that-moves) marks the Thing. A sensor that still travels keeps its upload off.
 3. Copy the moving files that wait on the card, then take them off, each data file together with its File Item. Firmware v0.1.0 stops at the first one that is refused, also when the sensor is set to Fixed. And when a data file
    went in and its File Item did not, each firmware stops at that Item with `MovingThing`.
-4. Turn the upload on after a maintainer says that the deploy is done.
+4. Turn the upload on after a maintainer says that the deploy is done, and not before the sensor was Fixed for 15 minutes. Then a fixed file is finished, and the Collection can follow it.
 
 **How a reader tells moving from fixed.** An owner can change a sensor from one to the other, and finished files never change.
 
@@ -268,12 +279,13 @@ node scripts/host-thing.mjs <uuid> --moving
 It writes a time into `gateway/moving.json` from which the yes counts, the first quarter of an hour that is at least 24 hours away. **Never write a name, an address or how the request came into the list, the commit or the pull request**, since the file and its past are public.
 
 1. Open a pull request with the list, **merge it before that time** and deploy the Worker as above. A yes that comes to main later than its own time would reach back to trips that are on the card already. So CI and
-   `npm run deploy` refuse it. Then take the line out, run the script again and merge that.
+   `npm run deploy` refuse it. Then take the line out, run the script again and merge that. **Look at the time in the list right before you merge.** The check of the pull request does not run again when that time passes, so it can
+   be green from before.
 2. Look at the output of the deploy. It says how many Things may send moving files.
 3. Wait until the deploy is done and the time in the list is 15 minutes past, which leaves room for a clock of the board that is behind. **Only then tell the owner** to set the sensor to Moving, with that time.
    A moving file that comes earlier is refused for good.
 
-**Take a yes back.** Tell the owner [the steps](#stop), with the upload off first. Take the line out in a pull request, merge it and deploy. Then say that it is done. A line that comes back needs a later time, so files from the time between never go in. The script does that by itself, and CI and
+**Take a yes back.** Tell the owner [the steps](#stop), with the upload off first. Take the line out in a pull request, merge it and deploy. Then say that it is done. When the deploy names a late yes of another Thing, take that line out in the same pull request too, and give that Thing a new time after it. A line that comes back needs a later time, so files from the time between never go in. The script does that by itself, and CI and
 `npm run deploy` compare the list with its past. The [end of a key](#end-the-key-of-one-thing) takes this line out too.
 
 ### A new key
@@ -283,7 +295,7 @@ board stops until its owner types the new one, and then sends what waited.
 
 ### End the key of one Thing
 
-1. Take its line out of `gateway/hosted.json`, and out of `gateway/moving.json` when it has one, in a pull request and merge it.
+1. Take its line out of `gateway/hosted.json`, and out of `gateway/moving.json` when it has one, in a pull request and merge it. When the deploy names a late yes of another Thing, take that line out in the same pull request too, and give that Thing a new time after it.
 2. Deploy the Worker as above. **The key works until the deploy**, not until the merge.
 3. Each upload of the board now gets 403 `InvalidAccessKeyId`, and the board stops. An upload that had started can still end, so
    wait a minute before the next step.

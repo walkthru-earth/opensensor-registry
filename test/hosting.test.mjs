@@ -238,10 +238,14 @@ test('the form for a Thing that moves has the whole notice, and the guide says t
     for (const words of [/This makes trips public/, /every 10 seconds/, /0\.74 km²/, /where\s+you live and work/, /nobody is home/, /cannot be taken back/, /not the copies of others/, /research and education, but not limited to them/,
       /CC BY 4\.0 lets anyone use the data for any purpose, also for business/, /your GitHub name next\s+to the/, /write to hi@walkthru\.earth/,
       // A person who writes a mail to keep a name away must not be named by another form, the Collection or the entry.
-      /for the (upload )?key of the board too/, /do not send the\s+form/i, /site name/, /organisation/, /not yours/, /registry can have no contact|\*\*Continue without an account\*\*/]) assert.match(text, words);
+      /for the (upload )?key of the board too/, /do not send the\s+form/i, /site name/, /organisation/, /not yours/, /Deployment ID/, /registry can have no contact|\*\*Continue without an account\*\*/]) assert.match(text, words);
   }
   assert.ok(notice.includes('docs/hosting.md#which-names-become-public'));
   assert.match(guide, /\n### Which names become public\n/);
+  // The one step that erases a board is told with all that it does, and never for a change of a name.
+  for (const words of [/A new name alone needs no reset/, /keeps all files/, /new UUID/, /erases all settings, such as the Wi-Fi, the PIN, the place/, /upload target with its key/, /app cannot do it/, /USB cable/, /parquet factory-reset <pin>/]) assert.match(guide, words);
+  // A late yes of one Thing must not hold up the end of a key or of the yes of another one for long.
+  assert.equal(docs.split('names a late yes of another Thing, take that line out in the same pull request').length, 3);
   // No text for a Thing that moves asks for what is not true of it, and the way of the owner starts after the form for a fixed one.
   assert.doesNotMatch(terms.map(({ label }) => label).join('\n'), /stays in one place/);
   assert.match(docs, /\n## For an owner\n\nA sensor that moves starts with step 2/);

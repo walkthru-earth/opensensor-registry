@@ -23,7 +23,7 @@ body:
 
         **This request is public.** It puts your GitHub name next to the Thing ID, and so next to the trips. If you do not want that, write to hi@walkthru.earth and do not send this form.
 
-        **The names that you type into the app are public too**, such as the site name and the organisation. The Collection and its README.md show them next to the trips. Choose names that are not yours if you want. An entry in the registry can have no contact. [The guide](https://github.com/walkthru-earth/opensensor-registry/blob/main/docs/hosting.md#which-names-become-public) says how.
+        **The names that you type into the app are public too**, such as the site name and the organisation. The Collection and its README.md show them next to the trips. Choose names that are not yours if you want. The Deployment ID stands in each data file for good, so leave it empty. An entry in the registry can have no contact. [The guide](https://github.com/walkthru-earth/opensensor-registry/blob/main/docs/hosting.md#which-names-become-public) says how.
 
         This request asks for the upload key of the board too. Do not send the form for a sensor that stays in one place as well.
   - type: input
