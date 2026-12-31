@@ -2,7 +2,7 @@
 # TURNSTILE_SECRET and GUEST_APP_PRIVATE_KEY are set with "wrangler secret put" and never written here.
 name = "opensensor-intake"
 main = "src/index.ts"
-compatibility_date = "2026-12-01"
+compatibility_date = "2026-12-17"
 workers_dev = true
 preview_urls = false
 
