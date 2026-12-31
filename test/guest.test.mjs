@@ -128,6 +128,25 @@ test('the CMS of a guest gets a storage of its own and never the real one', () =
   assert.equal(open().window.localStorage.getItem('a'), null);
 });
 
+test('a sign out of the other form in another tab does not reach the CMS of a guest, and still ends each tab of that form', () => {
+  // How the CMS hears of it. When a new version does it in another way, this test and guest.js need a look.
+  assert.equal([...read('sveltia-cms.js').matchAll(/globalThis\.addEventListener\?\.\(`storage`,/g)].length, 2);
+  for (const lang of ['en-US', 'ar']) {
+    const { page } = open(lang);
+    const tab = new EventTarget();
+    const heard = [];
+    // guest.js runs before the CMS, so its listener is the first.
+    tab.addEventListener('storage', page.listeners.storage);
+    tab.addEventListener('storage', () => heard.push('storage'));
+    tab.addEventListener('pageshow', () => heard.push('pageshow'));
+    for (const name of ['storage', 'pageshow']) tab.dispatchEvent(new Event(name));
+    assert.deepEqual(heard, ['pageshow'], lang);
+    assert.deepEqual(page.went, [], lang);
+  }
+  // A person with an account must be signed out everywhere, so nothing on that page may stop the event.
+  for (const file of ['index.html', 'locales.js', 'form.js', 'guest-start.js', 'guest-texts.js']) assert.doesNotMatch(read(file), /stopImmediatePropagation|['"]storage['"]/, file);
+});
+
 test('Save opens the page of the Worker with the values in the fragment, once', async () => {
   const notes = 'roof & garden + 100% #1 =\nجهاز';
   const { page, history, location } = await save('ar', { collection: COLLECTION, notes });

@@ -2,7 +2,7 @@
 // address. Our policy blocks that host, so this sends exactly those addresses to the copies in locales/ here.
 // Every other request passes unchanged. To add a language or update the version, see docs/cms.md.
 {
-  const FROM = 'https://unpkg.com/@sveltia/cms@5.22.0/locales/';
+  const FROM = 'https://unpkg.com/@sveltia/cms@5.28.1/locales/';
   const NAME = /^[a-z]{2}(?:-[A-Z]{2})?\.json$/;
   const original = window.fetch;
   window.fetch = function fetch(...args) {
