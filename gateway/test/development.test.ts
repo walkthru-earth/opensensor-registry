@@ -117,16 +117,19 @@ const started = join(copy, 'started.json');
 const tool = join(copy, 'gateway/node_modules/.bin/wrangler');
 mkdirSync(join(copy, 'gateway/node_modules/.bin'), { recursive: true });
 writeFileSync(tool, `#!${process.execPath}
-const { readFileSync, writeFileSync } = require('node:fs');
+const { existsSync, readFileSync, writeFileSync } = require('node:fs');
 const args = process.argv.slice(2);
+// As wrangler does it, a file .env in the folder where it starts counts for what is not set or empty.
+const file = existsSync('.env') ? readFileSync('.env', 'utf8').split('\\n').map((line) => line.split('=')) : [];
+for (const [name, value] of file) if (name && !process.env[name]) process.env[name] = value;
 writeFileSync(${JSON.stringify(started)}, JSON.stringify({ args, config: JSON.parse(readFileSync(args.at(-1), 'utf8')), override: process.env.WRANGLER_CI_OVERRIDE_NAME, env: process.env.CLOUDFLARE_ENV }));
 `);
 chmodSync(tool, 0o755);
 const TASKS = [['check'], ['deploy'], ['delete'], ['secret', 'MASTER_SECRET'], ['secret', 'SOURCE_KEY']];
-const startWith = (gateway: unknown, args: string[], script = 'dev.mjs') => {
+const startWith = (gateway: unknown, args: string[], script = 'dev.mjs', env: Record<string, string | undefined> = {}) => {
   rmSync(started, { force: true });
   writeFileSync(join(copy, 'places.json'), JSON.stringify({ ...PLACES, development: { ...development, gateway } }));
-  const { status, stderr } = spawnSync(process.execPath, [join(copy, 'gateway', script), ...args], { encoding: 'utf8', input: '', env: { ...process.env, WRANGLER_CI_OVERRIDE_NAME: 'opensensor-gateway', CLOUDFLARE_ENV: 'other' } });
+  const { status, stderr } = spawnSync(process.execPath, [join(copy, 'gateway', script), ...args], { encoding: 'utf8', input: '', cwd: join(copy, 'gateway'), env: { ...process.env, CLOUDFLARE_ENV: 'other', WRANGLER_CI_OVERRIDE_NAME: 'opensensor-gateway', ...env } });
   return { status, stderr, run: existsSync(started) ? JSON.parse(readFileSync(started, 'utf8')) : undefined };
 };
 
@@ -135,7 +138,21 @@ test('each command names the Worker of development, whatever the environment say
     const { status, stderr, run } = startWith(development.gateway, args);
     assert.equal(status, 0, stderr);
     assert.deepEqual([run.args.at(-2), run.args.at(-1)], ['--config', join(copy, 'gateway/.dev/wrangler.json')]);
-    assert.deepEqual([run.config.name, run.config.routes[0].pattern, run.override, run.env], [development.gateway.worker, development.gateway.host, undefined, '']);
+    assert.deepEqual([run.config.name, run.config.routes[0].pattern, run.override, run.env], [development.gateway.worker, development.gateway.host, development.gateway.worker, '']);
+  }
+});
+
+test('a file .env in gateway/ that names the Worker of production has no effect', () => {
+  const file = join(copy, 'gateway/.env');
+  writeFileSync(file, 'WRANGLER_CI_OVERRIDE_NAME=opensensor-gateway\n');
+  try {
+    for (const args of TASKS) for (const old of [undefined, '', 'opensensor-gateway']) {
+      const { status, stderr, run } = startWith(development.gateway, args, 'dev.mjs', { WRANGLER_CI_OVERRIDE_NAME: old });
+      assert.equal(status, 0, stderr);
+      assert.equal(run.override, development.gateway.worker);
+    }
+  } finally {
+    rmSync(file);
   }
 });
 

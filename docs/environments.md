@@ -76,8 +76,8 @@ when a file was sent in parts, so download both and compare them.
 
 ## Who may write
 
-**Change nothing on production before [step 7 of the switch](#the-switch).** The Thing `6875c9dc-b5ba-4461-9154-ea2770be9879` does not use the gateway yet. It moves in step 5. A board that is refused stops until a person
-acts, so an access that is taken away too early stops a live sensor.
+**Change nothing on production before [step 7 of the switch](#the-switch).** A board that is refused stops until a person acts, so an access that is taken away too early
+can stop a live sensor.
 
 Look at the list now, and again in step 7. These commands change nothing.
 
@@ -266,7 +266,7 @@ A Parquet file and a File Item have only relative links, so a move does not chan
    *Way back.* The old target. The board finds its old record on the card and sends only what is new. After way B the old Thing id does not come back.
 6. **One pull request for the entries.** Way A changes the address in each entry. Way B adds the new entries and takes the old ones out. The merge starts the daily workflow.
    *Check.* The run is green, the network page and `https://data.source.coop/walkthru-earth/opensensor-space/things/catalog.json` have the Things. *Way back.* Take the pull request back.
-7. **Look at [who may write](#who-may-write) again**, once every live Thing sends its files through the gateway, `6875c9dc` too. Then take away what is not in the table.
+7. **Look at [who may write](#who-may-write) again**, once every Thing in our product has a line in `gateway/hosted.json` and sends its files through the gateway. Then take away what is not in the table.
    *Check.* A next file of each board arrives. *Way back.* The same command with `=write`.
 8. **Clean up**, only after a clear yes to the exact list and number of files, and only when nothing reads the old folders any more. The app has the folder for hosted Things in its code, so
    its release with `things/` comes before a place for anyone else. The folders are `dev/`, `_archive/`, `enviroplus/`, `enviroplus-health/`, `openaq/`, `openaq-aggregates/` and `share/`.
