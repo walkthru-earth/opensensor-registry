@@ -8,8 +8,9 @@
 #
 #   build   reads the documents of the test Things. It cannot sign in anywhere,
 #           and the site is a file to download from the run
-#   store   signs in to the product of development and uploads the Catalogs. It
-#           installs nothing and reads no document of a Thing
+#   store   waits for the click of the owner, signs in to the product of
+#           development and uploads the Catalogs. It installs nothing and
+#           reads no document of a Thing
 #
 # All names come from places.json, and there is no variable.
 name: Development
@@ -80,7 +81,7 @@ jobs:
         timeout-minutes: 15
         env:
           STORE_URL: ${{ steps.place.outputs.store }}
-        run: node scripts/store-catalog.mjs "${STORE_URL}" --host "${RUNNER_TEMP}/catalog.json" --minutes 10
+        run: node scripts/store-catalog.mjs "${STORE_URL}" --host "${RUNNER_TEMP}/catalog.json" --minutes 10 --development
       - name: Hand the plan over
         id: planned
         if: hashFiles('artifacts/store-catalog/store-catalog-plan.json') != ''
@@ -95,7 +96,9 @@ jobs:
     needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 15
-    # The service account of development trusts only this environment.
+    # The service account of development trusts only this environment, and it
+    # has the owner as a required reviewer, docs/environments.md. The account
+    # reaches the whole product, so also the archive.
     environment: catalog-dev
     permissions:
       contents: read # To check out the repository
@@ -135,7 +138,7 @@ jobs:
           AWS_SESSION_TOKEN: ${{ steps.login.outputs.aws-session-token }}
           AWS_REQUEST_CHECKSUM_CALCULATION: when_required
           AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
-        run: node scripts/store-upload.mjs "${RUNNER_TEMP}/store-plan" "${STORE_URL}"
+        run: node scripts/store-upload.mjs "${RUNNER_TEMP}/store-plan" "${STORE_URL}" --development
       - name: Report a plan that is not whole
         if: needs.build.outputs.plan != 'success'
         run: |

@@ -11,7 +11,7 @@ This page has every step for the owner, with the check after it and the way back
 | --- | --- | --- |
 | Product | `walkthru-earth/opensensor-space`, public | `walkthru-earth/opensensor-space-dev`, Unlisted |
 | Folders for Things | `things/`, and `dev/` until [the switch](#the-switch) | `dev/`, `staging/` and `poc/` |
-| Other files | The three files at the root | `archive/`, which [no script touches](#the-archive) |
+| Other files | The three files at the root | `archive/`, which [no script writes](#the-archive) |
 | List of Things | [things/](../things), a pull request for each | None. A test Thing has no entry |
 | Check and Catalogs | The daily workflow, from `main` | [The run of development](#the-run-of-development), by hand and from any branch |
 | Gateway for boards | `opensensor-gateway`, settings in `gateway/wrangler.toml`, list in `gateway/hosted.json` | `opensensor-gateway-dev`, settings in `places.json`, list in `gateway/hosted-dev.json` |
@@ -28,8 +28,9 @@ The place does. There is no flag that somebody could forget.
 | Check | What it refuses | Where it runs |
 | --- | --- | --- |
 | The address of an entry | An address in our account at source.coop that is not `https://data.source.coop/<account>/<product>/<folder>/thing=<uuid>/collection.json` in a production folder | The pull request, before anything is read, and each daily build |
-| The store that the Collection names | A store in our account that is not the product of production, also when the address is a custom domain or a redirect | The same |
-| The two lists of the gateways | A UUID that is in both | `host-thing.mjs`, the tests of each push and each deploy |
+| The store that the Collection names | A store in our account that is not the product of production, and its archive, also when the address is a custom domain or a redirect | The same |
+| The address of a plan and of an upload | The product of development, unless the command has `--development`, and then every other one | `store-catalog.mjs`, `network-copy.mjs` and `store-upload.mjs`, so also a wrong variable of the daily workflow |
+| The two lists of the gateways | A UUID that is in both | `host-thing.mjs`, the tests of each push and each deploy of development. A deploy of production does not read the other list, so a fault there cannot hold it up |
 | The key of a board | A key of the other gateway, since each has a master secret of its own | Each gateway, with a 403 |
 
 A pull request with such an entry fails. If one is on `main` all the same, the build leaves it out of the pages, `index.json` and the Catalog, at once and without the 30 days of
@@ -48,25 +49,37 @@ a failing Thing. The run then shows an error with the file name and goes on with
 `archive/` holds old data that is not in use. `store-catalog.mjs` and `store-upload.mjs` refuse it by name, for a plan and for an upload, and `places.json` cannot name it as a folder for
 Things. The gateway of development writes only into the folders for Things and answers 503 with any other setting. The run of development takes only those folders too. Tests check all of it. **An account that can write to the product can still write there with another tool.** So
 
-- keep a second copy outside of the store, compared file by file
+- keep a second copy outside of the store, compared file by file, and finish it before any account can write to this product
 - type the folder in each command by hand that writes or deletes, such as `.../opensensor-space-dev/dev/`, and look at `--dryrun` first
 - never delete the product to clean up. Delete the files of one folder.
 
-**Compare it** with the folder it comes from, `_archive/` in the product of production. This only reads, and takes no sign in.
+**Compare it** before step 8 of [the switch](#the-switch) deletes an old folder. This is a second look beside the lists of the copy itself. It only reads, takes no sign in and needs about ten minutes.
 
-```sh
+```bash
 list() { aws s3api list-objects-v2 --no-sign-request --endpoint-url https://data.source.coop --region us-west-2 --bucket walkthru-earth \
-  --prefix "$1/" --query 'Contents[].[Key,Size,ETag]' --output text | sed "s|^$1/||" | sort; }
-list opensensor-space/_archive > old.txt; list opensensor-space-dev/archive > new.txt
-wc -l old.txt new.txt; diff old.txt new.txt
+  --prefix "$1/" --query 'Contents[].[Key,Size,ETag]' --output text > raw.txt && sed "s|^$1/||" raw.txt | LC_ALL=C sort > "$2" && [ -s "$2" ] && ! grep -qx None "$2"; }
+compare() { list "opensensor-space/$1" old.txt && list "opensensor-space-dev/$2" new.txt || { echo "$1 STOP, a list is empty or was cut short"; return 1; }
+  LC_ALL=C comm -23 old.txt new.txt > "missing-$1.txt"; echo "$1 has $(wc -l < old.txt) files, and $(wc -l < "missing-$1.txt") are not in $2"; }
+compare _archive archive
+compare enviroplus archive/enviroplus
+compare enviroplus-health archive/enviroplus-health
+compare openaq archive/air-quality-archive/openaq
+compare openaq-aggregates archive/air-quality-archive/openaq-aggregates
+compare share archive/share
 ```
 
-*Check.* Both files have the same number of lines, not 0, and `diff` prints nothing. A line with the same size and another last field can be a file that was sent in parts. Download both and compare them.
-*Way back.* While `_archive/` is still there, copy a file that differs again.
+*Check.* Each of the six lines ends with 0 files that are not there, and none says STOP. The archive has more files than `_archive/`, since the other folders are in it too. A file counts as missing when its name, size or ETag differs. The ETag also differs
+when a file was sent in parts, so download both and compare them.
+*Way back.* While the old folder is still there, copy what `missing-<folder>.txt` names again.
+
+`dev/` is not in the archive. What step 8 says about it comes first.
 
 ## Who may write
 
-Do this once now, and again after the switch. It changes nothing.
+**Change nothing on production before [step 7 of the switch](#the-switch).** The Thing `6875c9dc-b5ba-4461-9154-ea2770be9879` does not use the gateway yet. It moves in step 5. A board that is refused stops until a person
+acts, so an access that is taken away too early stops a live sensor.
+
+Look at the list now, and again in step 7. These commands change nothing.
 
 ```sh
 source-coop auth login
@@ -74,7 +87,7 @@ source-coop service-account list walkthru-earth
 source-coop service-account view <account>
 ```
 
-**Check.** Only the accounts in this table have access, each to one product and with `write`. A board that is hosted has no account, since the gateway writes for it.
+**Check, from step 7 on.** Only the accounts in this table have access, each to one product and with `write`. A board that is hosted has no account, since the gateway writes for it.
 
 | Account, after `walkthru-earth--` | Product | Used by |
 | --- | --- | --- |
@@ -83,7 +96,7 @@ source-coop service-account view <account>
 | `opensensor-gateway-dev` | `opensensor-space-dev` | The gateway of development |
 | `registry-catalog-dev` | `opensensor-space-dev` | The job `store` of the run of development |
 
-Take the access of any other account away, when what uses it has another way to write. The way back is the same command with `=write`.
+In step 7, and not before, take the access of any other account away. The way back is the same command with `=write`.
 
 ```sh
 source-coop service-account edit <account> --access walkthru-earth/opensensor-space=none
@@ -92,8 +105,10 @@ source-coop service-account edit <account> --access walkthru-earth/opensensor-sp
 ## The gateway of development
 
 It is the code of `gateway/` as a second Worker, with its own name, host, master secret, key of source.coop, list and rate limit. It can be deployed from any branch, so a change is tried there before it is
-merged. The commands with `:dev` make its settings from `places.json` at each start and name them to wrangler, so none of them reaches the Worker of production. **Never run `wrangler` by hand in `gateway/`.** Without
+merged. The commands with `:dev` make its settings from `places.json` at each start and name them to wrangler, so none of them reaches the Worker of production. **For development never run a `wrangler` command by hand that deploys, deletes or sets a secret.** Without
 those settings it means production.
+
+They stop before wrangler starts when the block `gateway` in `places.json` has no worker or host, one that does not end in `-dev`, or the one of production.
 
 ### Set it up, once
 
@@ -115,20 +130,22 @@ Commands run in the folder of the repository, or in `gateway/` where it says so.
    node scripts/host-thing.mjs --check --master ~/opensensor-gateway-dev-master.txt --dev
    ```
 
-   It prints `"settings_check"` for `places.json`, which is public. Put it there with a pull request. The command refuses the master secret of production.
+   It prints `"settings_check"` for `places.json`, which is public. Put it there with a pull request. In that block only `settings_check` may change. The command refuses the master secret of production.
    *Check.* `node gateway/ready.mjs --dev` names `opensensor-space-dev/dev`. *Way back.* Make another one. That ends each key of a test board.
 3. **Deploy, then the two secrets**, in `gateway/`. It answers 503 until both are right.
 
    ```sh
    npm ci --ignore-scripts
    npx wrangler login
+   npx wrangler whoami
    npm run deploy:dev
    npm run --silent secret:dev -- MASTER_SECRET < ~/opensensor-gateway-dev-master.txt
    npm run --silent secret:dev -- SOURCE_KEY < ~/opensensor-gateway-dev-source.txt
    ```
 
-   *Check.* The deploy names `opensensor-gateway-dev` and its host. `curl -sS -o /dev/null -w '%{http_code}\n' https://<host>/` prints 405, with the host in `places.json`, and the same with the one of production.
-   Then delete `~/opensensor-gateway-dev-source.txt`. *Way back.* `npm run delete:dev`. Its question names `opensensor-gateway-dev`.
+   *Check.* `whoami` shows the account that has the domain. The deploy names `opensensor-gateway-dev` and its host. `curl -sS -o /dev/null -w '%{http_code}\n' https://<host>/` prints 405, with the host in `places.json`, and the same with the one of production.
+   Then delete `~/opensensor-gateway-dev-source.txt`. *Way back.* `npm run delete:dev`. Its question names `opensensor-gateway-dev`. Then look in the dashboard of Cloudflare that
+   the host name is gone too, since its docs do not say that.
 4. **Browser Integrity Check off** for its host too, in the rule of [hosting.md](hosting.md#the-rules-of-the-domain). The rate rule of the domain counts each address over both hosts, so a test board and a real one behind
    one address share it. *Check.* The test upload of a test board passes. *Way back.* Take the host out of the rule.
 
@@ -154,16 +171,27 @@ file to download. Then it writes the root, year and month Catalogs into that fol
 
 ### Set it up, once
 
-Nothing in production notices these steps. Without them the job `Build` works and the job `Store` fails at its sign in.
+Nothing in production notices these steps. Without them the job `Build` works and the job `Store` fails at its sign in. **Do not start a run before step 1.**
 
-1. **The environment at GitHub.** It has no secret and no rule for branches, since a change is tried here before it is merged.
+1. **The environment at GitHub, with you as its required reviewer.** Do this before step 2. The account of step 2 can write to the whole product, the archive too, and everybody who can push a branch can change what a
+   run does there. With the reviewer no branch reaches that account without your click. The second copy of [the archive](#the-archive) must be finished before step 2 as well.
 
    ```sh
-   gh api -X PUT repos/walkthru-earth/opensensor-registry/environments/catalog-dev
+   gh api -X PUT repos/walkthru-earth/opensensor-registry/environments/catalog-dev --input - <<JSON
+   {"reviewers": [{"type": "User", "id": $(gh api user --jq .id)}], "deployment_branch_policy": null}
+   JSON
    ```
 
-   *Check.* `gh api repos/walkthru-earth/opensensor-registry/environments/catalog-dev --jq .name` prints `catalog-dev`. The environment `catalog` must still allow `main` only, see [setup.md](setup.md).
-   *Way back.* The same address with `-X DELETE`.
+   It takes the account that is signed in to `gh`. There is no rule for branches, since a change is tried here before it is merged, and no secret.
+   *Check.* This prints your login. When it prints nothing, stop here.
+
+   ```sh
+   gh api repos/walkthru-earth/opensensor-registry/environments/catalog-dev \
+     --jq '.protection_rules[] | select(.type == "required_reviewers") | .reviewers[].reviewer.login'
+   ```
+
+   An administrator can still go past the rule by hand [3]. A run that names a missing environment makes it without the rule, so look again when it was ever deleted. The environment `catalog` must still allow `main` only, see [setup.md](setup.md).
+   *Way back.* Delete the service account first, and then the environment, by the same address with `-X DELETE`.
 2. **The service account**, which trusts that environment and has no key.
 
    ```sh
@@ -177,9 +205,14 @@ Nothing in production notices these steps. Without them the job `Build` works an
 
 ### Start it
 
+The branch must have `.github/workflows/dev.yml` already, so bring `main` into an older one first.
+
 ```sh
 gh workflow run dev.yml -R walkthru-earth/opensensor-registry --ref <branch> -f folder=dev
 ```
+
+The job `Store` then waits for you. **Look at what the branch changes before you approve**, above all in `.github/` and `scripts/`, since that run can then write to the whole product. Reject a run that you do not want, since the
+next one waits behind it.
 
 *Check.* The run is green. Its file `development-site` has the pages, and `https://data.source.coop/walkthru-earth/opensensor-space-dev/dev/catalog.json` opens once a test board has sent files. An empty folder is green too
 and writes nothing. *Way back.* Delete the Catalogs that it wrote, by the steps in [hosting.md](hosting.md#take-the-files-of-one-thing-down). They are made again by the next run.
@@ -233,15 +266,18 @@ A Parquet file and a File Item have only relative links, so a move does not chan
    *Way back.* The old target. The board finds its old record on the card and sends only what is new. After way B the old Thing id does not come back.
 6. **One pull request for the entries.** Way A changes the address in each entry. Way B adds the new entries and takes the old ones out. The merge starts the daily workflow.
    *Check.* The run is green, the network page and `https://data.source.coop/walkthru-earth/opensensor-space/things/catalog.json` have the Things. *Way back.* Take the pull request back.
-7. **Look at [who may write](#who-may-write) again**, and take away what is not in the table.
+7. **Look at [who may write](#who-may-write) again**, once every live Thing sends its files through the gateway, `6875c9dc` too. Then take away what is not in the table.
    *Check.* A next file of each board arrives. *Way back.* The same command with `=write`.
 8. **Clean up**, only after a clear yes to the exact list and number of files, and only when nothing reads the old folders any more. The app has the folder for hosted Things in its code, so
-   its release with `things/` comes before a place for anyone else. `_archive/` goes only when [the comparison](#the-archive) finds no difference and the second copy
-   outside of the store is checked too. Then take `dev` out of the production folders in `places.json`, and delete `dev/` and the old folders by the steps
-   in [hosting.md](hosting.md#take-the-files-of-one-thing-down).
+   its release with `things/` comes before a place for anyone else. The folders are `dev/`, `_archive/`, `enviroplus/`, `enviroplus-health/`, `openaq/`, `openaq-aggregates/` and `share/`.
+   - All but `dev/` go only when [the comparison](#the-archive) finds nothing missing and the second copy outside of the store is checked too.
+   - `dev/` has no copy in the archive. In way A the boards send what is on their cards to `things/`, and in way B nothing of it. So first keep a copy outside of the store of each file that is not in `things/`, or say yes to its loss.
+
+   Then take `dev` out of the production folders in `places.json`, and delete the folders one by one by the steps in [hosting.md](hosting.md#take-the-files-of-one-thing-down).
    *Check.* The root shows the three files and `things/` only. **There is no sure way back.** source.coop can keep an old version for up to 90 days.
 
 ## Sources
 
 1. <https://docs.source.coop/automated-access>
 2. The operation **Get a product** in <https://source.coop/api/openapi>, read on 2026-12-31
+3. <https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments>

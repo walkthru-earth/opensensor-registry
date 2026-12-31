@@ -14,6 +14,7 @@ builds a network Catalog. Read [README.md](README.md) first.
 | `scripts/validate.mjs`, `scripts/build.mjs` | The two commands |
 | `scripts/lib/` | `entry` reads files, `fetch` reads URLs, `collection` checks a Thing, `document` has the checks that run in a thread with a time limit, `facts` takes the shown values out of it, `network` makes the output with one page for each language, `languages` reads and checks the language files, `store` runs the validator and has the table of what its rules do here, `spec` loads the pins, `places` keeps a test out of the public list and scripts out of the archive, `development` has what the run of development needs, `text` escapes, `history` carries the last index over, `ownership` says who may change an entry, `admin` checks the copy of the form, `plan-guard` and its thread `plan-check` keep one Thing from stopping the store plan |
 | `scripts/store-catalog.mjs`, `scripts/store-upload.mjs` | Plan and upload the root, year and month Catalogs of one store, [docs/store-catalogs.md](docs/store-catalogs.md) |
+| `scripts/network-copy.mjs`, `store-root/` | Plans the copy of the network Catalog at the root of the product, the folder above the shared store, and the texts of its two guides, [docs/network-copy.md](docs/network-copy.md) |
 | `admin/` | The Sveltia CMS form, [docs/cms.md](docs/cms.md). The `guest` files are the form without an account |
 | `brand/` | The logo, icons and fonts of the pages and the form, [docs/brand.md](docs/brand.md). `intake/public/` has copies, so change both |
 | `intake/public/lang/` | The texts of the network page and the page for guests, one file for each language, read by `scripts/lib/languages.mjs`, [docs/languages.md](docs/languages.md) |
@@ -73,6 +74,7 @@ Rules that hold in every repo.
   another copy of what the Collection says.
 - A test Thing has no entry. Its place marks it, by `addressError` and `storeError` in `scripts/lib/places.mjs`, and the build leaves such an entry out of every file.
   That is a rule of this network and not of the spec, so it stays here. No script lists or writes the archive, and each address goes through `addressOf`, which refuses it.
+  It also refuses the product of development without `--development`.
 - Never write a second version of a check that stac-opensensor or opensensor-validator
   has. Import it from the pinned checkout. Never use the schemas published on github.io.
 - `validate.yml` uses `pull_request` and runs the scripts of the base branch. GitHub takes
@@ -110,6 +112,7 @@ Rules that hold in every repo.
   load nothing from another host and only link to the Portolan browser.
 - `dev.yml` starts by hand only and may run from any branch, so it never names a place, an account or an environment of production, publishes no page, and takes each name from `places.json`
   through `scripts/dev-place.mjs`. Its job that signs in follows the rules of the one in `daily.yml`. Tests check it.
+  Its environment `catalog-dev` has the owner as a required reviewer, since the account behind it reaches the archive.
 - No workflow deletes an entry or pushes to main. A change of an entry is always a
   pull request a person merges.
 - The Worker asks for no name and no email address, has no database and keeps nothing about a person. A dump of data or
@@ -130,12 +133,18 @@ Rules that hold in every repo.
 - Source Cooperative hosts the files of the shared store. Walkthru.Earth runs that place and the upload service, gives the keys and does removals. Never write that Walkthru.Earth hosts files. Tests check it.
 - The sizes in `files.ts` are what a board can write, and a file above them stops the board, so follow the firmware. `MAX_FILES` and `MAX_STORED` in `plan-guard.mjs` are the limit of one Thing in a shared store.
 - A file must never cost the other Things their session at source.coop. Only 401, 403 and a 400 with exactly the code `ExpiredToken` end it, and a forced sign in waits 10 seconds. Any other 400 is the fault of one file.
+- `readDevSettings` in `scripts/lib/hosting.mjs` is the one check that keeps the commands for development away from the Worker and the host of production. Each of them goes through it, nothing of production does, and
+  the name in `gateway/package.json` is never the one of a Worker. Tests check it.
 - The gateway of development has the code of production and its own name, host, secrets and list. `dev.mjs` makes its settings from `places.json` and names them in each command, so nothing about it goes into
   `wrangler.toml`. It writes only into the folders of development, never into the archive, and no Thing is in both lists. Tests check it.
 - `gateway/hosted.json` is written by `scripts/host-thing.mjs` only. A version is always above each one the Thing had before, and `ready.mjs` and CI compare it
   with the past. The text a key is made from never changes. `HOSTNAME` in its `wrangler.toml` never changes, since boards
   would send all files again. `UPSTREAM`, `BUCKET` and `PREFIX` are the store in `CATALOG_STORE_URL`.
 - A master secret or a key of a board never lies in a repository folder and is never printed.
+- The shared store is `dev/`. The root of the product above it holds a copy of the network Catalog. It comes from the output of `build.mjs` and never from a second build, and
+  `canonical` names the one of the registry. Only `catalog.json`, `README.md` and `AGENTS.md` are written there, and never `_archive/`. An empty
+  build, a lost history or a file of somebody else stops the plan of the copy, not the run.
+  Everything of the copy runs after the Catalogs of the store in both jobs, so no fault of it holds them or the page up. Its texts have whole addresses only.
 - In a shared store one owner must not hold up the others. What a Collection or a folder can do to the whole plan of `store-catalog.mjs` belongs in `plan-guard.mjs`,
   with a test.
 - An entry with `guest: true` has no contact. The bot or a maintainer adds it, and only a maintainer changes or removes it.

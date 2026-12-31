@@ -37,6 +37,9 @@
     }),
   );
   replace(window, 'sessionStorage', memory({}));
+  // The browser still tells this page what another tab changes in the real storage. The CMS would take a sign out of admin/
+  // for its own, close the form and lose what the guest typed. This runs before the CMS listens, so nothing reaches it.
+  window.addEventListener('storage', (event) => event.stopImmediatePropagation());
   replace(window, 'indexedDB', undefined);
   // Without these two the test backend keeps its files in memory, also in a browser that cannot write such files.
   replace(window, 'FileSystemFileHandle', undefined);

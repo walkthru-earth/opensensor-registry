@@ -11,8 +11,11 @@ export const developmentStore = (folder, places = PLACES) => {
   return storesOf('development', places)[at];
 };
 
-// The service account that the job which writes signs in as.
-export const developmentRole = ({ account, development: { run } } = PLACES) => `arn:aws:iam::${account}--${run.account}:role/FullAccess`;
+// The service account that the job which writes signs in as. The end -dev keeps out each account of production.
+export const developmentRole = ({ account, development: { run } } = PLACES) => {
+  if (typeof run?.account !== 'string' || !/^[a-z0-9][a-z0-9-]*-dev$/.test(run.account)) throw new Error('development.run in places.json has no account with a plain name that ends in -dev');
+  return `arn:aws:iam::${account}--${run.account}:role/FullAccess`;
+};
 
 // The id and the texts for a root Catalog that is not there yet. One that is there keeps its own.
 export const developmentCatalog = (folder, { development: { run } } = PLACES) => ({ id: `opensensor-development-${folder}`, title: `${run.title}, ${folder}`, description: run.description });
@@ -21,7 +24,7 @@ export const developmentCatalog = (folder, { development: { run } } = PLACES) =>
 // scripts that use this file run where nothing is installed.
 export const foldersOf = async (store) => {
   const [{ addressOf, loadSpec, openS3 }, { checkout }] = await Promise.all([import('../store-catalog.mjs'), import('./spec.mjs')]);
-  return (await (await openS3(await loadSpec(checkout()), addressOf(store, {}))).top()).folders;
+  return (await (await openS3(await loadSpec(checkout()), addressOf(store, { development: true }))).top()).folders;
 };
 
 // One entry for each Thing, for a build that knows entries only. A name that is no Thing is left out.

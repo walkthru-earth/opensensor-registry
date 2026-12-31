@@ -1,7 +1,9 @@
 // The gateway of development, docs/environments.md. It has the checks of production, so only what is its own is tested here.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import dev from '../src/dev.ts';
@@ -104,4 +106,66 @@ test('each command of it names its own settings, and nothing else is run', () =>
     const { status, stderr } = run(...args);
     assert.deepEqual([status, /usage/.test(stderr)], [2, true], args.join(' '));
   }
+});
+
+// A copy of what the commands need, with a stand in for wrangler that only writes down how it was started.
+const root = fileURLToPath(new URL('../..', import.meta.url));
+const copy = mkdtempSync(join(tmpdir(), 'gateway-development-'));
+after(() => rmSync(copy, { recursive: true, force: true }));
+for (const path of ['scripts', 'gateway/src', 'gateway/dev.mjs', 'gateway/ready.mjs', 'gateway/hosted.json', 'gateway/hosted-dev.json', 'gateway/wrangler.toml', 'gateway/package.json', 'package.json', 'places.json', 'spec.json']) cpSync(join(root, path), join(copy, path), { recursive: true });
+const started = join(copy, 'started.json');
+const tool = join(copy, 'gateway/node_modules/.bin/wrangler');
+mkdirSync(join(copy, 'gateway/node_modules/.bin'), { recursive: true });
+writeFileSync(tool, `#!${process.execPath}
+const { readFileSync, writeFileSync } = require('node:fs');
+const args = process.argv.slice(2);
+writeFileSync(${JSON.stringify(started)}, JSON.stringify({ args, config: JSON.parse(readFileSync(args.at(-1), 'utf8')), override: process.env.WRANGLER_CI_OVERRIDE_NAME, env: process.env.CLOUDFLARE_ENV }));
+`);
+chmodSync(tool, 0o755);
+const TASKS = [['check'], ['deploy'], ['delete'], ['secret', 'MASTER_SECRET'], ['secret', 'SOURCE_KEY']];
+const startWith = (gateway: unknown, args: string[], script = 'dev.mjs') => {
+  rmSync(started, { force: true });
+  writeFileSync(join(copy, 'places.json'), JSON.stringify({ ...PLACES, development: { ...development, gateway } }));
+  const { status, stderr } = spawnSync(process.execPath, [join(copy, 'gateway', script), ...args], { encoding: 'utf8', input: '', env: { ...process.env, WRANGLER_CI_OVERRIDE_NAME: 'opensensor-gateway', CLOUDFLARE_ENV: 'other' } });
+  return { status, stderr, run: existsSync(started) ? JSON.parse(readFileSync(started, 'utf8')) : undefined };
+};
+
+test('each command names the Worker of development, whatever the environment says', () => {
+  for (const args of TASKS) {
+    const { status, stderr, run } = startWith(development.gateway, args);
+    assert.equal(status, 0, stderr);
+    assert.deepEqual([run.args.at(-2), run.args.at(-1)], ['--config', join(copy, 'gateway/.dev/wrangler.json')]);
+    assert.deepEqual([run.config.name, run.config.routes[0].pattern, run.override, run.env], [development.gateway.worker, development.gateway.host, undefined, '']);
+  }
+});
+
+test('no command starts wrangler when places.json does not name a Worker and a host of development', () => {
+  const production = { worker: /^name = "(.+)"$/m.exec(readFileSync(join(root, 'gateway/wrangler.toml'), 'utf8'))?.[1], host: readSettings().HOSTNAME };
+  const { worker, host, ...rest } = development.gateway;
+  const wrong: [unknown, RegExp][] = [
+    [{ ...rest, host }, /no worker with a plain name/], [{ ...rest, worker }, /no host/], [undefined, /no worker/],
+    [{ ...rest, host, worker: production.worker }, /names the Worker of production/], [{ ...rest, worker, host: production.host }, /names the host of production/],
+    [{ ...development.gateway, folder: 'archive' }, /no folder of development/], [{ ...rest, host, worker, folder: undefined }, /no folder of development/], [{ ...development.gateway, settings_check: 'x' }, /settings_check/],
+    ...['', null, 7, 'opensensor-intake', 'Opensensor-gateway-dev', 'opensensor-gateway-dev ', '--name=x-dev', 'a/b-dev', '-dev'].map((name): [unknown, RegExp] => [{ ...development.gateway, worker: name }, /no worker with a plain name/]),
+    ...['', null, 'registry.opensensor.space', 'https://upload-dev.opensensor.space', 'Upload-dev.opensensor.space', 'upload-dev', `${production.host}.`].map((name): [unknown, RegExp] => [{ ...development.gateway, host: name }, /no host/]),
+  ];
+  for (const [gateway, why] of wrong) {
+    // One command for each fault, and every command for the three that would reach production.
+    for (const args of wrong.findIndex(([g]) => g === gateway) < 5 ? TASKS : [['deploy']]) {
+      const { status, stderr, run } = startWith(gateway, args);
+      assert.deepEqual([status, run], [1, undefined], JSON.stringify(gateway));
+      assert.match(stderr, why);
+    }
+  }
+  assert.match(startWith({ ...rest, host }, ['--dev'], 'ready.mjs').stderr, /not ready, .*no worker/);
+  assert.throws(() => devConfig({ ...PLACES, development: { ...development, gateway: { ...rest, host } } }), /no worker/);
+});
+
+test('the package has the name of no Worker, since wrangler takes that one for a Worker without a name', () => {
+  const read = (path: string) => readFileSync(join(root, path), 'utf8');
+  const { name } = JSON.parse(read('gateway/package.json'));
+  assert.deepEqual([JSON.parse(read('gateway/package-lock.json')).name, JSON.parse(read('gateway/package-lock.json')).packages[''].name], [name, name]);
+  const workers = ['gateway', 'intake'].map((folder) => /^name = "(.+)"$/m.exec(read(`${folder}/wrangler.toml`))?.[1]);
+  assert.ok(workers.every(Boolean));
+  assert.ok(![...workers, development.gateway.worker].includes(name));
 });
