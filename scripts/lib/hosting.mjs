@@ -103,7 +103,7 @@ export const endedVersions = (root, path = 'gateway/hosted.json') => {
 
 // The Things whose yes counts from before the commit that brought it, or from before now when it is in no commit yet. Such a yes would let in
 // the trips that a card has already, and nobody can take them back. A line of main that a branch got by a merge has a later commit there, so
-// what counts for it is its own commit on main.
+// what counts for it is its own commit on main. Never move or rename the file without a change here, or each line counts as a new one.
 export const lateYeses = (root, path = 'gateway/moving.json', now = Date.now()) => {
   const lateIn = (past) => {
     const late = new Set();
