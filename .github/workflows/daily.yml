@@ -1,8 +1,8 @@
 # The one scheduled workflow. Once a day, and when a pull request that changes
 # things/ is merged, it checks every entry, builds the network site and
 # publishes it, and writes the Catalogs of the shared place at Source
-# Cooperative that Walkthru.Earth runs. The root of that place gets a copy of
-# the network Catalog from the same build, see docs/network-copy.md.
+# Cooperative that Walkthru.Earth runs. The root of the product there gets a
+# copy of the network Catalog from the same build, see docs/network-copy.md.
 #
 #   build   reads the documents of all stores. It holds no secret, cannot sign
 #           in anywhere, and hands files to the other two jobs
@@ -22,8 +22,8 @@
 #                      of the form then links to it, see docs/cms.md
 #   CATALOG_STORE_URL  https://data.source.coop/<account>/<product>/<prefix>
 #   CATALOG_ROLE_ARN   arn:aws:iam::<account>--<name>:role/FullAccess
-#   NETWORK_COPY_URL   https://data.source.coop/<account>/<product>, the root
-#                      that gets the copy of the network Catalog. It needs the
+#   NETWORK_COPY_URL   https://data.source.coop/<account>/<product>, whose root
+#                      gets the copy of the network Catalog. It needs the
 #                      site and the two variables above
 name: Daily
 
@@ -123,26 +123,6 @@ jobs:
         with:
           path: _site
 
-      # The copy of the Catalog that was just built, with no sign in. When it
-      # cannot be planned, the root of the store stays as it is, the site is
-      # still published, and the store job fails.
-      - name: Plan the copy of the network Catalog
-        id: copy
-        if: steps.parts.outputs.copy == 'true'
-        continue-on-error: true
-        timeout-minutes: 5
-        env:
-          COPY_URL: ${{ vars.NETWORK_COPY_URL }}
-        run: node scripts/network-copy.mjs "${COPY_URL}"
-      - name: Hand the copy over
-        id: copied
-        if: steps.copy.outcome == 'success'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: network-copy
-          path: artifacts/network-copy
-          retention-days: 1
-
       # A dry run. It reads the public store without a sign in. Exit 3 is a link
       # whose target is gone and 4 a Collection that is not valid. The rest of
       # the plan is still good, so it is uploaded, and the store job then fails.
@@ -161,6 +141,29 @@ jobs:
         with:
           name: store-plan
           path: artifacts/store-catalog
+          retention-days: 1
+
+      # The copy of the Catalog that was just built, with no sign in. It comes
+      # last, and no fault of these two steps ends the job, so the site and the
+      # Catalogs of the store are published all the same. The root stays as it
+      # is then, and the store job fails.
+      - name: Plan the copy of the network Catalog
+        id: copy
+        if: steps.parts.outputs.copy == 'true'
+        continue-on-error: true
+        timeout-minutes: 3
+        env:
+          COPY_URL: ${{ vars.NETWORK_COPY_URL }}
+        run: node scripts/network-copy.mjs "${COPY_URL}"
+      - name: Hand the copy over
+        id: copied
+        if: steps.copy.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: network-copy
+          path: artifacts/network-copy
           retention-days: 1
 
   store:
@@ -184,13 +187,6 @@ jobs:
           name: store-plan
           # Not into the checkout, so no file of it can take the place of a script.
           path: ${{ runner.temp }}/store-plan
-      # The Catalogs of the store and the copy do not wait for each other.
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        id: copy
-        if: ${{ !cancelled() && needs.build.outputs.copied == 'success' }}
-        with:
-          name: network-copy
-          path: ${{ runner.temp }}/network-copy
       - name: Sign in to Source Cooperative
         id: login
         if: ${{ !cancelled() && (needs.build.outputs.planned == 'success' || needs.build.outputs.copied == 'success') }}
@@ -213,6 +209,14 @@ jobs:
           AWS_REQUEST_CHECKSUM_CALCULATION: when_required
           AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
         run: node scripts/store-upload.mjs "${RUNNER_TEMP}/store-plan" "${STORE_URL}"
+      # All of the copy comes after the Catalogs of the store, so no fault of it
+      # can hold them up. It runs also when their upload failed.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        id: copy
+        if: ${{ !cancelled() && needs.build.outputs.copied == 'success' }}
+        with:
+          name: network-copy
+          path: ${{ runner.temp }}/network-copy
       - name: Upload the copy of the network Catalog
         if: ${{ !cancelled() && steps.copy.outcome == 'success' && steps.login.outcome == 'success' }}
         env:
@@ -226,7 +230,7 @@ jobs:
       - name: Report a copy that was not planned
         if: ${{ !cancelled() && needs.build.outputs.copy == 'true' && needs.build.outputs.copied != 'success' }}
         run: |
-          echo "The root of the store was left as it is, see the step Plan the copy of the network Catalog of the job Build."
+          echo "The root of the product was left as it is, see the last two steps of the job Build."
           exit 1
       - name: Report a plan that is not whole
         if: ${{ !cancelled() && needs.build.outputs.plan != 'success' }}

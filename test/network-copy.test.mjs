@@ -81,7 +81,11 @@ test('the two guides follow the profile, have whole addresses and name each Thin
     `- [Thing 1](<${SITE}/#${idOf(1)}>), a sensor in one place, data since 2026-12-18, [collection.json](<${urlOf(1)}>)`,
     `- [Thing 2](<${SITE}/#${idOf(2)}>), a sensor that moves, [collection.json](<${urlOf(2)}>)`,
   ]);
-  assert.match(guides['README.md'], /`_archive\/`/);
+  assert.match(guides['README.md'], /^`dev\/` is for development and `_archive\/` is old data\. Both will leave this place\.$/m);
+  // Said only while it is true.
+  assert.match(guides['README.md'], /^1 of these Things still keeps its files in `dev\/`, until the public folder opens\.$/m);
+  assert.doesNotMatch(made([thing(2)]).guides['README.md'], /public folder/);
+  for (const text of Object.values(guides)) assert.doesNotMatch(text, /opensensor-space-dev/);
   assert.match(guides['README.md'], /does not cover everything in this place/);
   assert.match(guides['README.md'], /^## Add your sensor$/m);
 });
@@ -92,6 +96,11 @@ test('a title cannot leave its place in the README', () => {
   assert.match(line, /^- \[[^]*\]\(<https:\/\/registry\.opensensor\.space\/#/);
   assert.doesNotMatch(line, /[^\\]\]\(https:\/\/evil|[^\\]<b>/);
   assert.ok(line.includes('$&'));
+  // A back quote begins a code span, and that goes before a link. An entry may have one in its address too.
+  const collection = 'https://store.example/`](https://evil.example/)`/collection.json';
+  const quoted = made([thing(2, { title: 'x ` y', collection })]).guides['README.md'].split('\n').find((l) => l.includes(idOf(2)));
+  assert.ok(quoted.startsWith('- [x \\` y](<'));
+  assert.ok(quoted.endsWith('[collection.json](<https://store.example/%60%5D(https://evil.example/)%60/collection.json>)'), quoted);
 });
 
 test('a new root is written with its Catalog last, and a second run writes nothing', async () => {
@@ -190,14 +199,20 @@ test('the upload of the copy takes no name inside a folder', () => {
   }
 });
 
-test('the copy and the Catalogs of the store do not wait for each other, and a part that failed is seen', () => {
+test('no fault of the copy holds up the Catalogs of the store or the page, and each one is seen', () => {
   const { jobs } = YAML.parse(readFileSync(join(ROOT, '.github/workflows/daily.yml'), 'utf8'));
   const [build, store] = [jobs.build.steps, jobs.store.steps];
   const at = (steps, name) => steps.find((s) => s.name === name);
   const planned = at(build, 'Plan the copy of the network Catalog');
-  // From the site of this run, and a plan that fails holds up neither the site nor the Catalogs of the store.
-  assert.ok(build.indexOf(planned) > build.indexOf(at(build, 'Check every Thing and build the site')));
-  assert.equal(planned['continue-on-error'], true);
+  // In build the steps of the copy are the last ones, and none of them can end the job or use up its time.
+  assert.deepEqual(build.slice(-2).map((s) => s.name), ['Plan the copy of the network Catalog', 'Hand the copy over']);
+  for (const step of build.slice(-2)) assert.deepEqual([step['continue-on-error'], step['timeout-minutes']], [true, 3], step.name);
+  // In store everything of the copy comes after the upload of the Catalogs. The first step may only have more reasons to run.
+  const first = store.findIndex((s) => /network-copy|Report/.test(JSON.stringify(s)));
+  assert.equal(store[first - 1].name, 'Upload the planned files');
+  assert.equal(store[first - 1].if, "needs.build.outputs.planned == 'success'");
+  assert.equal(store[first].with.name, 'network-copy');
+  assert.match(store[first].if, /^\$\{\{ !cancelled\(\) && /);
   assert.equal(planned.run, 'node scripts/network-copy.mjs "${COPY_URL}"');
   assert.deepEqual([jobs.store.needs, jobs.deploy.needs], ['build', 'build']);
   for (const name of ['Sign in to Source Cooperative', 'Upload the copy of the network Catalog', 'Report a copy that was not planned', 'Report a plan that is not whole']) {

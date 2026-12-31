@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Plans the copy of the network Catalog at the root of the shared store, docs/network-copy.md.
+// Plans the copy of the network Catalog at the root of the product, the folder above the shared store, docs/network-copy.md.
 //   node scripts/network-copy.mjs <https://host/bucket/prefix> [--site <folder>] [--out <folder>]
 //
 // It runs after build.mjs and takes catalog.json and index.json from the site that build made, so both addresses list the
@@ -10,11 +10,11 @@
 // 1. the new Catalog is not valid or links no Thing, or loses one only because this run could not read the last index
 // 2. a file that is there now is not from here and has no copy with the same bytes in the archive.
 import { readFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { stacErrors } from './lib/collection.mjs';
-import { NETWORK_ID, childrenOf, inMarkdown } from './lib/network.mjs';
+import { NETWORK_ID, childrenOf, hrefInMarkdown, inMarkdown } from './lib/network.mjs';
 import { ROOT, loadSpec as loadPins } from './lib/spec.mjs';
 import { complain, say } from './lib/text.mjs';
 import { UsageError, addressOf, loadSpec, openS3, savePlan } from './store-catalog.mjs';
@@ -43,13 +43,17 @@ const lineOf = (link, thing, site, escapeText) => {
   const kind = { fixed: 'a sensor in one place', moving: 'a sensor that moves' }[thing.mobility];
   const since = thing.temporal?.[0]?.slice(0, 10);
   return `- [${inMarkdown(link.title, escapeText)}](<${site}/#${thing.id}>)${kind ? `, ${kind}` : ''}${since ? `, data since ${since}` : ''}, `
-    + `[collection.json](<${link.href}>)`;
+    + `[collection.json](<${hrefInMarkdown(link.href)}>)`;
 };
 
 export const guidesOf = (copy, index, { escapeText }, texts = TEXTS) => {
   const site = copy.links.find((l) => l.rel === 'canonical').href.replace(/\/catalog\.json$/, '');
   const things = new Map(index.things.map((t) => [t.collection, t]));
-  const lines = childrenOf(copy).map((link) => lineOf(link, things.get(link.href), site, escapeText)).join('\n');
+  const children = childrenOf(copy);
+  // True until the hosted Things have their public folder. Then no address begins like this and the line is gone.
+  const inDev = children.filter((l) => l.href.startsWith(`${dirname(copy.links[0].href)}/dev/`)).length;
+  const lines = [...children.map((link) => lineOf(link, things.get(link.href), site, escapeText)),
+    ...(inDev > 0 ? ['', `${inDev} of these Things still ${inDev === 1 ? 'keeps its' : 'keep their'} files in \`dev/\`, until the public folder opens.`] : [])].join('\n');
   return Object.fromEntries(['README.md', 'AGENTS.md'].map((name) => {
     const text = readFileSync(join(texts, name), 'utf8');
     // The texts are for people who read them outside of this repository, so they have whole addresses.
@@ -104,7 +108,7 @@ const run = async (args) => {
     throw new UsageError(e.message);
   }
   const { values, positionals } = parsed;
-  if (positionals.length !== 1 || !/^https?:/.test(positionals[0])) throw new UsageError('give the address of the root of one store');
+  if (positionals.length !== 1 || !/^https?:/.test(positionals[0])) throw new UsageError('give the address of the root of one product');
   const store = addressOf(positionals[0], {});
   const read = (name) => JSON.parse(readFileSync(resolve(ROOT, values.site, name), 'utf8'));
   const index = read('index.json');

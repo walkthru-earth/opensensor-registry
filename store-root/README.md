@@ -14,14 +14,10 @@ The Things in the network today.
 
 {{things}}
 
-What else is in this place.
+Programs start at [catalog.json](https://data.source.coop/walkthru-earth/opensensor-space/catalog.json), and AI agents at
+[AGENTS.md](https://data.source.coop/walkthru-earth/opensensor-space/AGENTS.md).
 
-| Path | What it is |
-| --- | --- |
-| [catalog.json](https://data.source.coop/walkthru-earth/opensensor-space/catalog.json) | The same list for programs, a STAC and Portolan Catalog |
-| [AGENTS.md](https://data.source.coop/walkthru-earth/opensensor-space/AGENTS.md) | The guide for AI agents |
-| `dev/` | A separate folder for development, with a Catalog of its own |
-| `_archive/` | Old data that is not in use any more, kept for history. It is not part of the network, and it has other licenses |
+`dev/` is for development and `_archive/` is old data. Both will leave this place.
 
 ## Use the data
 
@@ -50,8 +46,8 @@ To change or remove a Thing, see [how it works](https://github.com/walkthru-eart
 
 The list itself, which is this page, AGENTS.md and catalog.json, is licensed CC-BY-4.0,
 <https://creativecommons.org/licenses/by/4.0/>. **That license does not cover everything in this place.** The
-`collection.json` of each Thing names the license of its data. The data in `_archive/` has licenses of its own, and those of
-OpenAQ data differ for each provider, so look there before you use it.
+`collection.json` of each Thing names the license of its data. It does not cover the old data in `_archive/`
+either, where OpenAQ data has the license of each provider.
 
 ## Provenance
 

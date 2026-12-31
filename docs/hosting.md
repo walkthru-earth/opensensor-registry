@@ -225,7 +225,8 @@ before you go on, and keep the `/` at the end of each address.
    npm run store-catalog -- https://data.source.coop/walkthru-earth/opensensor-space/dev --drop <uuid> --upload
    ```
 6. **Check.** Both `aws s3 ls "$STORE/thing=<uuid>/"` and the same for `_probe` show nothing. The addresses of `collection.json` and of one data file
-   answer 404. The root `catalog.json` does not have the UUID.
+   answer 404. The root `catalog.json` does not have the UUID. The three files at the root of the product above it,
+   `catalog.json`, `README.md` and `AGENTS.md`, do not have it either. When this was the last Thing they still do, see [network-copy.md](network-copy.md#when-it-is-written).
 7. Say in the issue what is done and what stays. Copies of others, the git history with the entry and with the line in
    `gateway/hosted.json`, and the issue itself stay. Source.coop keeps old versions of files and
    deletes them after 90 days [13], so a deleted file can stay there as an old version for up to 90 days. Its page says nothing about backups.

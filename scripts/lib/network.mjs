@@ -77,7 +77,10 @@ export const buildCatalog = (index, spec, site) => {
 export const childrenOf = (catalog) => catalog.links.filter((l) => l.rel === 'child');
 
 // The escaping of the spec leaves &, so a title like &lt; would show as another character. CommonMark takes \& as a plain &.
-export const inMarkdown = (text, escapeText) => escapeText(text).replace(/&(?=#?[a-z0-9]+;)/gi, '\\&');
+// A back quote begins a code span, which goes before a link, so with one more in the address the link could end elsewhere.
+export const inMarkdown = (text, escapeText) => escapeText(text).replace(/&(?=#?[a-z0-9]+;)|`/gi, '\\$&');
+// The address of an entry in a link. The same address with the characters encoded that could end the link early.
+export const hrefInMarkdown = (href) => href.replace(/[`[\]]/g, encodeURIComponent);
 
 export const renderReadme = (catalog, { escapeText }) => `# ${catalog.title}
 
@@ -85,7 +88,7 @@ ${catalog.description}
 
 ## Contents
 
-${childrenOf(catalog).map((l) => `- [${inMarkdown(l.title, escapeText)}](<${l.href}>)`).join('\n') || '- No Thing is valid yet.'}
+${childrenOf(catalog).map((l) => `- [${inMarkdown(l.title, escapeText)}](<${hrefInMarkdown(l.href)}>)`).join('\n') || '- No Thing is valid yet.'}
 
 [index.json](./index.json) lists every registered Thing, with those that fail their check today.
 

@@ -1066,9 +1066,11 @@ test('Cairo has the letters docs/brand.md names, and each page names it after Qu
 
 test('a title in the README of the site cannot become another character', () => {
   const line = (title) => /^- (.*)$/m.exec(renderReadme({ links: [{ rel: 'child', title, href: 'https://a.example/' }] }, spec.portolan))[1];
-  for (const [title, shown] of [['&lt;b&gt; &#60; &#x3C; &amp;', '\\&lt;b\\&gt; \\&#60; \\&#x3C; \\&amp;'], ['\\&lt;', '\\\\\\&lt;'], ['R&D & co; [x]', 'R&D & co; \\[x\\]']]) {
+  for (const [title, shown] of [['&lt;b&gt; &#60; &#x3C; &amp;', '\\&lt;b\\&gt; \\&#60; \\&#x3C; \\&amp;'], ['\\&lt;', '\\\\\\&lt;'], ['R&D & co; [x]', 'R&D & co; \\[x\\]'], ['x ` y', 'x \\` y']]) {
     assert.equal(line(title), `[${shown}](<https://a.example/>)`);
   }
+  const evil = renderReadme({ links: [{ rel: 'child', title: 'x', href: 'https://a.example/`b`](https://evil.example/)/collection.json' }] }, spec.portolan);
+  assert.ok(evil.includes('[x](<https://a.example/%60b%60%5D(https://evil.example/)/collection.json>)'));
 });
 
 test('a line of the errors and warnings follows the rule of a title', () => {

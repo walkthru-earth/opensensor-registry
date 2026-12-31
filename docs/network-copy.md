@@ -1,15 +1,18 @@
 # The copy of the network Catalog
 
 The registry publishes the network Catalog at <https://registry.opensensor.space/catalog.json>. The same Catalog also lies as
-plain files at the root of the shared place, <https://source.coop/walkthru-earth/opensensor-space>. So a reader who starts at
+plain files at the root of the product <https://source.coop/walkthru-earth/opensensor-space>. So a reader who starts at
 Source Cooperative finds the Things of all owners.
 
 | Address | What it is | Written by |
 | --- | --- | --- |
 | `https://registry.opensensor.space/catalog.json` | The network Catalog. This is the canonical one | The job `deploy` |
 | `<root>/catalog.json`, `README.md`, `AGENTS.md` | The copy | The job `store` |
-| `<root>/dev/` | A separate folder for development, with a Catalog of its own | Not part of the copy, [store-catalogs.md](store-catalogs.md) |
-| `<root>/_archive/` | Old data that is not in use. The README names it and no Catalog links it | Nothing here |
+| `<root>/dev/` | The shared store, with a root Catalog of its own | The job `store`, [store-catalogs.md](store-catalogs.md) |
+| `<root>/_archive/` | Old data that is not in use. No Catalog links it | Nothing here |
+
+In these docs **the shared store** is `dev/`, and **the root** is that of the product above it. `dev/` is a folder for development. The
+[hosted Things](hosting.md) keep their files there until a public folder opens. Then `dev/` and `_archive/` leave the product.
 
 ## How the Catalogs relate
 
@@ -20,8 +23,8 @@ Source Cooperative finds the Things of all owners.
   These two links are the only difference. The Catalog of the registry has no link to the copy.
 - **Links.** Each `child` is a whole address, so it works from both places. `root` and the two guides are relative and lead to
   the files beside the copy. The texts of the two guides have whole addresses, since source.coop shows the README at another address than its file.
-- **`dev/` is separate.** It is a folder for development with a root Catalog of its own. The copy does not link that Catalog, and nothing in
-  `dev/` changes for the copy.
+- **`dev/` is separate.** The copy links the registered Things and not the Catalog of `dev/`, or a crawler would meet a hosted Thing twice.
+  Nothing in `dev/` changes for the copy.
 - **`updated`** is the one of the network Catalog, the latest of all Things. Portolan asks a mirror for the time of the sync [3]. It decides
   what a mirror is by the providers of the data, and this is a second address of one publisher. So a run with no news writes nothing.
 
@@ -46,10 +49,22 @@ write holds only while the file is still the one that the plan read.
 | The last `index.json` was not read, and a Thing that still has an entry would leave the copy for that reason | The same |
 | A file at the root is not from here | The same, unless `_archive/air-quality-archive/` has a file of that name with the same bytes |
 | The store does not answer, or a file changed after the plan | The same |
+| The plan of the copy cannot be handed from one job to the other | The same |
 | Only `deploy` fails | The copy is new and the page is the one of the last run. The run is red |
 | Only the Catalogs of the store fail | The copy is written all the same. The run is red |
 
-Each case ends with the next good run. `store-upload.mjs --network-copy` takes only the three names at the root. So `dev/`, `_archive/` and any
+In each case the run is red. The shared store and the page do not wait for the copy. All its steps come after theirs, and none of them can end the job `build`.
+The next good run mends the copy, with these exceptions.
+
+- **A lost history is noticed for one run only.** That run also publishes a new `index.json`, which has forgotten since when a Thing fails and its
+  last known title. The next run reads that one. So a Thing that still fails then leaves both addresses before its 30 days are over, and that run is green. It is
+  back once it passes. This comes from the build, see [the 30 days](output.md#the-30-days), and not from the copy.
+- **The last Thing stays listed.** When the only linked Thing is removed, the build links none, so the root keeps its title and address and each run is red. When the removal is
+  on purpose, delete the variable `NETWORK_COPY_URL` and then the three files by hand. Set the variable again when there is a Thing.
+- **An old answer can hide a change for one run.** When the store answers a read with an old file that is the same as the new one, the plan counts it as
+  unchanged and the run is green. The next true answer mends it. Any other old answer ends in a write that the store refuses.
+
+`store-upload.mjs --network-copy` takes only the three names at the root. So `dev/`, `_archive/` and any
 other folder are out of reach, whatever a plan says.
 
 ## What the validators say

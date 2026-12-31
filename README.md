@@ -202,8 +202,8 @@ how the 30 days are counted.
 
 The same workflow writes the Catalogs inside the shared place that Walkthru.Earth runs and Source Cooperative hosts, see
 [docs/store-catalogs.md](docs/store-catalogs.md). The [hosted Things](docs/hosting.md) are in that store too. This registry cannot write into
-the bucket of another owner. The root of that place gets a copy of `catalog.json` from the same build,
-see [docs/network-copy.md](docs/network-copy.md).
+the bucket of another owner. The root of the product, the folder above it, gets a copy of `catalog.json` from the
+same build, see [docs/network-copy.md](docs/network-copy.md).
 
 ## Languages
 
@@ -242,7 +242,7 @@ the files and the rules that hold for all of them.
 | [docs/cms.md](docs/cms.md) | The form in `admin/`, its sign in and its update |
 | [docs/guest.md](docs/guest.md) | The Worker for people without a GitHub account |
 | [docs/store-catalogs.md](docs/store-catalogs.md) | The Catalogs inside one store |
-| [docs/network-copy.md](docs/network-copy.md) | The copy of the network Catalog at the root of the shared place |
+| [docs/network-copy.md](docs/network-copy.md) | The copy of the network Catalog at the root of the product |
 | [docs/hosting.md](docs/hosting.md) | A place for a Thing that has no store, for owners and maintainers |
 | [docs/languages.md](docs/languages.md) | The texts of the pages and how to translate them |
 | [docs/brand.md](docs/brand.md) | The logo, colors and fonts |
