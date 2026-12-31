@@ -18,6 +18,7 @@ import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { guardedStore, planErrors } from './lib/plan-guard.mjs';
+import { isArchive } from './lib/places.mjs';
 import { checkout } from './lib/spec.mjs';
 import { complain, say } from './lib/text.mjs';
 
@@ -85,9 +86,13 @@ export const addressOf = (text, { endpoint, region, upload }) => {
   if (web && /(^|\.)amazonaws\.com$/.test(web[2])) throw new UsageError('for Amazon S3 give s3://bucket/prefix');
   const host = web ? web[1] : endpoint;
   const anonymous = Boolean(web && !upload);
+  const bucket = s3 ? s3[1] : web[3];
+  const prefix = ((s3 ? s3[2] : web[4]) ?? '').replace(/\/+$/, '');
+  // Here, since both the plan and the upload ask for each address.
+  if (isArchive({ bucket, prefix })) throw new UsageError('this is the archive, and nothing here may list or write it');
   return {
-    bucket: s3 ? s3[1] : web[3],
-    prefix: ((s3 ? s3[2] : web[4]) ?? '').replace(/\/+$/, ''),
+    bucket,
+    prefix,
     endpoint: host,
     // A public address is read with no credentials. Only --upload and s3:// use the standard AWS chain.
     anonymous,

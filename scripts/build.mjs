@@ -3,6 +3,7 @@
 // catalog.json, README.md, AGENTS.md, index.json, index.html, favicon.ico, brand/, admin/ when the repository has one, and
 // a folder with an index.html for each other language of intake/public/lang/.
 // A Thing that fails its check stays in index.json with its status and errors, and leaves catalog.json after 30 days.
+// An entry that points at a place for tests is left out of all of it, docs/environments.md.
 // SITE_URL, when set, is where the site is published. The build reads the last index.json there and names it in catalog.json,
 // and the pages name each other and the Portolan browser with it.
 // FORM_SIGN_IN, when true, says that the sign in of admin/ works, and the page then links to it.
@@ -36,7 +37,13 @@ export const build = async ({ things, out, admin, brand = BRAND, languages = LAN
   // First, since it says which Things were read longest ago.
   const history = await loadHistory(site, options);
   const entries = entryNames(things).map((name) => readEntry(things, name));
-  const results = await checkThings(entries, spec, { shuffle: now, lastRead: (entry) => lastRead(entry, history, now), ...options });
+  const checked = await checkThings(entries, spec, { shuffle: now, lastRead: (entry) => lastRead(entry, history, now), ...options });
+  // A test never shows in the public list, not even as a Thing that fails and not for the 30 days of one that did pass.
+  const results = checked.filter(({ misplaced }) => !misplaced);
+  for (const { name, errors: [why] } of checked.filter(({ misplaced }) => misplaced)) {
+    say(`left out ${name}, ${why}`);
+    if (process.env.GITHUB_ACTIONS) console.log(`::error title=Entry left out::${printable(name).replaceAll('%', '%25')} is no Thing of production, see the log of the build step`);
+  }
   const index = buildIndex(results, spec, now, history);
   const catalog = buildCatalog(index, spec, site);
   const errors = await stacErrors(catalog, spec);

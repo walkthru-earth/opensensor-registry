@@ -323,7 +323,7 @@ test('the daily run gives its listings less time than its step', () => {
 
 test('the upload needs no npm package for the guard', () => {
   const bare = join(scratch, 'bare');
-  for (const path of ['scripts', 'spec.json', 'package.json']) cpSync(join(ROOT, path), join(bare, path), { recursive: true });
+  for (const path of ['scripts', 'places.json', 'spec.json', 'package.json']) cpSync(join(ROOT, path), join(bare, path), { recursive: true });
   const { stderr } = spawnSync(process.execPath, [join(bare, 'scripts/store-upload.mjs')], { encoding: 'utf8' });
   assert.match(stderr, /^usage/);
 });

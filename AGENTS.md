@@ -8,10 +8,11 @@ builds a network Catalog. Read [README.md](README.md) first.
 | `things/<uuid>.yaml` | The entries |
 | `schema/entry.schema.json` | The fields of an entry. `admin/config.yml` and `admin/guest.yml` repeat the patterns, so change all |
 | `spec.json` | The only place that pins stac-opensensor, opensensor-validator and the STAC schemas |
+| `places.json` | The only place that names the products and folders of production, development and the archive, [docs/environments.md](docs/environments.md) |
 | `schema/vendor/` | Unchanged copies of the STAC schemas, by host and path. Never edit one |
 | `.github/workflows/` | `validate` for pull requests, `test` on push, `daily` for all the rest |
 | `scripts/validate.mjs`, `scripts/build.mjs` | The two commands |
-| `scripts/lib/` | `entry` reads files, `fetch` reads URLs, `collection` checks a Thing, `document` has the checks that run in a thread with a time limit, `facts` takes the shown values out of it, `network` makes the output with one page for each language, `languages` reads and checks the language files, `store` runs the validator and has the table of what its rules do here, `spec` loads the pins, `text` escapes, `history` carries the last index over, `ownership` says who may change an entry, `admin` checks the copy of the form, `plan-guard` and its thread `plan-check` keep one Thing from stopping the store plan |
+| `scripts/lib/` | `entry` reads files, `fetch` reads URLs, `collection` checks a Thing, `document` has the checks that run in a thread with a time limit, `facts` takes the shown values out of it, `network` makes the output with one page for each language, `languages` reads and checks the language files, `store` runs the validator and has the table of what its rules do here, `spec` loads the pins, `places` keeps a test out of the public list and scripts out of the archive, `text` escapes, `history` carries the last index over, `ownership` says who may change an entry, `admin` checks the copy of the form, `plan-guard` and its thread `plan-check` keep one Thing from stopping the store plan |
 | `scripts/store-catalog.mjs`, `scripts/store-upload.mjs` | Plan and upload the root, year and month Catalogs of one store, [docs/store-catalogs.md](docs/store-catalogs.md) |
 | `admin/` | The Sveltia CMS form, [docs/cms.md](docs/cms.md). The `guest` files are the form without an account |
 | `brand/` | The logo, icons and fonts of the pages and the form, [docs/brand.md](docs/brand.md). `intake/public/` has copies, so change both |
@@ -70,6 +71,8 @@ Rules that hold in every repo.
 
 - An entry holds a pointer, a contact or `guest: true`, and notes. Never store a title, a place or
   another copy of what the Collection says.
+- A test Thing has no entry. Its place marks it, by `addressError` and `storeError` in `scripts/lib/places.mjs`, and the build leaves such an entry out of every file.
+  That is a rule of this network and not of the spec, so it stays here. No script lists or writes the archive, and each address goes through `addressOf`, which refuses it.
 - Never write a second version of a check that stac-opensensor or opensensor-validator
   has. Import it from the pinned checkout. Never use the schemas published on github.io.
 - `validate.yml` uses `pull_request` and runs the scripts of the base branch. GitHub takes

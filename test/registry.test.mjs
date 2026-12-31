@@ -1218,7 +1218,7 @@ test('the upload needs https and no npm package, and stops at the first failed w
   assert.throws(() => upload(planned(), STORE, () => { calls += 1; throw Object.assign(new Error('x'), { stderr: 'PreconditionFailed' }); }), /was not uploaded, PreconditionFailed/);
   assert.equal(calls, 1);
   const bare = folder();
-  for (const path of ['scripts', 'spec.json', 'package.json']) cpSync(join(ROOT, path), join(bare, path), { recursive: true });
+  for (const path of ['scripts', 'places.json', 'spec.json', 'package.json']) cpSync(join(ROOT, path), join(bare, path), { recursive: true });
   const { status, stderr } = spawnSync(process.execPath, [join(bare, 'scripts/store-upload.mjs')], { encoding: 'utf8' });
   assert.equal(status, 2);
   assert.match(stderr, /usage/);
