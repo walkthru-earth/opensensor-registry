@@ -18,7 +18,7 @@ stale.
 | `errors` | What is wrong, at most 5 lines, without control characters and those that change the direction of the text around the line. The marks LRM, RLM and ALM stay. `npm run validate` shows more |
 | `last_checked` | When the Thing was last read. Equal to `generated` when this run read it. An older date means that this run had no time for it, and all fields of the Thing are from that date. `null` while it is `unread` |
 | `warnings` | What the check of the store found that does not mark the Thing, at most 5 lines, written like `errors` |
-| `store_checked` | When the newest files of the store, at most 24 of its newest three months, were last all found and read, whatever was wrong with them, or `null`. A new address starts again |
+| `store_checked` | When the newest files of the store, at most 200 of its newest three months, were last all found and read, whatever was wrong with them, or `null`. A new address starts again |
 | `store_mark` | The `status` and `errors` that a check of the store set, until a later check clears them, or `null` |
 | `store_waiting_since` | Since when the store waits for its check, when the last read of the Thing left no time for it. Otherwise `null` |
 | `title`, `mobility`, `bbox`, `temporal`, `updated` | As in the Collection, with the title on one line, without the characters that change the direction of the text around it, and cut at 200 characters. `temporal` is start and end, and the end is `null` while it runs |
