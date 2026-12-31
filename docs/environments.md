@@ -105,7 +105,7 @@ A Parquet file and a File Item have only relative links, so a move does not chan
    gh variable set CATALOG_STORE_URL -R walkthru-earth/opensensor-registry -b https://data.source.coop/walkthru-earth/opensensor-space/things
    ```
 
-   *Check.* `npm run deploy` names `opensensor-space/things`, and `curl -sS -o /dev/null -w '%{http_code}\n' https://upload.opensensor.space/` prints 405. 503 means that a setting does not fit.
+   *Check.* `npm run deploy` names `opensensor-space/things`, and `curl -sS -o /dev/null -w '%{http_code}\n' https://<host>/` prints 405, with `HOSTNAME` of `gateway/wrangler.toml` as the host. 503 means that a setting does not fit.
    *Way back.* Step 3 back, deploy, and the variable with `/dev`.
 5. **Each board**, by way A or B. Every board goes through the gateway, as a custom target in the app with the settings that `scripts/host-thing.mjs` prints. In way A a Thing that has a line in
    `gateway/hosted.json` keeps its key, and only `up.prefix` changes. Any other one needs [a line and a key](hosting.md#for-a-maintainer) first, with `--known` for a Thing that has an entry, and one more deploy.
