@@ -18,7 +18,7 @@ builds a network Catalog. Read [README.md](README.md) first.
 | `brand/` | The logo, icons and fonts of the pages and the form, [docs/brand.md](docs/brand.md). `intake/public/` has copies, so change both |
 | `intake/public/lang/` | The texts of the network page and the page for guests, one file for each language, read by `scripts/lib/languages.mjs`, [docs/languages.md](docs/languages.md) |
 | `intake/` | The Cloudflare Worker with the page that opens a pull request for a person without a GitHub account, [docs/guest.md](docs/guest.md). TypeScript, with its own lock file |
-| `gateway/` | A second Cloudflare Worker, which takes the uploads of Things without a store and writes them to source.coop, [docs/hosting.md](docs/hosting.md). TypeScript, with its own lock file. `hosted.json` is the list of those Things |
+| `gateway/` | A second Cloudflare Worker, which takes the uploads of Things without a store and writes them to source.coop, [docs/hosting.md](docs/hosting.md). TypeScript, with its own lock file. `hosted.json` is the list of those Things. `dev.mjs`, `hosted-dev.json` and `src/development.ts` are the same Worker for tests, [docs/environments.md](docs/environments.md#the-gateway-of-development) |
 | `scripts/host-thing.mjs`, `scripts/lib/hosting.mjs` | Add a Thing to that list and write the key of its board |
 | `docs/checks.md`, `docs/output.md`, `docs/setup.md` | The limits of the checks and how a mark ends, the fields of `index.json`, and the setup of the repository. README has the short form |
 | `test/`, `intake/test/`, `gateway/test/` | All tests, `npm test` |
@@ -128,6 +128,8 @@ Rules that hold in every repo.
 - Source Cooperative hosts the files of the shared store. Walkthru.Earth runs that place and the upload service, gives the keys and does removals. Never write that Walkthru.Earth hosts files. Tests check it.
 - The sizes in `files.ts` are what a board can write, and a file above them stops the board, so follow the firmware. `MAX_FILES` and `MAX_STORED` in `plan-guard.mjs` are the limit of one Thing in a shared store.
 - A file must never cost the other Things their session at source.coop. Only 401, 403 and a 400 with exactly the code `ExpiredToken` end it, and a forced sign in waits 10 seconds. Any other 400 is the fault of one file.
+- The gateway of development has the code of production and its own name, host, secrets and list. `dev.mjs` makes its settings from `places.json` and names them in each command, so nothing about it goes into
+  `wrangler.toml`. It writes only into the folders of development, never into the archive, and no Thing is in both lists. Tests check it.
 - `gateway/hosted.json` is written by `scripts/host-thing.mjs` only. A version is always above each one the Thing had before, and `ready.mjs` and CI compare it
   with the past. The text a key is made from never changes. `HOSTNAME` in its `wrangler.toml` never changes, since boards
   would send all files again. `UPSTREAM`, `BUCKET` and `PREFIX` are the store in `CATALOG_STORE_URL`.

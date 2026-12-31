@@ -141,4 +141,6 @@ test('places.json cannot name the archive as a place, or one product for both si
   assert.throws(() => read((p) => { p.development.product = p.production.product; }), /one product for production and development/);
   for (const name of ['', '..', 'a/b', 'A', 'a b']) assert.throws(() => read((p) => { p.development.folders = [name]; }), /no plain folder name/);
   assert.throws(() => read((p) => { p.production.folders = []; }), /no plain folder name/);
+  assert.throws(() => read((p) => { p.development.gateway.folder = 'other'; }), /no folder of development/);
+  assert.throws(() => read((p) => { p.development.gateway.folder = 'archive'; }), /no folder of development/);
 });

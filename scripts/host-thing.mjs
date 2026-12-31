@@ -3,6 +3,7 @@
 // own computer.
 //   node scripts/host-thing.mjs <thing-uuid> --master <file> [--key-file <file>] [--new-key] [--known]
 //   node scripts/host-thing.mjs --check --master <file>     prints SETTINGS_CHECK for wrangler.toml, once in the setup
+// With --dev each of them is about the gateway of development, its list gateway/hosted-dev.json and places.json, docs/environments.md.
 // It adds the Thing to gateway/hosted.json and writes the upload key of its board into a new file that only you can read. The key
 // works once that change is on main and the Worker is deployed. Neither the key nor the master secret is ever shown.
 import { existsSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
@@ -11,11 +12,11 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { checkOf, secretOf } from '../gateway/src/keys.ts';
-import { HOSTED_FILE, UUID, boardSettings, checkKeyFile, checkMaster, folderOf, nextVersion, readHosted, readMaster, readSettings, writeHosted } from './lib/hosting.mjs';
+import { HOSTED_DEV_FILE, HOSTED_FILE, UUID, boardSettings, checkKeyFile, checkMaster, folderOf, nextVersion, readDevSettings, readHosted, readMaster, readSettings, writeHosted } from './lib/hosting.mjs';
 import { ROOT } from './lib/spec.mjs';
 import { complain, say } from './lib/text.mjs';
 
-const usage = 'usage: node scripts/host-thing.mjs <thing-uuid> --master <file> [--key-file <file>] [--new-key] [--known], or node scripts/host-thing.mjs --check --master <file>';
+const usage = 'usage: node scripts/host-thing.mjs <thing-uuid> --master <file> [--key-file <file>] [--new-key] [--known] [--dev], or node scripts/host-thing.mjs --check --master <file> [--dev]';
 
 // Whoever gets the key can replace the Collection of that Thing. So a UUID that is in use already is never given out by accident.
 const inUse = async (id, settings, { things, fetcher }) => {
@@ -28,8 +29,18 @@ const inUse = async (id, settings, { things, fetcher }) => {
   return text.includes('<Key>') ? 'the shared store has files of it' : undefined;
 };
 
-export const hostThing = async (id, { master, keyFile, newKey = false, known = false }, { file = HOSTED_FILE, things = join(ROOT, 'things'), settings = readSettings(), fetcher = fetch, now = Date.now() } = {}) => {
+// No Thing is on both sides, also not with --known. A factory reset gives a board a new UUID.
+const checkSide = (id, dev, other, things) => {
+  if (Object.hasOwn(readHosted(other), id)) throw new Error(`this Thing is in the list of ${dev ? 'production' : 'development'}. Reset the board, which gives it a new UUID, see docs/environments.md`);
+  if (dev && existsSync(join(things, `${id}.yaml`))) throw new Error('this Thing has an entry in things/, so it is one of production. Reset the board, which gives it a new UUID, see docs/environments.md');
+};
+
+export const hostThing = async (id, { master, keyFile, newKey = false, known = false, dev = false }, {
+  file = dev ? HOSTED_DEV_FILE : HOSTED_FILE, other = dev ? HOSTED_FILE : HOSTED_DEV_FILE, things = join(ROOT, 'things'),
+  settings = dev ? readDevSettings() : readSettings(), fetcher = fetch, now = Date.now(),
+} = {}) => {
   if (!UUID.test(id ?? '')) throw new Error('give the UUID of the Thing in lower case');
+  checkSide(id, dev, other, things);
   const hosted = readHosted(file);
   const old = hosted[id];
   if (old && !newKey) throw new Error('this Thing is hosted already. For a new key, which ends the old one, add --new-key');
@@ -53,30 +64,38 @@ export const hostThing = async (id, { master, keyFile, newKey = false, known = f
   return { version, settings };
 };
 
+// The line for the settings of one gateway. The two never have the same master secret, or a key of one would open the other.
+export const checkLine = async (master, dev, [own, other] = dev ? [readDevSettings(), readSettings()] : [readSettings(), readDevSettings()]) => {
+  if (other.SETTINGS_CHECK && await checkOf(master, other) === other.SETTINGS_CHECK) throw new Error('this is the master secret of the other gateway. Make one for this gateway alone');
+  const value = await checkOf(master, own);
+  return dev ? `"settings_check": "${value}"` : `SETTINGS_CHECK = "${value}"`;
+};
+
 // With links resolved, or a start through one would do nothing and still end well.
 if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try {
     const { values, positionals } = parseArgs({
       allowPositionals: true,
-      options: { master: { type: 'string' }, 'key-file': { type: 'string' }, 'new-key': { type: 'boolean' }, check: { type: 'boolean' }, known: { type: 'boolean' } },
+      options: { master: { type: 'string' }, 'key-file': { type: 'string' }, 'new-key': { type: 'boolean' }, check: { type: 'boolean' }, known: { type: 'boolean' }, dev: { type: 'boolean', default: false } },
     });
     const [id] = positionals;
     if (positionals.length !== (values.check ? 0 : 1) || !values.master) throw new Error(usage);
     if (values.check) {
-      say(`SETTINGS_CHECK = "${await checkOf(readMaster(resolve(values.master)), readSettings())}"`);
+      say(await checkLine(readMaster(resolve(values.master)), values.dev));
       process.exit();
     }
-    const keyFile = resolve(values['key-file'] ?? join(homedir(), `opensensor-${id}.key`));
-    const { settings } = await hostThing(id, { master: resolve(values.master), keyFile, newKey: values['new-key'], known: values.known });
-    say(`The key of the board is in ${keyFile}, and gateway/hosted.json has the Thing.`);
-    say('Next open a pull request with gateway/hosted.json, merge it and deploy the Worker. The key works after that.');
+    const keyFile = resolve(values['key-file'] ?? join(homedir(), `opensensor-${values.dev ? 'dev-' : ''}${id}.key`));
+    const { settings } = await hostThing(id, { master: resolve(values.master), keyFile, newKey: values['new-key'], known: values.known, dev: values.dev });
+    say(`The key of the board is in ${keyFile}, and gateway/${values.dev ? 'hosted-dev' : 'hosted'}.json has the Thing.`);
+    say(values.dev ? 'Next commit gateway/hosted-dev.json and run npm run deploy:dev in gateway/. The key works after that.'
+      : 'Next open a pull request with gateway/hosted.json, merge it and deploy the Worker. The key works after that.');
     say('Then give the key to the owner in private and delete the file.');
     say('Settings for the board');
     for (const [name, value] of boardSettings(id, settings)) say(`  ${name}=${value}`);
     say('  up.s3.secret is the text in the key file');
     say('  up.source_url is the page of the owner about the Thing when there is one, and the line above when there is none');
     say('  up.create_only stays on auto, since the gateway needs the header If-None-Match that it sends');
-    say(`The address to register after the first upload, ${folderOf(id, settings)}collection.json`);
+    say(`${values.dev ? 'The address of its Collection. A test Thing has no entry' : 'The address to register after the first upload'}, ${folderOf(id, settings)}collection.json`);
   } catch (e) {
     complain(e.message);
     process.exitCode = 1;

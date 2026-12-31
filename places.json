@@ -6,7 +6,13 @@
   },
   "development": {
     "product": "opensensor-space-dev",
-    "folders": ["dev", "staging", "poc"]
+    "folders": ["dev", "staging", "poc"],
+    "gateway": {
+      "worker": "opensensor-gateway-dev",
+      "host": "upload-dev.opensensor.space",
+      "folder": "dev",
+      "settings_check": ""
+    }
   },
   "archive": ["archive", "_archive"]
 }

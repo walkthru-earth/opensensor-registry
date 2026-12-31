@@ -13,6 +13,7 @@ This page has every step for the owner, with the check after it and the way back
 | Folders for Things | `things/`, and `dev/` until [the switch](#the-switch) | `dev/`, `staging/` and `poc/` |
 | Other files | The three files at the root | `archive/`, which [no script touches](#the-archive) |
 | List of Things | [things/](../things), a pull request for each | None. A test Thing has no entry |
+| Gateway for boards | `opensensor-gateway`, settings in `gateway/wrangler.toml`, list in `gateway/hosted.json` | `opensensor-gateway-dev`, settings in `places.json`, list in `gateway/hosted-dev.json` |
 
 - **An account at source.coop reaches a whole product**, never one folder of it [1]. So each side has its own accounts, and no account has access to both products.
 - **Unlisted is not private.** The product is not in the search, and anyone with the address can read it [2]. Put nothing there that may not be public.
@@ -27,22 +28,24 @@ The place does. There is no flag that somebody could forget.
 | --- | --- | --- |
 | The address of an entry | An address in our account at source.coop that is not `https://data.source.coop/<account>/<product>/<folder>/thing=<uuid>/collection.json` in a production folder | The pull request, before anything is read, and each daily build |
 | The store that the Collection names | A store in our account that is not the product of production, also when the address is a custom domain or a redirect | The same |
+| The two lists of the gateways | A UUID that is in both | `host-thing.mjs`, the tests of each push and each deploy |
+| The key of a board | A key of the other gateway, since each has a master secret of its own | Each gateway, with a 403 |
 
 A pull request with such an entry fails. If one is on `main` all the same, the build leaves it out of the pages, `index.json` and the Catalog, at once and without the 30 days of
 a failing Thing. The run then shows an error with the file name and goes on with the others. An owner with their own store notices nothing of this.
 
 ## How things reach production
 
-- **A change of this repository.** The local tests, then a pull request with a review. Production runs only what is on `main`.
+- **A change of this repository.** The local tests, then the gateway of development with a test board when it is about uploads, then a pull request with a review. Production runs only what is on `main`.
 - **A new board.** As in [hosting.md](hosting.md#for-a-maintainer), or with the store of its owner. Then an entry.
-- **A test board.** A target on the side of development and no entry.
+- **A test board.** [A key of the gateway of development](#a-test-board) and no entry.
 - **A test board that goes to production.** `parquet factory-reset <pin>` on its USB port, which gives it a new Thing id. After that it is a new board. Its old files stay on the card and in development,
   and no id is ever on both sides.
 
 ## The archive
 
 `archive/` holds old data that is not in use. `store-catalog.mjs` and `store-upload.mjs` refuse it by name, for a plan and for an upload, and `places.json` cannot name it as a folder for
-Things. A test checks both. **An account that can write to the product can still write there with another tool.** So
+Things. The gateway of development writes only into the folders for Things and answers 503 with any other setting. Tests check all of it. **An account that can write to the product can still write there with another tool.** So
 
 - keep a second copy outside of the store, compared file by file
 - type the folder in each command by hand that writes or deletes, such as `.../opensensor-space-dev/dev/`, and look at `--dryrun` first
@@ -64,12 +67,71 @@ source-coop service-account view <account>
 | --- | --- | --- |
 | `registry-catalog` | `opensensor-space` | The job `store` of the daily workflow |
 | `opensensor-gateway` | `opensensor-space` | The Worker in `gateway/` |
+| `opensensor-gateway-dev` | `opensensor-space-dev` | The gateway of development |
 
 Take the access of any other account away, when what uses it has another way to write. The way back is the same command with `=write`.
 
 ```sh
 source-coop service-account edit <account> --access walkthru-earth/opensensor-space=none
 ```
+
+## The gateway of development
+
+It is the code of `gateway/` as a second Worker, with its own name, host, master secret, key of source.coop, list and rate limit. It can be deployed from any branch, so a change is tried there before it is
+merged. The commands with `:dev` make its settings from `places.json` at each start and name them to wrangler, so none of them reaches the Worker of production. **Never run `wrangler` by hand in `gateway/`.** Without
+those settings it means production.
+
+### Set it up, once
+
+Commands run in the folder of the repository, or in `gateway/` where it says so. Nothing in production notices these steps.
+
+1. **The service account**, for this Worker alone. Its key goes into a new file. Note the day it ends.
+
+   ```sh
+   source-coop auth login
+   source-coop service-account create walkthru-earth--opensensor-gateway-dev --name "OpenSensor gateway, development" \
+     --access walkthru-earth/opensensor-space-dev=write --key "Cloudflare Worker" --expires 1y --out ~/opensensor-gateway-dev-source.txt
+   ```
+
+   *Check.* `source-coop service-account view walkthru-earth--opensensor-gateway-dev` shows one product, `opensensor-space-dev`. *Way back.* `source-coop service-account delete walkthru-earth--opensensor-gateway-dev`.
+2. **A master secret of its own**, and its check value. Keep the file in a password manager.
+
+   ```sh
+   (umask 077 && openssl rand -base64 32 > ~/opensensor-gateway-dev-master.txt)
+   node scripts/host-thing.mjs --check --master ~/opensensor-gateway-dev-master.txt --dev
+   ```
+
+   It prints `"settings_check"` for `places.json`, which is public. Put it there with a pull request. The command refuses the master secret of production.
+   *Check.* `node gateway/ready.mjs --dev` names `opensensor-space-dev/dev`. *Way back.* Make another one. That ends each key of a test board.
+3. **Deploy, then the two secrets**, in `gateway/`. It answers 503 until both are right.
+
+   ```sh
+   npm ci --ignore-scripts
+   npx wrangler login
+   npm run deploy:dev
+   npm run --silent secret:dev -- MASTER_SECRET < ~/opensensor-gateway-dev-master.txt
+   npm run --silent secret:dev -- SOURCE_KEY < ~/opensensor-gateway-dev-source.txt
+   ```
+
+   *Check.* The deploy names `opensensor-gateway-dev` and its host. `curl -sS -o /dev/null -w '%{http_code}\n' https://<host>/` prints 405, with the host in `places.json`, and the same with the one of production.
+   Then delete `~/opensensor-gateway-dev-source.txt`. *Way back.* `npm run delete:dev`. Its question names `opensensor-gateway-dev`.
+4. **Browser Integrity Check off** for its host too, in the rule of [hosting.md](hosting.md#the-rules-of-the-domain). The rate rule of the domain counts each address over both hosts, so a test board and a real one behind
+   one address share it. *Check.* The test upload of a test board passes. *Way back.* Take the host out of the rule.
+
+### A test board
+
+```sh
+node scripts/host-thing.mjs <uuid> --master ~/opensensor-gateway-dev-master.txt --dev
+git add gateway/hosted-dev.json && git commit -m "Host a test board"
+cd gateway && npm run deploy:dev
+```
+
+The first command writes the key into a new file in your home folder and prints the settings for the app, where the target is a custom one. A UUID that has an entry or is in the list of production is refused, also with `--known`.
+Bring the list to `main` with a pull request, or the next deploy from another branch ends the key.
+
+*Check.* `https://data.source.coop/walkthru-earth/opensensor-space-dev/dev/thing=<uuid>/collection.json` opens. *Way back.* Take the line out and deploy, as for [any key](hosting.md#end-the-key-of-one-thing).
+
+**To stop all test uploads at once**, `source-coop service-account edit walkthru-earth--opensensor-gateway-dev --disable`. The boards wait. `--enable` starts them again.
 
 ## The switch
 

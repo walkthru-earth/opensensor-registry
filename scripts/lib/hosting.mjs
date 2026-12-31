@@ -1,13 +1,16 @@
 // The Things in the shared place at Source Cooperative, docs/hosting.md. gateway/hosted.json lists them with the version of their key, and
-// gateway/wrangler.toml says where their files go. The Worker in gateway/ uses the same two files.
+// gateway/wrangler.toml says where their files go. The Worker in gateway/ uses the same two files. The gateway of development has a list
+// of its own, gateway/hosted-dev.json, and its settings are in places.json, docs/environments.md.
 import { execFileSync } from 'node:child_process';
 import { lstatSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, relative, sep } from 'node:path';
 import { UUID, checkOf, versionOf } from '../../gateway/src/keys.ts';
+import { PLACES } from './places.mjs';
 import { ROOT } from './spec.mjs';
 
 export { UUID };
 export const HOSTED_FILE = join(ROOT, 'gateway/hosted.json');
+export const HOSTED_DEV_FILE = join(ROOT, 'gateway/hosted-dev.json');
 const SETTINGS_FILE = join(ROOT, 'gateway/wrangler.toml');
 
 export const textOf = (hosted) => `${JSON.stringify(Object.fromEntries(Object.entries(hosted).sort(([a], [b]) => (a < b ? -1 : 1))), null, 2)}\n`;
@@ -16,9 +19,9 @@ export const textOf = (hosted) => `${JSON.stringify(Object.fromEntries(Object.en
 export const readHosted = (file = HOSTED_FILE) => {
   const text = readFileSync(file, 'utf8');
   const hosted = JSON.parse(text);
-  if (typeof hosted !== 'object' || hosted === null || Array.isArray(hosted)) throw new Error('hosted.json is not an object');
-  for (const id of Object.keys(hosted)) if (!UUID.test(id) || !versionOf(hosted, id)) throw new Error(`hosted.json has a line that is no UUID with a version, ${id}`);
-  if (textOf(hosted) !== text) throw new Error('hosted.json is not written as host-thing.mjs writes it, or names a Thing twice');
+  if (typeof hosted !== 'object' || hosted === null || Array.isArray(hosted)) throw new Error(`${basename(file)} is not an object`);
+  for (const id of Object.keys(hosted)) if (!UUID.test(id) || !versionOf(hosted, id)) throw new Error(`${basename(file)} has a line that is no UUID with a version, ${id}`);
+  if (textOf(hosted) !== text) throw new Error(`${basename(file)} is not written as host-thing.mjs writes it, or names a Thing twice`);
   return hosted;
 };
 
@@ -34,15 +37,15 @@ export const nextVersion = (old = 0, now = Date.now()) => Math.max(Number(new Da
 // The Things whose version in the list is not a new one. A line may come or change only with a version above each one the
 // Thing had before, or an ended key would work again, as after a pull request is taken back. The past is the one of the
 // branch that is checked out, with one step for each merge.
-export const endedVersions = (root) => {
+export const endedVersions = (root, path = 'gateway/hosted.json') => {
   const git = (...args) => execFileSync('git', ['-C', root, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
   if (git('rev-parse', '--is-shallow-repository').trim() !== 'false') throw new Error('this checkout has no full history, so the versions cannot be compared');
   const [highest, ended] = [new Map(), new Set()];
   let last = {};
-  for (const commit of git('log', '--first-parent', '--reverse', '--format=%H', '--', 'gateway/hosted.json').split('\n').filter(Boolean)) {
+  for (const commit of git('log', '--first-parent', '--reverse', '--format=%H', '--', path).split('\n').filter(Boolean)) {
     let hosted = {};
     // A commit that took the file away, or that broke it, has no key in use.
-    try { hosted = JSON.parse(git('show', `${commit}:gateway/hosted.json`)); } catch { /* none */ }
+    try { hosted = JSON.parse(git('show', `${commit}:${path}`)); } catch { /* none */ }
     for (const id of Object.keys(last)) if (!Object.hasOwn(hosted, id)) ended.delete(id);
     for (const [id, version] of Object.entries(hosted)) {
       if (Object.hasOwn(last, id) && last[id] === version) continue;
@@ -74,19 +77,45 @@ export const readSettings = (file = SETTINGS_FILE) => {
   return settings;
 };
 
+// The settings of the gateway of development. The service and its region are the ones of production.
+export const readDevSettings = ({ account, development: { product, gateway } } = PLACES, { UPSTREAM, REGION } = readSettings()) => ({
+  HOSTNAME: gateway.host, UPSTREAM, BUCKET: account, PREFIX: `${product}/${gateway.folder}`, REGION,
+  ROLE_ARN: `arn:aws:iam::${account}--${gateway.worker}:role/FullAccess`, SETTINGS_CHECK: gateway.settings_check,
+});
+
+// What dev.mjs hands to wrangler. It is made at each start and never kept, so it cannot differ from places.json, and the date is the one of
+// production, so that a test there says something about it. The limit is lower, since both Workers share the requests of a day.
+export const devConfig = ({ development: { gateway } } = PLACES, text = readFileSync(SETTINGS_FILE, 'utf8')) => ({
+  name: gateway.worker,
+  main: '../src/dev.ts',
+  compatibility_date: /^compatibility_date = "(\d{4}-\d{2}-\d{2})"$/m.exec(text)[1],
+  workers_dev: false,
+  preview_urls: false,
+  routes: [{ pattern: gateway.host, custom_domain: true }],
+  vars: readDevSettings(),
+  ratelimits: [{ name: 'LIMITER', namespace_id: '1003', simple: { limit: 10, period: 60 } }],
+  observability: { enabled: false },
+});
+
+// No Thing is ever on both sides, so its data of a test cannot be taken for real.
+export const onBothSides = (hosted = readHosted(), dev = readHosted(HOSTED_DEV_FILE)) => Object.keys(hosted).filter((id) => Object.hasOwn(dev, id));
+
 // The master secret must be the one the Worker has, or the key that comes out would not work.
 export const checkMaster = async (master, settings) => {
-  if (!settings.SETTINGS_CHECK) throw new Error('SETTINGS_CHECK of wrangler.toml is empty. The owner sets it once, see docs/hosting.md');
-  if (await checkOf(master, settings) !== settings.SETTINGS_CHECK) throw new Error('this is not the master secret of the Worker, or a setting in wrangler.toml changed. See docs/hosting.md');
+  if (!settings.SETTINGS_CHECK) throw new Error('the SETTINGS_CHECK of this gateway is empty. The owner sets it once, see docs/hosting.md and docs/environments.md');
+  if (await checkOf(master, settings) !== settings.SETTINGS_CHECK) throw new Error('this is not the master secret of the Worker, or a setting changed. See docs/hosting.md');
 };
 
 export const folderOf = (id, { UPSTREAM, BUCKET, PREFIX }) => `${UPSTREAM}/${BUCKET}/${PREFIX}/thing=${id}/`;
 
 // The upload target of the board, by the names of its settings. The secret is not one of these lines.
+const DEV_PAGE = 'https://github.com/walkthru-earth/opensensor-registry/blob/main/docs/environments.md';
 export const boardSettings = (id, { HOSTNAME, UPSTREAM, BUCKET, PREFIX, REGION }) => [
   ['up.kind', 's3'], ['up.s3.flavor', 'generic'], ['up.endpoint', `https://${HOSTNAME}`], ['up.s3.style', 'path'], ['up.s3.region', REGION],
   ['up.s3.bucket', BUCKET], ['up.prefix', PREFIX], ['up.public_endpoint', UPSTREAM], ['up.s3.key_id', id],
-  ['up.host_name', 'Source Cooperative'], ['up.host_url', 'https://source.coop/walkthru-earth/opensensor-space'], ['up.source_url', `https://registry.opensensor.space/#${id}`],
+  ['up.host_name', 'Source Cooperative'], ['up.host_url', `https://source.coop/${BUCKET}/${PREFIX.split('/')[0]}`],
+  // A Thing of a test has no row in the registry.
+  ['up.source_url', PREFIX.startsWith(`${PLACES.development.product}/`) ? DEV_PAGE : `https://registry.opensensor.space/#${id}`],
 ];
 
 // With links resolved and the spelling of the disk, since macOS takes a path in upper or lower case for the same one.

@@ -4,9 +4,12 @@
   "type": "module",
   "license": "CC-BY-4.0",
   "scripts": {
-    "check": "tsc && wrangler deploy --dry-run",
+    "check": "tsc && wrangler deploy --dry-run && node dev.mjs check",
     "test": "node --test test/*.test.ts",
-    "deploy": "node ready.mjs && wrangler deploy"
+    "deploy": "node ready.mjs && wrangler deploy",
+    "deploy:dev": "node ready.mjs --dev && node dev.mjs deploy",
+    "delete:dev": "node dev.mjs delete",
+    "secret:dev": "node dev.mjs secret"
   },
   "devDependencies": {
     "typescript": "7.1.2",
