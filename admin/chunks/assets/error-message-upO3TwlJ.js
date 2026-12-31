@@ -1,0 +1,2 @@
+import{$S as e,CS as t,GS as n,aS as r,bS as i,jS as a,kS as o,oS as s,sS as c,yS as l}from"./shared-modules-BTORDxiz.js";var u=i(`<div role="alert" class="error svelte-1ykn38y"> </div>`),d={hash:`svelte-1ykn38y`,code:`.error.svelte-1ykn38y{color:var(--sui-color-error-text)}`};function f(i,f){s(i,d);let p=a(f,`message`,3,``);var m=c(),h=l(m),g=t=>{var i=u(),a=o(i,!0);e(()=>n(a,p())),r(t,i)};t(h,e=>{p()&&e(g)}),r(i,m)}export{f as t};
+//# sourceMappingURL=error-message-upO3TwlJ.js.map

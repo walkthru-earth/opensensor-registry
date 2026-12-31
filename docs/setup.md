@@ -111,7 +111,8 @@ R=walkthru-earth/opensensor-registry
    the variable `FORM_SIGN_IN` to `true`, and the network pages link to it. Until then
    they link to [CONTRIBUTING.md](../CONTRIBUTING.md). `FORM_GUEST` is the switch of the form without an
    account, see [cms.md](cms.md#add-a-thing-without-an-account).
-10. The store Catalogs if you want them, see [store-catalogs.md](store-catalogs.md).
+10. The store Catalogs if you want them, see [store-catalogs.md](store-catalogs.md), and then the copy of the network
+    Catalog, see [network-copy.md](network-copy.md#turn-it-on).
 11. The way without a GitHub account if you want it, with its own App and Worker, see
     [Owner setup](guest.md#owner-setup).
 
