@@ -53,7 +53,7 @@ Things. The gateway of development writes only into the folders for Things and a
 - type the folder in each command by hand that writes or deletes, such as `.../opensensor-space-dev/dev/`, and look at `--dryrun` first
 - never delete the product to clean up. Delete the files of one folder.
 
-**Compare it** before step 8 of [the switch](#the-switch) deletes an old folder. This is a second look beside the lists of the copy itself. It only reads, takes no sign in and needs about ten minutes.
+**Compare it** before step 8 of [the switch](#the-switch) deletes an old folder. This is a second look beside the lists of the copy itself. It only reads, takes no sign in and needs about ten minutes. Run it in an empty folder outside of the repository, since it leaves its lists there.
 
 ```bash
 list() { aws s3api list-objects-v2 --no-sign-request --endpoint-url https://data.source.coop --region us-west-2 --bucket walkthru-earth \
@@ -112,7 +112,8 @@ They stop before wrangler starts when the block `gateway` in `places.json` has n
 
 ### Set it up, once
 
-Commands run in the folder of the repository, or in `gateway/` where it says so. Nothing in production notices these steps.
+Commands run in the folder of the repository, or in `gateway/` where it says so. Nothing in production notices these steps. The second copy of [the archive](#the-archive) must be finished before step 1, since its
+account can write to the whole product.
 
 1. **The service account**, for this Worker alone. Its key goes into a new file. Note the day it ends.
 
@@ -263,7 +264,7 @@ A Parquet file and a File Item have only relative links, so a move does not chan
    `gateway/hosted.json` keeps its key, and only `up.prefix` changes. Any other one needs [a line and a key](hosting.md#for-a-maintainer) first, with `--known` for a Thing that has an entry, and one more deploy.
    *Check.* `https://data.source.coop/walkthru-earth/opensensor-space/things/thing=<uuid>/collection.json` opens, its `partition:glob` names `things/`, and the app shows no file that waits. A board has 20 files
    a minute, so a card with 1,000 pairs of files needs at least 100 minutes.
-   *Way back.* The old target. The board finds its old record on the card and sends only what is new. After way B the old Thing id does not come back.
+   *Way back.* The old target with its old key. A board never gives a key back, so have the old one at hand before you change it, or make a new one. The board finds its old record on the card and sends only what is new. After way B the old Thing id does not come back.
 6. **One pull request for the entries.** Way A changes the address in each entry. Way B adds the new entries and takes the old ones out. The merge starts the daily workflow.
    *Check.* The run is green, the network page and `https://data.source.coop/walkthru-earth/opensensor-space/things/catalog.json` have the Things. *Way back.* Take the pull request back.
 7. **Look at [who may write](#who-may-write) again**, once every Thing in our product has a line in `gateway/hosted.json` and sends its files through the gateway. Then take away what is not in the table.

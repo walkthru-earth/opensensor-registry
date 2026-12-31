@@ -45,7 +45,7 @@ jobs:
   build:
     name: Build
     if: github.repository == 'walkthru-earth/opensensor-registry'
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 40
     permissions:
       contents: read # To check out the repository
@@ -94,7 +94,7 @@ jobs:
   store:
     name: Store
     needs: build
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 15
     # The service account of development trusts only this environment, and it
     # has the owner as a required reviewer, docs/environments.md. The account
