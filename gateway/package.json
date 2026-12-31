@@ -1,5 +1,5 @@
 {
-  "name": "opensensor-gateway",
+  "name": "opensensor-gateway-source",
   "private": true,
   "type": "module",
   "license": "CC-BY-4.0",

@@ -16,7 +16,6 @@ export const readPlaces = (file = join(ROOT, 'places.json')) => {
     // Nothing here ever writes into the archive, so no place can be in it.
     if (folders.some((name) => archive.includes(name))) throw new Error('places.json names the archive as a place for Things');
   }
-  if (!development.folders.includes(development.gateway.folder)) throw new Error('places.json has a gateway that writes into no folder of development');
   if (production.product === development.product) throw new Error('places.json has one product for production and development');
   return places;
 };

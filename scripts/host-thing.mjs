@@ -40,9 +40,10 @@ export const hostThing = async (id, { master, keyFile, newKey = false, known = f
   settings = dev ? readDevSettings() : readSettings(), fetcher = fetch, now = Date.now(),
 } = {}) => {
   if (!UUID.test(id ?? '')) throw new Error('give the UUID of the Thing in lower case');
-  checkSide(id, dev, other, things);
   const hosted = readHosted(file);
   const old = hosted[id];
+  // A Thing of production that gets another key was compared when it came, and a fault in the other list must not hold that up.
+  if (dev || !old) checkSide(id, dev, other, things);
   if (old && !newKey) throw new Error('this Thing is hosted already. For a new key, which ends the old one, add --new-key');
   if (!old && newKey) throw new Error('this Thing is not hosted, so it has no old key. Leave --new-key out');
   checkKeyFile(keyFile);

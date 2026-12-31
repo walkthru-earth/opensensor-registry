@@ -77,25 +77,51 @@ export const readSettings = (file = SETTINGS_FILE) => {
   return settings;
 };
 
+// The name of the Worker of production.
+const workerOf = (text) => /^name = "([^"\\\n]+)"$/m.exec(text)?.[1];
+
+// Every command for the gateway of development gets its settings here, so this is the one place that keeps it away from production.
+// wrangler finds a name of its own for a Worker that has none, and takes a host away from the Worker that had it. The end -dev also
+// keeps out each other Worker and host that this network has. Nothing of production reads this, so a fault here cannot stop it.
+const checkGateway = ({ development: { folders, gateway } }, { name, host }) => {
+  const wrong = (what) => { throw new Error(`development.gateway in places.json ${what}, see docs/environments.md`); };
+  const { worker, host: own, folder, settings_check: check } = gateway ?? {};
+  if (!name || !host) throw new Error('wrangler.toml does not say the name and the host of production, so nothing can be compared with them');
+  if (worker === name) wrong('names the Worker of production');
+  if (own === host) wrong('names the host of production');
+  if (typeof worker !== 'string' || !/^[a-z0-9][a-z0-9-]{0,58}-dev$/.test(worker)) wrong('has no worker with a plain name that ends in -dev');
+  if (typeof own !== 'string' || !/^[a-z0-9][a-z0-9-]*-dev(\.[a-z0-9-]+)+$/.test(own)) wrong('has no host in lower case whose first part ends in -dev');
+  if (!folders.includes(folder)) wrong('writes into no folder of development');
+  if (typeof check !== 'string' || !/^([0-9a-f]{16})?$/.test(check)) wrong('has a settings_check that is not the one of host-thing.mjs --check');
+};
+
 // The settings of the gateway of development. The service and its region are the ones of production.
-export const readDevSettings = ({ account, development: { product, gateway } } = PLACES, { UPSTREAM, REGION } = readSettings()) => ({
-  HOSTNAME: gateway.host, UPSTREAM, BUCKET: account, PREFIX: `${product}/${gateway.folder}`, REGION,
-  ROLE_ARN: `arn:aws:iam::${account}--${gateway.worker}:role/FullAccess`, SETTINGS_CHECK: gateway.settings_check,
-});
+export const readDevSettings = (places = PLACES, file = SETTINGS_FILE) => {
+  const { UPSTREAM, REGION, HOSTNAME } = readSettings(file);
+  checkGateway(places, { name: workerOf(readFileSync(file, 'utf8')), host: HOSTNAME });
+  const { account, development: { product, gateway } } = places;
+  return {
+    HOSTNAME: gateway.host, UPSTREAM, BUCKET: account, PREFIX: `${product}/${gateway.folder}`, REGION,
+    ROLE_ARN: `arn:aws:iam::${account}--${gateway.worker}:role/FullAccess`, SETTINGS_CHECK: gateway.settings_check,
+  };
+};
 
 // What dev.mjs hands to wrangler. It is made at each start and never kept, so it cannot differ from places.json, and the date is the one of
 // production, so that a test there says something about it. The limit is lower, since both Workers share the requests of a day.
-export const devConfig = ({ development: { gateway } } = PLACES, text = readFileSync(SETTINGS_FILE, 'utf8')) => ({
-  name: gateway.worker,
-  main: '../src/dev.ts',
-  compatibility_date: /^compatibility_date = "(\d{4}-\d{2}-\d{2})"$/m.exec(text)[1],
-  workers_dev: false,
-  preview_urls: false,
-  routes: [{ pattern: gateway.host, custom_domain: true }],
-  vars: readDevSettings(),
-  ratelimits: [{ name: 'LIMITER', namespace_id: '1003', simple: { limit: 10, period: 60 } }],
-  observability: { enabled: false },
-});
+export const devConfig = (places = PLACES, file = SETTINGS_FILE) => {
+  const vars = readDevSettings(places, file);
+  return {
+    name: places.development.gateway.worker,
+    main: '../src/dev.ts',
+    compatibility_date: /^compatibility_date = "(\d{4}-\d{2}-\d{2})"$/m.exec(readFileSync(file, 'utf8'))[1],
+    workers_dev: false,
+    preview_urls: false,
+    routes: [{ pattern: vars.HOSTNAME, custom_domain: true }],
+    vars,
+    ratelimits: [{ name: 'LIMITER', namespace_id: '1003', simple: { limit: 10, period: 60 } }],
+    observability: { enabled: false },
+  };
+};
 
 // No Thing is ever on both sides, so its data of a test cannot be taken for real.
 export const onBothSides = (hosted = readHosted(), dev = readHosted(HOSTED_DEV_FILE)) => Object.keys(hosted).filter((id) => Object.hasOwn(dev, id));

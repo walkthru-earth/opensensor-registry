@@ -14,12 +14,15 @@ const countOf = (file, name) => {
   return count;
 };
 try {
-  const dev = process.argv[2] === '--dev';
+  const [dev, list] = ['--dev', '--list'].map((option) => process.argv[2] === option);
   const { HOSTNAME, UPSTREAM, BUCKET, PREFIX, SETTINGS_CHECK } = dev ? readDevSettings() : readSettings();
-  const [count, tests] = [countOf(HOSTED_FILE, 'hosted.json'), countOf(HOSTED_DEV_FILE, 'hosted-dev.json')];
-  const both = onBothSides();
+  const count = countOf(HOSTED_FILE, 'hosted.json');
+  // A fault in the list of development must not hold up a deploy of production, which can be the end of a key. CI looks at both.
+  const tests = dev || list ? countOf(HOSTED_DEV_FILE, 'hosted-dev.json') : 0;
+  const both = dev || list ? onBothSides() : [];
   if (both.length > 0) throw new Error(`hosted.json and hosted-dev.json both have ${both.join(', ')}, and no Thing is on both sides`);
-  if (process.argv[2] === '--list') {
+  if (list) {
+    readDevSettings();
     say(`hosted.json has ${count} Things and hosted-dev.json ${tests}, and each version is a new one`);
   } else {
     if (!SETTINGS_CHECK) throw new Error(`SETTINGS_CHECK ${dev ? 'in places.json is empty, see docs/environments.md' : 'of wrangler.toml is empty, see docs/hosting.md'}`);

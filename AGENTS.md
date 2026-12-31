@@ -130,6 +130,8 @@ Rules that hold in every repo.
 - Source Cooperative hosts the files of the shared store. Walkthru.Earth runs that place and the upload service, gives the keys and does removals. Never write that Walkthru.Earth hosts files. Tests check it.
 - The sizes in `files.ts` are what a board can write, and a file above them stops the board, so follow the firmware. `MAX_FILES` and `MAX_STORED` in `plan-guard.mjs` are the limit of one Thing in a shared store.
 - A file must never cost the other Things their session at source.coop. Only 401, 403 and a 400 with exactly the code `ExpiredToken` end it, and a forced sign in waits 10 seconds. Any other 400 is the fault of one file.
+- `readDevSettings` in `scripts/lib/hosting.mjs` is the one check that keeps the commands for development away from the Worker and the host of production. Each of them goes through it, nothing of production does, and
+  the name in `gateway/package.json` is never the one of a Worker. Tests check it.
 - The gateway of development has the code of production and its own name, host, secrets and list. `dev.mjs` makes its settings from `places.json` and names them in each command, so nothing about it goes into
   `wrangler.toml`. It writes only into the folders of development, never into the archive, and no Thing is in both lists. Tests check it.
 - `gateway/hosted.json` is written by `scripts/host-thing.mjs` only. A version is always above each one the Thing had before, and `ready.mjs` and CI compare it

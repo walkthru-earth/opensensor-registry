@@ -4,6 +4,7 @@
 //   node dev.mjs delete                npm run delete:dev, which asks first
 //   node dev.mjs secret <NAME> < file  npm run secret:dev -- <NAME> < file
 // Its settings come from places.json each time, and each command names their file, so none of them can reach the Worker of production.
+// The package has a name that no Worker has, since wrangler falls back to that one when the settings have none.
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -25,9 +26,17 @@ if (!args || rest.length > 0) {
   process.exit(2);
 }
 const config = join(here, '.dev/wrangler.json');
+let settings;
+try {
+  settings = devConfig();
+} catch (e) {
+  complain(`wrangler was not started, ${e.message}`);
+  process.exit(1);
+}
 mkdirSync(join(here, '.dev'), { recursive: true });
-writeFileSync(config, `${JSON.stringify(devConfig(), null, 2)}\n`);
-// A variable that names an environment of wrangler has no meaning here.
-const { status, error } = spawnSync(join(here, 'node_modules/.bin/wrangler'), [...args, '--config', config], { stdio: 'inherit', env: { ...process.env, CLOUDFLARE_ENV: '' } });
+writeFileSync(config, `${JSON.stringify(settings, null, 2)}\n`);
+// A variable that names an environment of wrangler has no meaning here, and one that names another Worker would win over the settings.
+const { WRANGLER_CI_OVERRIDE_NAME, ...env } = process.env;
+const { status, error } = spawnSync(join(here, 'node_modules/.bin/wrangler'), [...args, '--config', config], { stdio: 'inherit', env: { ...env, CLOUDFLARE_ENV: '' } });
 if (error) complain(`wrangler did not start, ${error.message}. Run npm ci --ignore-scripts in gateway/`);
 process.exitCode = status ?? 1;

@@ -348,6 +348,17 @@ test('CI and the deploy both compare the versions with the past', () => {
   assert.match(ready('--dev').stdout, /for 1 Things and write them to \S+opensensor-space-dev\/dev$/m);
   listDev({ [A]: 1 });
   for (const args of [['--dev'], ['--list']]) assert.match(ready(...args).stderr, new RegExp(`both have ${A}`));
+  // A fault on the side of development stops no deploy of production, since that can be the end of a key.
+  git('checkout', '-q', '-B', 'main');
+  commit({ [A]: 6 });
+  assert.equal(ready().status, 0, ready().stderr);
+  const good = readFileSync(join(root, 'places.json'), 'utf8');
+  writeFileSync(join(root, 'places.json'), JSON.stringify({ ...places, development: { ...places.development, gateway: {} } }));
+  writeFileSync(join(root, 'gateway/hosted-dev.json'), 'x');
+  commit({ [A]: 6 });
+  assert.equal(ready().status, 0, ready().stderr);
+  for (const args of [['--dev'], ['--list']]) assert.equal(ready(...args).status, 1);
+  writeFileSync(join(root, 'places.json'), good);
   listDev({});
   commit({ [A]: 6 });
   listDev({ [B]: 1 });
