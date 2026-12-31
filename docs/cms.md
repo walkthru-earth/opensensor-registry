@@ -94,6 +94,8 @@ Anyone can write such a link by hand, so the Worker page must check each value a
   this site share one browser storage. So `guest.js` gives the CMS of a guest a storage in the memory of
   the page. It never sees the real one, and nothing a guest types stays in the browser storage. The typed values are
   in the address of the page in the browser history after **Save**, for Back.
+- **A sign out in another tab.** Since 5.28.0 the CMS ends its session in all tabs when a person signs out in one. That is
+  right for the form with an account. A guest has no session, so `guest.js` stops that message of the browser, and the form keeps what is typed.
 - **Which address it takes.** The form takes only an address that ends in `/thing=<uuid>/collection.json`, in lower case and with the
   UUID of the Thing, as the other form does. `guest.yml` has the rule. `guest.js` takes the UUID from the address and puts it in the link.
 - **When the next page does not open.** The CMS closes the form after **Save** and calls it saved. When the event did not come by
@@ -112,6 +114,9 @@ A contribution is a normal pull request from a fork [2].
    CMS, marked **From a fork**. Merging is done on GitHub [2].
 2. GitHub may hold the checks of a fork until a maintainer approves the run [18].
    Read the changed files before you approve.
+   The CMS has a **bell** with the reviews that wait for you and the changes that a reviewer asked you for, and a **Review** panel
+   beside an entry that has a pull request. **What you write there is public.** The CMS posts each comment and each review on the pull
+   request on GitHub, under your name.
 3. Check that the pull request changes only one file under `things/`.
 4. Check that the checks pass.
 5. The check compares a username contact with the author of the pull request. An
@@ -577,7 +582,8 @@ test compares them.
 | The form before `form.js`, 2026-12-27, the owner with a real GitHub sign in on the live page in a desktop browser | The draft was saved, and Send for Review opened pull request 42 from a branch `cms/things/<uuid>` of this repository, first as a draft and then ready for review. Its one file held only the collection, contact and notes. The checks started by themselves. `Entries` refused it, since the example has no data file. It was closed without merging |
 | The form with `form.js` and a real sign in, the way through a fork, saving again after 8 hours, and the hosts used after sign in | **Not tested** |
 | Sign in popup and renewal with a made up token, 2026-12-26, in Chrome, with the code of [10] on a local server in the place of the sign in Worker | The popup hands its message back. The `POST` to `/auth` passes the policy and shows the error of the stand in. Without the origin in `connect-src` the browser blocks it |
-| Version 5.28.1 on Linux, 2026-12-31, headless Chrome, the `test-repo` backend with a made up username, in English at 1280 px and in Arabic and dark mode at 390 px, each beside 5.22.0 | The same results and the same look. The form fills in the username, refuses a Thing that is in the list and saves a new one with its UUID as the name. The form without an account refuses a bad address, opens the Worker address with the values, and Back shows them again. The headless check above passes too |
+| Version 5.28.1 on Linux, 2026-12-31, headless Chrome, the `test-repo` backend with a made up username, in English at 1280 px and in Arabic and dark mode at 390 px, each beside 5.22.0 | The same results. The look is the same but for a button for a full screen preview. The bell and the Review panel need the GitHub backend, so they were not seen here. The form fills in the username, refuses a Thing that is in the list and saves a new one with its UUID as the name. The form without an account refuses a bad address, opens the Worker address with the values, and Back shows them again. The headless check above passes too |
+| A sign out in one of two tabs of `admin/` with `guest.html` open in a third, version 5.28.1 on Linux, 2026-12-31, headless Chrome, the `test-repo` backend, in English and Arabic | Both tabs of `admin/` show the sign in. The form of the guest keeps the typed values, and Save opens the Worker address with them |
 | Version 5.28.1 with a real GitHub sign in, in Safari, in Firefox and on macOS | **Not tested** |
 | A renewal that GitHub accepts, and the sign in Worker with a real account | **Not tested** |
 
