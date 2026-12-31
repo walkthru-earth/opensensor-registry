@@ -51,9 +51,9 @@ export const guidesOf = (copy, index, { escapeText }, texts = TEXTS) => {
   const things = new Map(index.things.map((t) => [t.collection, t]));
   const children = childrenOf(copy);
   // True until the hosted Things have their public folder. Then no address begins like this and the line is gone.
-  const inDev = children.filter((l) => l.href.startsWith(`${dirname(copy.links[0].href)}/dev/`)).length;
+  const inDev = children.some((l) => l.href.startsWith(`${dirname(copy.links[0].href)}/dev/`));
   const lines = [...children.map((link) => lineOf(link, things.get(link.href), site, escapeText)),
-    ...(inDev > 0 ? ['', `${inDev} of these Things still ${inDev === 1 ? 'keeps its' : 'keep their'} files in \`dev/\`, until the public folder opens.`] : [])].join('\n');
+    ...(inDev ? ['', 'A Thing with `/dev/` in its address keeps its files there until the public folder opens. Its address changes then.'] : [])].join('\n');
   return Object.fromEntries(['README.md', 'AGENTS.md'].map((name) => {
     const text = readFileSync(join(texts, name), 'utf8');
     // The texts are for people who read them outside of this repository, so they have whole addresses.

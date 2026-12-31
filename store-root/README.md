@@ -46,8 +46,8 @@ To change or remove a Thing, see [how it works](https://github.com/walkthru-eart
 
 The list itself, which is this page, AGENTS.md and catalog.json, is licensed CC-BY-4.0,
 <https://creativecommons.org/licenses/by/4.0/>. **That license does not cover everything in this place.** The
-`collection.json` of each Thing names the license of its data. It does not cover the old data in `_archive/`
-either, where OpenAQ data has the license of each provider.
+`collection.json` of each Thing names the license of its data. The license of this list does not cover the old data in
+`_archive/` either, where OpenAQ data has the license of each provider.
 
 ## Provenance
 

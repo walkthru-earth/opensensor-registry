@@ -83,7 +83,7 @@ test('the two guides follow the profile, have whole addresses and name each Thin
   ]);
   assert.match(guides['README.md'], /^`dev\/` is for development and `_archive\/` is old data\. Both will leave this place\.$/m);
   // Said only while it is true.
-  assert.match(guides['README.md'], /^1 of these Things still keeps its files in `dev\/`, until the public folder opens\.$/m);
+  assert.match(guides['README.md'], /^A Thing with `\/dev\/` in its address keeps its files there until the public folder opens\. Its address changes then\.$/m);
   assert.doesNotMatch(made([thing(2)]).guides['README.md'], /public folder/);
   for (const text of Object.values(guides)) assert.doesNotMatch(text, /opensensor-space-dev/);
   assert.match(guides['README.md'], /does not cover everything in this place/);
