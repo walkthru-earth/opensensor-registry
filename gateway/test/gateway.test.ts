@@ -314,7 +314,8 @@ test('no file of a Thing that moves goes in without a yes', async () => {
   // A footer that fills the whole file.
   const only = Buffer.from('"mobility":"moving"');
   await passed(source, PARQUET, { body: Buffer.concat([Buffer.from('PAR1'), only, Buffer.from([only.length, 0, 0, 0]), Buffer.from('PAR1')]) }, MOVES);
-  await passed(source, ITEM, { body: JSON.stringify(item({ properties: { 'opensensor:mobility': 'moving' } })) }, MOVES);
+  // Its data file would be refused, so this one belongs to a file that was taken. That is never passed over.
+  await refused(source, ITEM, { body: JSON.stringify(item({ properties: { 'opensensor:mobility': 'moving' } })) }, 400, 'MovingThing');
   for (const body of ['{}', '[]', 'x', JSON.stringify(item({ collection: OTHER })), JSON.stringify(item({ properties: null })), JSON.stringify(item({ properties: {} }))]) await refused(source, ITEM, { body }, 400, 'InvalidItem');
   assert.equal(source.got.length, 0);
   // Only the footer counts, and a file that has none must not stop a board.
@@ -329,24 +330,29 @@ test('a yes lets the files in from its time on, for this Thing alone', async () 
   const source = await start();
   const moves = JSON.stringify(item({ properties: { 'opensensor:mobility': 'moving' } }));
   const both = [[PARQUET, parquet('moving')], [ITEM, moves]] as const;
-  // The files have the window of 23:00. One that began before the yes stays out, also when most of it is later.
-  for (const time of ['2026-10-26T23:00:01Z', '2026-10-26T23:14:59Z', '2027-01-01T00:00:00Z']) {
-    source.outside.moving = { [THING]: time };
-    for (const [name, body] of both) await passed(source, name, { body }, MOVES);
-  }
-  // A doubt is a no, and so is the yes of another Thing.
-  for (const moving of [{ [OTHER]: '2026-01-01T00:00:00Z' }, { [THING]: '' }, { [THING]: 'soon' }, { [THING]: '2026-01-01' }, { [THING]: '2026-13-01T00:00:00Z' }, { [THING]: 1 as unknown as string }, Object.create({ [THING]: '2026-01-01T00:00:00Z' })]) {
+  const file = { body: parquet('moving') };
+  const says = (more: object) => source.send(COLLECTION, { body: JSON.stringify(collection(source.env.UPSTREAM, { 'opensensor:mobility': 'moving', ...more })) });
+  // The files have the window of 23:00. No yes, one from the next window on, and the one of another Thing.
+  for (const moving of [{}, { [THING]: '2026-10-26T23:15:00Z' }, { [THING]: '2027-01-01T00:00:00Z' }, { [OTHER]: '2026-01-01T00:00:00Z' }, Object.create({ [THING]: '2026-01-01T00:00:00Z' })]) {
     source.outside.moving = moving;
-    for (const [name, body] of both) await passed(source, name, { body }, MOVES);
-    await refused(source, COLLECTION, { body: JSON.stringify(collection(source.env.UPSTREAM, { 'opensensor:mobility': 'moving' })) }, 400, 'MovingThing');
+    await passed(source, PARQUET, file, MOVES);
+    await refused(source, ITEM, { body: moves }, 400, 'MovingThing');
   }
+  assert.deepEqual(await codeOf(await says({})), [400, 'MovingThing']);
+  // A line that cannot be read is our fault, so the board waits and loses no file. A fixed file is not held up by it.
+  for (const time of ['', 'soon', '2026-01-01', '2026-13-01T00:00:00Z', '2026-10-26T22:59:00Z', '2026-10-26T22:45:01Z', 1, null]) {
+    source.outside.moving = { [THING]: time as string };
+    for (const [name, body] of both) await refused(source, name, { body }, 503, 'ServiceUnavailable');
+    assert.deepEqual(await codeOf(await says({})), [503, 'ServiceUnavailable']);
+  }
+  source.outside.moving = undefined as unknown as typeof source.outside.moving;
+  await refused(source, PARQUET, file, 503, 'ServiceUnavailable');
   assert.equal(source.got.length, 0);
   source.outside.moving = { [THING]: '2026-10-26T23:00:00Z' };
   for (const [name, body] of both) assert.equal((await source.send(name, { body })).status, 200, name);
   // A second file of the same window, and the last file before the yes.
   assert.equal((await source.send(PARQUET.replace('2300', '2300_02'), { body: parquet('moving') })).status, 200);
   await passed(source, PARQUET.replace('2300', '2245_02'), { body: parquet('moving') }, MOVES);
-  const says = (more: object) => source.send(COLLECTION, { body: JSON.stringify(collection(source.env.UPSTREAM, { 'opensensor:mobility': 'moving', ...more })) });
   assert.equal((await says({})).status, 200);
   // The board can say moving while its last file is still a fixed one from before the yes.
   assert.equal((await says({ updated: '2026-10-20T00:00:00Z' })).status, 200);
@@ -355,7 +361,8 @@ test('a yes lets the files in from its time on, for this Thing alone', async () 
     assert.deepEqual(await codeOf(await says(more)), [400, code]);
   }
   await refused(source, ITEM, { body: moves.replace(THING, OTHER) }, 400, 'InvalidItem');
-  // A fixed file is never asked for a yes.
+  // A fixed file is never asked for a yes, also when the list is broken.
+  source.outside.moving = { [THING]: 'soon' };
   assert.equal((await source.send(PARQUET.replace('2300', '1000'), { body: parquet() })).status, 200);
   // The yes ends with its line.
   source.outside.moving = {};
@@ -395,11 +402,12 @@ test('a file that is hours ahead goes in, and only one of a day too far is refus
   }
 });
 
-test('only a data file or its File Item is ever passed over', async () => {
+test('only a data file is ever passed over', async () => {
   const source = await start();
   const ahead = (name: string) => name.replace('year=2026', 'year=2031');
+  await passed(source, ahead(PARQUET), {}, TOO_FAR);
+  await refused(source, ahead(ITEM), {}, 400, 'DateInFuture');
   for (const name of [PARQUET, ITEM]) {
-    await passed(source, ahead(name), {}, TOO_FAR);
     // Who sends it and how comes first, so a wrong key or a damaged body is never taken for a bad file.
     await refused(source, ahead(name), { secret: 'x'.repeat(43) }, 403, 'SignatureDoesNotMatch');
     await refused(source, name, { body: parquet('moving'), headers: { 'x-amz-content-sha256': 'a'.repeat(64) } }, 400, 'XAmzContentSHA256Mismatch');
@@ -763,7 +771,7 @@ test('no file is more than one day ahead, and no Collection more than the end of
   assert.equal((await source.send(at('month=10/day=28'), { body: parquet() })).status, 200);
   for (const day of ['month=10/day=29', 'month=11/day=01']) {
     await passed(source, at(day), { body: parquet() }, TOO_FAR);
-    await passed(source, at(day).replace('parquet', 'json'), { body: JSON.stringify(item()) }, TOO_FAR);
+    await refused(source, at(day).replace('parquet', 'json'), { body: JSON.stringify(item()) }, 400, 'DateInFuture');
   }
   await passed(source, PARQUET.replace('2026', '2099'), { body: parquet() }, TOO_FAR);
   const body = (ms: number) => JSON.stringify(collection(source.env.UPSTREAM, { updated: new Date(NOW + ms).toISOString() }));

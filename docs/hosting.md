@@ -49,8 +49,8 @@ Read this first. A copy that somebody made of public data cannot be called back.
 - **Files with a day in the future must leave the card too.** A board whose clock was wrong can have some. The Worker refuses a day more than one day ahead. Copy all files of
   those days, take them off the card and start the upload again. A file stays public under its name for good, so do not wait until its wrong day has come. A clock
   that is some minutes or hours off loses no file.
-- **A firmware that knows the code `ObjectNotAccepted` goes on after both.** It passes over the refused file, keeps it on the card and never offers it to this place again, not even
-  after a later yes. So the files that must leave the card do no harm there, and the order of [the steps](#a-sensor-that-moves) counts.
+- **A firmware that knows the code `ObjectNotAccepted` goes on after both.** It passes over the refused file, keeps it on the card and does not offer it to this place again by itself,
+  not even after a later yes. So the files that must leave the card do no harm there, and the order of [the steps](#a-sensor-that-moves) counts.
 - **The place is public** as an H3 cell of about 0.74 km² [2]. Where few people live, a cell can point to one home.
 - **Indoor readings can show when people are at home.** CO2, noise, light or heat follow the people in a room. Each reading has its time. Everyone who lives
   or works there should know that the readings are public, and agree. Then a sensor indoors can have a place too.
@@ -74,13 +74,14 @@ Everyone may ask for it, by their own choice. It is off until then. Read this to
 - **The board needs a receiver for its position.** Of the boards of the firmware only the Waveshare SIM7670G has one. A trip with it was not tested yet. A row without a position has
   no place, and a file without any has no File Item.
 
-**Ask, in this order.** An answer of the Worker is final for each file, so an early start loses files for this place.
+**Ask, in this order.** The answer of the Worker is final for each file, so a sensor that is set to Moving too early loses files for this place.
 
 1. Send the form [Host my moving Thing](https://github.com/walkthru-earth/opensensor-registry/issues/new?template=hosting-moving.yml). **It is public** and puts your GitHub name next
    to the UUID, and so next to the trips. If you do not want that, write to hi@walkthru.earth and do not send the form. Then the list holds the UUID and the time, and no name.
-2. Leave the upload off until a maintainer says that the place is open. Do not carry a sensor that is set to Fixed, since all its rows would name the wrong place. A sensor that has no key yet also needs the steps [for an owner](#for-an-owner).
+2. Leave the upload off until a maintainer says that the place is open for its trips, and from what time on. Do not carry a sensor that is set to Fixed, since all its rows would name the wrong place. A sensor that has no key yet also needs the steps [for an owner](#for-an-owner).
 3. Copy the files from before that time that it made as Moving, and take them off the card.
-4. Set the sensor to Moving, and then turn the upload on. Only files whose 15 minutes started after the yes go in.
+4. **Set the sensor to Moving only after that answer**, and then turn the upload on. The change starts a new file, and each file from then on goes in. The yes counts from the start of a quarter of an
+   hour, the same as each file, so no file is partly before it.
 
 **Stop.** You can do it at any time.
 
@@ -145,7 +146,7 @@ In this order. Each answer has the form of an S3 store, and the app shows its co
 | At most 20 files in 60 seconds for each Thing [3] | 429 `SlowDown` |
 | The path is one exact name that a board writes for its own Thing | 403 `AccessDenied` |
 | `If-None-Match: *` on a Parquet file, a File Item and the first test file, and on no other | 400 `InvalidRequest` |
-| The day in the name is at most one day ahead | 400 `ObjectNotAccepted` |
+| The day in the name is at most one day ahead | 400 `ObjectNotAccepted`, and `DateInFuture` for a File Item |
 | The size, below | 411, 413 `EntityTooLarge` |
 | The body is whole and has the signed SHA-256 | 408, 400 `XAmzContentSHA256Mismatch` |
 | The content, below | 400 with a code of its own |
@@ -153,7 +154,7 @@ In this order. Each answer has the form of an S3 store, and the app shows its co
 | Name | Most | Content |
 | --- | --- | --- |
 | `thing=<uuid>/year=/month=/day=/data_HHMM.parquet`, also with `_NN` | 256 KiB | `ObjectNotAccepted` when the footer says that the Thing moves and there is no yes for that time |
-| The File Item beside it, `.json` | 40 KiB | `InvalidItem` for another Thing, `ObjectNotAccepted` as for the Parquet file |
+| The File Item beside it, `.json` | 40 KiB | `InvalidItem` for another Thing, `MovingThing` as for the Parquet file |
 | `thing=<uuid>/collection.json` | 96 KiB | `InvalidCollection`, `LicenseNotAllowed`, `MovingThing` when it moves and has no yes, `DateInFuture` when `updated` is more than two days ahead, since it is the end of the last file, and `PublicEndpointWrong` when it does not name the store at `data.source.coop` |
 | `thing=<uuid>/README.md` and `AGENTS.md` | 24 KiB | Not looked at |
 | `_probe/thing=<uuid>/create/` and `overwrite/`, the test | 256 bytes | Not looked at |
@@ -177,13 +178,15 @@ The root Catalog and the ones of a year and a month belong to the daily workflow
 - No key, no token and no text from source.coop goes into an answer or the log. The log has fixed words only.
 - It does not check a File Item or a Parquet file as a whole. The daily check of the registry does that.
 
-**A file that is never taken.** `ObjectNotAccepted` with the status 400 is about one data file or File Item only, by the part "Refused files" in `PROFILE.md` of
+**A file that is never taken.** `ObjectNotAccepted` with the status 400 is about one data file only, by the part "Refused files" in `PROFILE.md` of
 [stac-opensensor](https://github.com/walkthru-earth/stac-opensensor). The text beside the code says why. A board that knows the code goes on with its next file, and one that does not,
-such as firmware v0.1.0, stops as at any other 400. The Worker never gives it for a Collection, a guide or a test file, so a wrong license or public address always stops the board. The
+such as firmware v0.1.0, stops as at any other 400. The Worker never gives it for a Collection, a guide or a test file, so a wrong license or public address always stops the board. The Item of a refused
+data file is not sent. So an Item that moves with no yes does not fit a file that was taken, and it stops the board too, for a person to look at. The
 answer is final. So a clock that is off by minutes or hours must not lead to it, also around midnight in UTC, and a day counts as too far only when it starts more than 24 hours after now.
 
-**A Thing that moves.** `gateway/moving.json` has one line for each hosted Thing whose owner said yes, with the time of that yes. A moving file goes in only when the 15 minutes in its name
-start at that time or later. The footer of each Parquet file names the mobility as plain text, and the Parquet file goes first. So
+**A Thing that moves.** `gateway/moving.json` has one line for each hosted Thing whose owner said yes, with the time from which it counts. A moving file goes in only when the 15 minutes in its name
+start at that time or later. The time is always the start of a quarter of an hour, so no file from before it goes in and each one from then on does. A line that the Worker cannot read is a 503 for the moving
+files of that Thing, so they wait and none is lost. The footer of each Parquet file names the mobility as plain text, and the Parquet file goes first. So
 without a yes the Worker refuses the first data file. Only the two files of a test upload can be public by then, and they hold no place. If a
 later firmware wrote the footer in another way, the File Item right after it would be refused, and one Parquet file, 15 minutes of data
 with its cells, would be public. A board that is set to fixed and still carried around is not noticed here.
@@ -223,10 +226,12 @@ The Thing needs a line in `gateway/hosted.json` first, and both can come in one 
 node scripts/host-thing.mjs <uuid> --moving
 ```
 
-It writes the present time into `gateway/moving.json`. **Never write a name, an address or how the request came into the list, the commit or the pull request**, since the file and its past are public.
+It writes the start of the next quarter of an hour into `gateway/moving.json`, from which the yes counts. **Never write a name, an address or how the request came into the list, the commit or the pull request**, since the file and its past are public.
 
 1. Open a pull request with the list, merge it and deploy the Worker as above.
-2. Wait a minute, so that each place of Cloudflare has the new version. **Only then tell the owner** to set the sensor to Moving. A moving file that comes earlier is refused for good.
+2. Look at the output of the deploy. It says how many Things may send moving files.
+3. Wait until the deploy is done and the time in the list is 15 minutes past, which leaves room for a clock of the board that is behind. **Only then tell the owner** to set the sensor to Moving, with that time.
+   A moving file that comes earlier is refused for good.
 
 **Take a yes back.** Take the line out in a pull request, merge it and deploy. A line that comes back needs a later time, so files from the time between never go in. The script does that by itself, and CI and
 `npm run deploy` compare the list with its past. The [end of a key](#end-the-key-of-one-thing) takes this line out too.

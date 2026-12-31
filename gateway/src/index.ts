@@ -4,7 +4,7 @@
 // A board stops until a person acts on 401, 403 and most other answers from 400 to 499. It waits and tries again on 408, 429, 5xx
 // and the codes RequestTimeTooSkewed and XAmzContentSHA256Mismatch. So a fault that is not the board's own is always 503.
 // ObjectNotAccepted is about one file, and a board that knows it goes on with the next one.
-import { codeOf, encoded, isAhead, kindOf, movingSince, startOf, type Fault } from './files.ts';
+import { codeOf, encoded, isAhead, kindOf, mayMoveBy, startOf, type Fault } from './files.ts';
 import { checkOf, secretOf, versionOf, type Settings } from './keys.ts';
 import { OUTSIDE, type Outside } from './outside.ts';
 import { isSignedWith, sha256, type Signed } from './sigv4.ts';
@@ -105,7 +105,7 @@ const take = async (request: Request, env: Env, { fetcher, clock, memory, hosted
   if (!body) return refuse(408, 'RequestTimeout', 'The body did not arrive whole');
   if (await sha256(body) !== payload) return refuse(400, 'XAmzContentSHA256Mismatch', 'The body is not the one that was signed');
   const fault = kind.faultOf?.(body, {
-    thing, platform: env.UPSTREAM, bucket: env.BUCKET, prefix: env.PREFIX, now: clock(), start: startOf(name), since: movingSince(moving, thing),
+    thing, platform: env.UPSTREAM, bucket: env.BUCKET, prefix: env.PREFIX, now: clock(), start: startOf(name), mayMove: mayMoveBy(moving, thing),
   });
   if (fault) return wrong(fault);
 
