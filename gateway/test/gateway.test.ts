@@ -318,15 +318,15 @@ test('no file of a Thing that moves goes in without a yes', async () => {
   const source = await start();
   await passed(source, PARQUET, { body: parquet('moving') }, MOVES);
   // The same value in other spellings of JSON, and in a long text.
-  for (const json of ['{ "thing" : { "mobility" : "moving" } }', '{"thing":{"\\u006dobility":"\\u006doving"}}', `{"note":"${'x'.repeat(5000)}","thing":{"mobility":"moving"}}`, '{"thing":{"mobility":"fixed","mobility":"moving"}}']) {
-    await passed(source, PARQUET, { body: parquet('', json) }, MOVES);
+  for (const json of ['{ "thing" : { "mobility" : "moving", "id" : "ID" } }', '{"thing":{"id":"ID","\\u006dobility":"\\u006doving"}}', `{"note":"${'x'.repeat(5000)}","thing":{"id":"ID","mobility":"moving"}}`, '{"thing":{"id":"ID","mobility":"fixed","mobility":"moving"}}']) {
+    await passed(source, PARQUET, { body: parquet('', json.replace('"ID"', `"${THING}"`)) }, MOVES);
   }
   // Its data file would be refused, so this one belongs to a file that was taken. That is never passed over.
   await refused(source, ITEM, { body: JSON.stringify(item({ properties: { 'opensensor:mobility': 'moving' } })) }, 400, 'MovingThing');
   for (const body of ['{}', '[]', 'x', JSON.stringify(item({ collection: OTHER })), JSON.stringify(item({ properties: null })), JSON.stringify(item({ properties: {} }))]) await refused(source, ITEM, { body }, 400, 'InvalidItem');
   assert.equal(source.got.length, 0);
   // Only that value counts, wherever else the word stands.
-  for (const [at, body] of [parquet('fixed', undefined, 'opensensor{"thing":{"mobility":"moving"}}'), parquet('fixed","note":"moving'), parquet('', '{"mobility":"moving","thing":{"mobility":"fixed"}}')].entries()) {
+  for (const [at, body] of [parquet('fixed', undefined, 'opensensor{"thing":{"mobility":"moving"}}'), parquet('fixed","note":"moving'), parquet('', `{"mobility":"moving","thing":{"mobility":"fixed","id":"${THING}"}}`)].entries()) {
     assert.equal((await source.send(PARQUET.replace('2300', `2300_1${at}`), { body })).status, 200, String(at));
   }
 });
@@ -340,7 +340,10 @@ test('a data file that does not say if the Thing moves stays out, and the board 
     changed(0, 0x51), changed(-1, 0x45), changed(-8, 0, 0, 0, 0), changed(-8, 9, 0, 0, 0), changed(-8, good.length - 11, 0, 0, 0), changed(-8, 0xff, 0xff, 0xff, 0xff),
     // The key is missing, or its value is damaged, cut, longer than the footer or without the word.
     Buffer.from(good.toString('latin1').replace('opensensor', 'opensensoR'), 'latin1'), Buffer.from(good.toString('latin1').replace('{"thing"', '{"thing\x00'), 'latin1'),
-    ...['', '{', 'null', '7', '[]', '{}', '{"thing":null}', '{"thing":{}}', '{"thing":{"mobility":null}}', '{"thing":{"mobility":"Fixed"}}', '{"thing":{"mobility":["fixed"]}}', '{"mobility":"fixed"}'].map((json) => parquet('', json))];
+    ...['', '{', 'null', '7', '[]', '{}', '{"thing":null}', '{"thing":{}}', '{"thing":{"mobility":null}}', '{"thing":{"mobility":"Fixed"}}', '{"thing":{"mobility":["fixed"]}}', '{"mobility":"fixed"}',
+      // The same with the right id, and a file of another Thing, of no Thing or with the id in another spelling.
+      ...['null', '"Fixed"', '["fixed"]', '""'].map((word) => `{"thing":{"id":"${THING}","mobility":${word}}}`), `{"id":"${THING}","thing":{"mobility":"fixed"}}`,
+      ...['fixed', 'moving'].flatMap((word) => [`"${OTHER}"`, `"${THING.toUpperCase()}"`, `["${THING}"]`, 'null'].map((id) => `{"thing":{"id":${id},"mobility":"${word}"}}`))].map((json) => parquet('', json))];
   const long = parquet().toString('latin1');
   broken.push(Buffer.from(long.replace(/opensensor\x18./s, 'opensensor\x18\xff'), 'latin1'), Buffer.from(long.replace(/opensensor\x18.{6}/s, `opensensor\x18${'\xff'.repeat(6)}`), 'latin1'));
   // Also for a Thing with a yes, since nobody could tell what such a file is.
@@ -360,13 +363,18 @@ test('the data files that the spec and the boards wrote say what they are', asyn
   for (const [at, board] of readdirSync(golden).sort().entries()) {
     const [name] = readdirSync(join(golden, board)).filter((file) => file.endsWith('.parquet'));
     const body = readFileSync(join(golden, board, name));
-    const [status, code] = await codeOf(await source.send(PARQUET.replace('2300', `2300_1${at}`), { body }));
+    // Each one goes to the folder of its own Thing, as from its board. In the folder of another Thing it is refused.
+    const { collection: id } = JSON.parse(readFileSync(join(golden, board, name.replace('.parquet', '.json')), 'utf8'));
+    source.outside.hosted = { [THING]: VERSION, [id]: VERSION };
+    const file = PARQUET.replace('2300', `2300_1${at}`);
+    await passed(source, file, { body }, DAMAGED);
+    const [status, code] = await codeOf(await source.send(file.replace(THING, id), { body, key: id }));
     states.push([board, status, code]);
+    source.outside.moving = { [id]: '2026-01-01T00:00:00Z' };
+    if (status !== 200) assert.equal((await source.send(file.replace(THING, id), { body, key: id })).status, 200, board);
+    source.outside.moving = {};
   }
   assert.deepEqual(states, [['elecrow-crowpanel-epaper-42', 200, undefined], ['m5stack-cores3', 200, undefined], ['waveshare-esp32-s3-sim7670g', 400, 'ObjectNotAccepted']]);
-  source.outside.moving = { [THING]: '2026-01-01T00:00:00Z' };
-  const [file] = readdirSync(join(golden, 'waveshare-esp32-s3-sim7670g')).filter((name) => name.endsWith('.parquet'));
-  assert.equal((await source.send(PARQUET, { body: readFileSync(join(golden, 'waveshare-esp32-s3-sim7670g', file)) })).status, 200);
 });
 
 test('a yes lets the files in from its time on, for this Thing alone', async () => {
@@ -388,8 +396,11 @@ test('a yes lets the files in from its time on, for this Thing alone', async () 
     for (const [name, body] of both) await refused(source, name, { body }, 503, 'ServiceUnavailable');
     assert.deepEqual(await codeOf(await says({})), [503, 'ServiceUnavailable']);
   }
-  source.outside.moving = undefined as unknown as typeof source.outside.moving;
-  await refused(source, PARQUET, file, 503, 'ServiceUnavailable');
+  // So is a list that is none, which must not count as no yes.
+  for (const list of [undefined, null, [], [THING], '', 'x', 7, true]) {
+    source.outside.moving = list as unknown as typeof source.outside.moving;
+    for (const [name, body] of both) await refused(source, name, { body }, 503, 'ServiceUnavailable');
+  }
   assert.equal(source.got.length, 0);
   source.outside.moving = { [THING]: '2026-10-26T23:00:00Z' };
   for (const [name, body] of both) assert.equal((await source.send(name, { body })).status, 200, name);
@@ -415,11 +426,19 @@ test('a yes lets the files in from its time on, for this Thing alone', async () 
 test('the largest File Item of a moving Thing goes in', async () => {
   const source = await start();
   source.outside.moving = { [THING]: '2026-01-01T00:00:00Z' };
-  // 90 cells that do not touch, one for each row of 15 minutes. A hexagon has 7 points of 2 numbers, and the board writes at most 7 decimals.
-  const ring = Array.from({ length: 7 }, () => [-123.1234567, -45.1234567]);
-  const body = JSON.stringify(item({ geometry: { type: 'MultiPolygon', coordinates: Array.from({ length: 90 }, () => [ring]) }, properties: { 'opensensor:mobility': 'moving' } }));
-  // The board with the most columns has 50, and the rest is as in the test above.
-  assert.equal((await source.send(ITEM, { body: body.padEnd(body.length + 50 * 256) })).status, 200, String(body.length));
+  // The File Item of the one board that has a receiver, from the spec, with all its statistics. In place of its few cells it gets 90 that do
+  // not touch, one for each row of 15 minutes. A hexagon has 7 points of 2 numbers, and a number has up to 17 digits, as the board writes
+  // the shortest text that reads back as the same number.
+  const golden = join(checkout(), 'fixtures/golden/waveshare-esp32-s3-sim7670g');
+  const real = JSON.parse(readFileSync(join(golden, readdirSync(golden).filter((name) => /^data_\d+\.json$/.test(name))[0]), 'utf8'));
+  const ring = Array.from({ length: 7 }, () => [-123.12345678901233, -45.123456789012344]);
+  assert.deepEqual(ring[0].map((number) => String(number).replace(/\D/g, '').length), [17, 17]);
+  const geometry = { type: 'MultiPolygon', coordinates: Array.from({ length: 90 }, () => [ring]) };
+  const body = JSON.stringify({ ...real, collection: THING, geometry });
+  assert.equal(real.properties['opensensor:mobility'], 'moving');
+  assert.equal((await source.send(ITEM, { body })).status, 200, String(body.length));
+  // The numbers in docs/hosting.md.
+  assert.deepEqual([JSON.stringify(geometry).length, body.length].map((bytes) => Math.round(bytes / 1000)), [27, 33]);
 });
 
 test('a file that is hours ahead goes in, and only one of a day too far is refused for good', async () => {

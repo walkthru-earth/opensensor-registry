@@ -56,8 +56,10 @@ export const isAhead = (name: string, now: number) => {
 // from which it counts, docs/hosting.md. That is the start of a quarter of an hour, as for each window, so no file is partly before it.
 export type Moving = Record<string, string>;
 export const QUARTER_MS = 15 * 60_000;
-// undefined when there is no yes. A line that is not a right time is a fault of ours. It throws, which is a 503 and never a refusal for good.
+// undefined when there is no yes. A list that is no object or a line that is not a right time is a fault of ours. It throws, which is a 503 and
+// never a refusal for good.
 export const movingSince = (moving: Moving, thing: string) => {
+  if (Object.prototype.toString.call(moving) !== '[object Object]') throw new Error('moving.json is not an object');
   if (!Object.hasOwn(moving, thing)) return undefined;
   const since = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:00Z$/.test(moving[thing]) ? Date.parse(moving[thing]) : Number.NaN;
   if (since % QUARTER_MS !== 0) throw new Error('moving.json has a line that is no quarter of an hour');
@@ -86,9 +88,11 @@ const footerOf = (body: Uint8Array): any => {
 };
 
 // The Parquet file goes first, so it is the one that decides if a file of a moving Thing gets in. Each data file of a board says fixed or
-// moving. One that says neither, or has no footer that can be read, is damaged and could be from a trip, so it stays out.
-const parquetFault = (body: Uint8Array, { start, mayMove }: Place): Fault | undefined => {
-  const mobility = footerOf(body)?.thing?.mobility;
+// moving. One that says neither, or has no footer that can be read, is damaged and could be from a trip, so it stays out. So does one that
+// names another Thing, since it would be public before its File Item is refused.
+const parquetFault = (body: Uint8Array, { thing, start, mayMove }: Place): Fault | undefined => {
+  const { id, mobility } = footerOf(body)?.thing ?? {};
+  if (id !== thing) return 'InvalidFile';
   if (mobility === 'moving') return mayMove(start) ? undefined : 'MovingThing';
   return mobility === 'fixed' ? undefined : 'InvalidFile';
 };

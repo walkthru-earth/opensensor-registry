@@ -10,7 +10,7 @@ import { kindOf, movingSince } from '../gateway/src/files.ts';
 import { checkOf, secretOf } from '../gateway/src/keys.ts';
 import { allowMoving, checkLine, hostThing as realHostThing } from '../scripts/host-thing.mjs';
 import { parseEntry } from '../scripts/lib/entry.mjs';
-import { HOSTED_DEV_FILE, boardSettings, checkKeyFile, endedVersions, folderOf, MOVING_DEV_FILE, listsOf, movingError, nextQuarter, nextVersion, onBothSides, readDevSettings, readHosted, readMaster, readMoving, readSettings, strangersOf, textOf } from '../scripts/lib/hosting.mjs';
+import { HOSTED_DEV_FILE, boardSettings, checkKeyFile, endedVersions, folderOf, MOVING_DEV_FILE, lateYeses, listsOf, movingError, nextQuarter, nextVersion, onBothSides, readDevSettings, readHosted, readMaster, readMoving, readSettings, strangersOf, textOf } from '../scripts/lib/hosting.mjs';
 import { MAX_FILES, MAX_STORED } from '../scripts/lib/plan-guard.mjs';
 import { ROOT, checkout } from '../scripts/lib/spec.mjs';
 import { addressOf } from '../scripts/store-catalog.mjs';
@@ -236,8 +236,18 @@ test('the form for a Thing that moves has the whole notice, and the guide says t
   const notice = body.slice(0, body.findIndex(({ id }) => id)).map(({ attributes }) => attributes.value).join('\n');
   for (const text of [notice, guide]) {
     for (const words of [/This makes trips public/, /every 10 seconds/, /0\.74 km²/, /where\s+you live and work/, /nobody is home/, /cannot be taken back/, /not the copies of others/, /research and education, but not limited to them/,
-      /CC BY 4\.0 lets anyone use the data for any purpose, also for business/, /your GitHub name next\s+to the/, /write to hi@walkthru\.earth/]) assert.match(text, words);
+      /CC BY 4\.0 lets anyone use the data for any purpose, also for business/, /your GitHub name next\s+to the/, /write to hi@walkthru\.earth/,
+      // A person who writes a mail to keep a name away must not be named by another form, the Collection or the entry.
+      /for the (upload )?key of the board too/, /do not send the\s+form/i, /site name/, /organisation/, /not yours/, /registry can have no contact|\*\*Continue without an account\*\*/]) assert.match(text, words);
   }
+  assert.ok(notice.includes('docs/hosting.md#which-names-become-public'));
+  assert.match(guide, /\n### Which names become public\n/);
+  // No text for a Thing that moves asks for what is not true of it, and the way of the owner starts after the form for a fixed one.
+  assert.doesNotMatch(terms.map(({ label }) => label).join('\n'), /stays in one place/);
+  assert.match(docs, /\n## For an owner\n\nA sensor that moves starts with step 2/);
+  // Upload off, Fixed, files off the card, upload on.
+  const steps = /\*\*Take the yes back in this order\.\*\*\n([^]+?)\n\*\*/.exec(guide)[1];
+  assert.deepEqual([...steps.matchAll(/^(\d)\. (Turn the upload off|Set the sensor to Fixed|Copy the moving files|Turn the upload on)/gm)].map(([, number]) => number), ['1', '2', '3', '4']);
   // Hiding an area is not there, so nothing may sound as if it were.
   assert.doesNotMatch(form, /\bhid(e|es|den|ing)\b|private|anonym/i);
   assert.match(guide, /No part of a trip is left out/);
@@ -255,9 +265,9 @@ const listAt = (list) => {
   return file;
 };
 
-test('a yes counts from the next quarter of an hour, for a hosted Thing only, and is never given twice', () => {
+test('a yes counts from a quarter of an hour that is a day away, for a hosted Thing only, and is never given twice', () => {
   const [hosted, file] = [listAt({ [A]: 1 }), listAt({})];
-  const now = Date.parse(YES) - 789;
+  const now = Date.parse(YES) - 24 * 60 * 60_000 - 789;
   assert.throws(() => allowMoving(B, {}, { hosted, file, now }), /not in the list of production/);
   assert.throws(() => allowMoving(B, { dev: true }, { hosted, file, now }), /not in the list of development/);
   for (const id of [undefined, 'x', A.toUpperCase()]) assert.throws(() => allowMoving(id, {}, { hosted, file, now }), /UUID/);
@@ -275,8 +285,9 @@ test('a yes counts from the next quarter of an hour, for a hosted Thing only, an
 test('a list of a yes that the Worker would not read as it stands is refused', () => {
   const now = Date.parse(YES);
   for (const list of [{ [A]: 1 }, { [A]: '' }, { [A]: '2027-01-10' }, { [A]: '2027-01-10T09:00:00.000Z' }, { [A]: '2027-01-10T09:00:00+00:00' }, { [A]: '2027-01-10T08:59:00Z' }, { [A]: '2027-01-10T08:45:01Z' }, { [A]: '2026-02-30T09:00:00Z' }, { [A]: '2026-13-01T09:00:00Z' }, { [A]: null }, { x: YES },
-    // A time in the future would let nothing in, and a right one could not follow it.
-    { [A]: '2027-01-10T09:30:00Z' }]) assert.throws(() => readMoving(listAt(list), now), /no UUID with the time of a yes/, JSON.stringify(list));
+    // A time further in the future would let nothing in, and a right one could not follow it.
+    { [A]: '2027-01-11T09:15:00Z' }]) assert.throws(() => readMoving(listAt(list), now), /no UUID with the time of a yes/, JSON.stringify(list));
+  assert.deepEqual(readMoving(listAt({ [A]: '2027-01-11T09:00:00Z' }), now), { [A]: '2027-01-11T09:00:00Z' });
   for (const side of ['production', 'development']) assert.deepEqual(strangersOf(listsOf(side)), []);
   assert.deepEqual(strangersOf({ hosted: { [A]: 1 }, moving: { [A]: YES, [B]: YES } }), [B]);
 });
@@ -326,11 +337,14 @@ test('dropping a Thing takes its links out of the root Catalog once its files ar
 
 // A repository with one commit for each list, as main gets them.
 const historyOf = (...lists) => {
+  // The time of the next commits, or now.
   count += 1;
   const root = join(scratch, `history-${count}`);
   mkdirSync(join(root, 'gateway'), { recursive: true });
+  const clock = { at: undefined };
   const git = (...args) => {
-    const { status, stdout, stderr } = spawnSync('git', ['-C', root, '-c', 'user.name=t', '-c', 'user.email=t@example.org', '-c', 'commit.gpgsign=false', ...args], { encoding: 'utf8' });
+    const env = clock.at ? { ...process.env, GIT_COMMITTER_DATE: clock.at, GIT_AUTHOR_DATE: '2020-01-01T00:00:00Z' } : process.env;
+    const { status, stdout, stderr } = spawnSync('git', ['-C', root, '-c', 'user.name=t', '-c', 'user.email=t@example.org', '-c', 'commit.gpgsign=false', ...args], { encoding: 'utf8', env });
     assert.equal(status, 0, stderr);
     return stdout;
   };
@@ -341,7 +355,7 @@ const historyOf = (...lists) => {
     git('commit', '-q', '--allow-empty', '-m', 'x');
   };
   lists.forEach(commit);
-  return { root, git, commit };
+  return { root, git, commit, clock };
 };
 
 test('a version that was used before is refused, however it comes back', () => {
@@ -444,7 +458,8 @@ test('CI and the deploy both compare the versions with the past', () => {
 });
 
 test('a yes that was taken back comes back with a later time only, and ends with the key', () => {
-  const { root, commit } = historyOf({ [A]: 5 });
+  const { root, commit, clock } = historyOf({ [A]: 5 });
+  clock.at = '2026-11-30T12:00:00Z';
   for (const path of ['scripts', 'gateway/src', 'gateway/ready.mjs', 'gateway/hosted-dev.json', 'gateway/moving-dev.json', 'gateway/wrangler.toml', 'package.json', 'places.json', 'spec.json']) cpSync(join(ROOT, path), join(root, path), { recursive: true });
   const allow = (moving, hosted = { [A]: 5 }, name = 'moving.json') => {
     writeFileSync(join(root, 'gateway', name), textOf(moving));
@@ -469,6 +484,89 @@ test('a yes that was taken back comes back with a later time only, and ends with
   allow({ [A]: third }, { [A]: 6 }, 'moving-dev.json');
   for (const args of [['--dev'], ['--list']]) assert.match(ready(...args).stderr, new RegExp(`moving-dev\\.json has ${A}, which hosted-dev\\.json does not have`));
   assert.doesNotMatch(ready().stderr, /moving/);
+});
+
+test('a yes with a time from before the change that brings it is refused, and one of main stays good', () => {
+  const FILE = 'gateway/moving.json';
+  const { root, git, commit, clock } = historyOf({ [A]: 5, [B]: 5 });
+  const at = (time, list) => {
+    clock.at = time;
+    writeFileSync(join(root, FILE), textOf(list));
+    commit({ [A]: 5, [B]: 5 });
+  };
+  const late = (now = Date.parse(YES)) => lateYeses(root, FILE, now);
+  // No later run may change the answer for a line that came in time.
+  at('2027-01-09T10:00:00Z', { [A]: YES });
+  for (const now of [YES, '2027-02-01T00:00:00Z', '2036-01-01T00:00:00Z']) assert.deepEqual(late(Date.parse(now)), []);
+  // A line in no commit yet is compared with now.
+  writeFileSync(join(root, FILE), textOf({ [A]: YES, [B]: '2027-01-10T08:45:00Z' }));
+  assert.deepEqual(late(), [B]);
+  assert.deepEqual(late(Date.parse('2027-01-10T08:45:00Z')), []);
+  // An old year, one quarter too late, and a line that is changed to an older time. Without the line, or with a right time, it is good again.
+  at('2027-01-10T09:00:01Z', { [A]: YES, [B]: YES });
+  assert.deepEqual(late(), [B]);
+  at('2027-01-10T09:01:00Z', { [A]: YES });
+  assert.deepEqual(late(), []);
+  for (const time of ['2020-01-01T00:00:00Z', '2027-01-10T09:00:00Z']) {
+    at('2027-01-10T09:02:00Z', { [A]: YES, [B]: time });
+    assert.deepEqual(late(), [B], time);
+    at('2027-01-10T09:03:00Z', { [A]: YES, [B]: '2027-01-11T09:15:00Z' });
+    assert.deepEqual(late(), [], time);
+    at('2027-01-10T09:03:30Z', { [A]: YES });
+  }
+  for (const time of ['2027-01-01T00:00:00Z', YES]) {
+    at('2027-01-10T09:04:00Z', { [A]: time });
+    assert.deepEqual(late(), [A], time);
+  }
+  at('2027-01-10T09:05:00Z', {});
+  // A pull request that was in time and is merged too late. The commit of the branch does not count on main.
+  git('checkout', '-q', '-b', 'slow');
+  at('2027-01-11T10:00:00Z', { [A]: '2027-01-12T10:00:00Z' });
+  assert.deepEqual(late(), []);
+  git('checkout', '-q', 'main');
+  clock.at = '2027-01-12T10:00:01Z';
+  git('merge', '-q', '--no-ff', '-m', 'merge', 'slow');
+  assert.deepEqual(late(), [A]);
+  at('2027-01-12T10:01:00Z', {});
+  // A branch gets a line of main by a merge, days after its time. It is a line of main that nobody changed.
+  git('checkout', '-q', '-b', 'other');
+  git('checkout', '-q', 'main');
+  at('2027-01-13T10:00:00Z', { [A]: '2027-01-14T10:00:00Z' });
+  git('remote', 'add', 'origin', root);
+  git('checkout', '-q', 'other');
+  clock.at = '2027-01-20T00:00:00Z';
+  git('commit', '-q', '--allow-empty', '-m', 'x');
+  git('merge', '-q', '--no-ff', '-m', 'merge', 'main');
+  assert.deepEqual(late(), [A], 'nothing says yet what is on main');
+  git('fetch', '-q', 'origin');
+  assert.deepEqual(late(), []);
+  // The exception is for that line only.
+  at('2027-01-20T00:00:01Z', { [A]: '2027-01-14T10:15:00Z' });
+  assert.deepEqual(late(), [A]);
+  at('2027-01-20T00:00:02Z', { [A]: '2027-01-14T10:00:00Z', [B]: '2027-01-14T10:00:00Z' });
+  assert.deepEqual(late(), [B]);
+  // A line that came too late to main itself is no exception, as in each deploy, where the branch is main.
+  git('checkout', '-q', 'main');
+  at('2027-01-20T00:00:03Z', { [A]: '2027-01-14T10:00:00Z', [B]: '2027-01-14T10:00:00Z' });
+  git('fetch', '-q', 'origin');
+  assert.deepEqual(late(), [B]);
+});
+
+test('CI and both deploys refuse a yes that reaches back', () => {
+  const { root, commit, clock } = historyOf({ [A]: 5 });
+  for (const path of ['scripts', 'gateway/src', 'gateway/ready.mjs', 'gateway/hosted-dev.json', 'gateway/moving-dev.json', 'gateway/wrangler.toml', 'package.json', 'places.json', 'spec.json']) cpSync(join(ROOT, path), join(root, path), { recursive: true });
+  const ready = (...args) => spawnSync(process.execPath, [join(root, 'gateway/ready.mjs'), ...args], { encoding: 'utf8' }).stderr;
+  clock.at = '2026-12-02T00:00:00Z';
+  for (const [time, refused] of [['2020-01-01T00:00:00Z', true], ['2026-12-01T23:45:00Z', true], ['2026-12-02T00:00:00Z', false]]) {
+    writeFileSync(join(root, 'gateway/moving.json'), textOf({ [A]: time }));
+    commit({ [A]: 5 });
+    for (const args of [[], ['--list'], ['--dev']]) assert.equal(new RegExp(`moving\\.json has a time from before the change that brought it, for ${A}`).test(ready(...args)), refused, `${time} ${args}`);
+  }
+  writeFileSync(join(root, 'gateway/moving-dev.json'), textOf({ [B]: '2026-12-01T00:00:00Z' }));
+  writeFileSync(join(root, 'gateway/hosted-dev.json'), textOf({ [B]: 1 }));
+  commit({ [A]: 5 });
+  for (const args of [['--dev'], ['--list']]) assert.match(ready(...args), new RegExp(`moving-dev\\.json has a time from before the change that brought it, for ${B}`));
+  assert.doesNotMatch(ready(), /moving/);
 });
 
 test('the master secret must be the one of the Worker', async () => {

@@ -3,7 +3,7 @@
 // development, which may be deployed from any branch, docs/environments.md.
 import { execFileSync } from 'node:child_process';
 import { ROOT } from '../scripts/lib/spec.mjs';
-import { endedVersions, listsOf, onBothSides, readDevSettings, readSettings, strangersOf } from '../scripts/lib/hosting.mjs';
+import { endedVersions, lateYeses, listsOf, onBothSides, readDevSettings, readSettings, strangersOf } from '../scripts/lib/hosting.mjs';
 import { complain, say } from '../scripts/lib/text.mjs';
 
 const git = (...args) => execFileSync('git', ['-C', ROOT, ...args], { encoding: 'utf8' }).trim();
@@ -16,6 +16,8 @@ const countOf = (side) => {
   if (strangers.length > 0) throw new Error(`${moving} has ${strangers.join(', ')}, which ${hosted} does not have. Take the line out`);
   const old = endedVersions(ROOT, `gateway/${moving}`);
   if (old.length > 0) throw new Error(`${moving} has a time that is not later than each one before, for ${old.join(', ')}. Take the line out and run host-thing.mjs with --moving`);
+  const late = lateYeses(ROOT, `gateway/${moving}`);
+  if (late.length > 0) throw new Error(`${moving} has a time from before the change that brought it, for ${late.join(', ')}. Take the line out and run host-thing.mjs with --moving, and merge it before the new time`);
   return { count: Object.keys(lists.hosted).length, moving: Object.keys(lists.moving).length };
 };
 try {

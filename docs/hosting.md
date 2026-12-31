@@ -77,20 +77,46 @@ Everyone may ask for it, by their own choice. It is off until then. Read this to
 **Ask, in this order.** The answer of the Worker is final for each file, so a sensor that is set to Moving too early loses files for this place.
 
 1. Send the form [Host my moving Thing](https://github.com/walkthru-earth/opensensor-registry/issues/new?template=hosting-moving.yml). **It is public** and puts your GitHub name next
-   to the UUID, and so next to the trips. If you do not want that, write to hi@walkthru.earth and do not send the form. Then the list holds the UUID and the time, and no name.
-2. Leave the upload off until a maintainer says that the place is open for its trips, and from what time on. Do not carry a sensor that is set to Fixed, since all its rows would name the wrong place. A sensor that has no key yet also needs the steps [for an owner](#for-an-owner).
+   to the UUID, and so next to the trips. If you do not want that, write to hi@walkthru.earth and send no form. The form and the mail ask for the key of the board too, so do not send the form
+   "Host my Thing" as well. Read [which names become public](#which-names-become-public) before you ask.
+2. Leave the upload off until a maintainer says that the place is open for its trips, and from what time on, which is about a day after the yes is written down. Do not carry a sensor that is set to Fixed, since all its rows would name the wrong place.
+   A sensor that has no key yet gets one now. Do steps 2 and 3 [for an owner](#for-an-owner), and step 4 after its first upload.
 3. Copy the files from before that time that it made as Moving, and take them off the card.
 4. **Set the sensor to Moving only after that answer**, and then turn the upload on. The change starts a new file, and each file from then on goes in. The yes counts from the start of a quarter of an
    hour, the same as each file, so no file is partly before it.
 
-**Stop.** You can do it at any time.
+### Which names become public
+
+All files of a sensor have its UUID. So one public place with your name next to the UUID is enough to join your name and the trips.
+
+| Where | What it shows | To keep your name out |
+| --- | --- | --- |
+| The request | The form shows your GitHub name | Ask by mail, and take a yes back or ask for a removal by mail too |
+| The Collection and its `README.md` on the store, and the pages and Catalogs that are made from them | The site name, the organisation, the description and the link that you type into the app. The app needs an organisation, and it is the name that others have to give when they use the data | Type a name that is not yours, before the first upload. It can be a made up one. For `up.source_url` take `https://registry.opensensor.space/#<uuid>` |
+| The entry in the registry | The contact, which is a GitHub name or an email address, and who opened the pull request | Choose **Continue without an account** in [the form](https://registry.opensensor.space/admin/), or ask in the mail that a maintainer adds the entry. Both write `guest: true` and no contact |
+| The list of those who said yes | The UUID and the time | Nothing to do. It has no name |
+
+**A sensor that stands next to your name already**, in an entry, an issue or its Collection, stays there, since the past of this repository is public too. A factory reset gives it a new UUID and keeps the
+files on the card. Copy them and take them off, then ask with the new UUID. Do not type the serial number of a sensor in again, since it stands in each file. A trip can still show who you are by the places it goes to.
+
+### Stop
+
+You can do it at any time.
 
 | What you do | What happens |
 | --- | --- |
 | Turn the upload off in the app | It stops at once. The files wait on the card |
 | Set the sensor to Fixed | New rows have the cell that you picked on the map. Moving files that wait still go up |
-| Take the yes back, in the issue or by mail | After the next deploy the Worker refuses each further moving file. Set the sensor to Fixed as well, or its Collection still says moving, the board stops and [the daily check](checks.md#a-hosted-thing-that-moves) marks the Thing |
+| Take the yes back, in the issue or by mail | **Turn the upload off first.** Moving files go in until the next deploy, and the Worker refuses each one after it. Then do the steps below |
 | Ask for [a removal](../CONTRIBUTING.md#remove-a-thing) | As for a fixed Thing. Copies that others made stay |
+
+**Take the yes back in this order.**
+
+1. Turn the upload off in the app. Then ask, in the issue or by mail.
+2. Set the sensor to Fixed. If not, its Collection still says moving, the board stops and [the daily check](checks.md#a-hosted-thing-that-moves) marks the Thing. A sensor that still travels keeps its upload off.
+3. Copy the moving files that wait on the card, then take them off, each data file together with its File Item. Firmware v0.1.0 stops at the first one that is refused, also when the sensor is set to Fixed. And when a data file
+   went in and its File Item did not, each firmware stops at that Item with `MovingThing`.
+4. Turn the upload on after a maintainer says that the deploy is done.
 
 **How a reader tells moving from fixed.** An owner can change a sensor from one to the other, and finished files never change.
 
@@ -104,6 +130,8 @@ Everyone may ask for it, by their own choice. It is off until then. Read this to
 Who wants only the data of fixed Things looks at each File Item and not at the Collection.
 
 ## For an owner
+
+A sensor that moves starts with step 2, since [its own form or a mail](#a-sensor-that-moves) takes the place of step 1.
 
 1. Open an issue with the form [Host my Thing](https://github.com/walkthru-earth/opensensor-registry/issues/new?template=hosting.yml).
    The issue is public. Never put a key, a password or an email address in it.
@@ -125,10 +153,18 @@ Who wants only the data of fixed Things looks at each File Item and not at the C
    Leave `up.create_only` at `auto`. The board needs a firmware that knows `up.public_endpoint`. Without it the Collection
    names the Worker, where nobody can read, and the Worker refuses that Collection.
 4. After the first upload [add the Thing](../README.md#add-a-thing) with the address
-   `https://data.source.coop/walkthru-earth/opensensor-space/dev/thing=<uuid>/collection.json`.
+   `https://data.source.coop/walkthru-earth/opensensor-space/dev/thing=<uuid>/collection.json`. The entry names a contact, or none with **Continue without an account**.
 
 **A card with many files takes time.** The place takes 20 files in 60 seconds from one Thing, which is 28,800 a day. A card with a full year has
 about 70,000 files. With the pauses that a board makes after a 429 it needs three to five days, by a model and not measured with a real board. The board goes on by itself.
+
+**When the app shows `ObjectNotAccepted`**, this place never takes that file. The code alone does not say why. It can be one of these.
+
+- The file is from a time when the sensor moved, and there is no yes for that time.
+- Its day is more than one day ahead, since the clock of the board was wrong.
+- The file is damaged, too large or of another Thing.
+
+A board that knows the code goes on by itself. Firmware v0.1.0 stops there, so copy the file, take it off the card and start the upload again. The file stays on the card or in your copy, and nothing else is lost.
 
 A key for another Thing needs another request. If somebody else may have your key, say so in the issue and get a new one.
 
@@ -153,7 +189,7 @@ In this order. Each answer has the form of an S3 store, and the app shows its co
 
 | Name | Most | Content |
 | --- | --- | --- |
-| `thing=<uuid>/year=/month=/day=/data_HHMM.parquet`, also with `_NN` | 256 KiB | `ObjectNotAccepted` when the footer says that the Thing moves and there is no yes for that time, and when it is damaged or does not say if the Thing moves |
+| `thing=<uuid>/year=/month=/day=/data_HHMM.parquet`, also with `_NN` | 256 KiB | `ObjectNotAccepted` when the footer says that the Thing moves and there is no yes for that time, and when it is damaged, is of another Thing or does not say if the Thing moves |
 | The File Item beside it, `.json` | 40 KiB | `InvalidItem` for another Thing, `MovingThing` as for the Parquet file |
 | `thing=<uuid>/collection.json` | 96 KiB | `InvalidCollection`, `LicenseNotAllowed`, `MovingThing` when it moves and has no yes, `DateInFuture` when `updated` is more than two days ahead, since it is the end of the last file, and `PublicEndpointWrong` when it does not name the store at `data.source.coop` |
 | `thing=<uuid>/README.md` and `AGENTS.md` | 24 KiB | Not looked at |
@@ -165,7 +201,7 @@ so look at them again when a board gets more columns or writes more rows.
 - **Parquet.** With 50 columns, the most of any board, one row each 10 seconds and nothing compressed, a file has at most about 95 kB. With one row each second, which the
   firmware allows and no board does, it has about 245 kB. The largest one in the public store on 2026-12-28 had 17.5 kB.
 - **File Item.** A fixed Thing has one cell, so with the 128 columns that the firmware allows it has less than 38 kB. The largest one in the store had 3.8 kB. A moving Thing has at most
-  90 cells in a file, one for each row, which add about 25 kB. With the 50 columns of the largest board that is under the limit too.
+  90 cells in a file, one for each row, which add about 27 kB with the up to 17 digits of each number. With all other fields of the one board that has a receiver it is about 33 kB.
 - **Collection.** The firmware gives it 16 KiB and 960 bytes for each column, which is about 70 kB for the board with the most columns. The larger one of the two in the store has 29 kB.
 - **Guides.** 24 KiB is the limit of the firmware itself.
 
@@ -180,7 +216,7 @@ The root Catalog and the ones of a year and a month belong to the daily workflow
 
 **A file that is never taken.** `ObjectNotAccepted` with the status 400 is about one file only, by the part "Refused files" in `PROFILE.md` of
 [stac-opensensor](https://github.com/walkthru-earth/stac-opensensor). It is for a data file that
-is too large, damaged, a day too far ahead or from a trip with no yes, and for a File Item that is too large. The text beside the code says why. A board that knows the code goes on with its next file, and one that does not,
+is too large, damaged, of another Thing, a day too far ahead or from a trip with no yes, and for a File Item that is too large. The text beside the code says why. A board that knows the code goes on with its next file, and one that does not,
 such as firmware v0.1.0, stops as at any other 400. The Worker never gives it for a Collection, a guide or a test file, so a wrong license or public address always stops the board. The Item of a refused
 data file is not sent. So an Item that moves with no yes, or has another date, does not fit a file that was taken, and it stops the board too, for a person to look at. The
 answer is final. So a clock that is off by minutes or hours must not lead to it, also around midnight in UTC, and a day counts as too far only when it starts more than 24 hours after now.
@@ -188,7 +224,7 @@ answer is final. So a clock that is off by minutes or hours must not lead to it,
 **A Thing that moves.** `gateway/moving.json` has one line for each hosted Thing whose owner said yes, with the time from which it counts. A moving file goes in only when the 15 minutes in its name
 start at that time or later. The time is always the start of a quarter of an hour, so no file from before it goes in and each one from then on does. A line that the Worker cannot read is a 503 for the moving
 files of that Thing, so they wait and none is lost. The Parquet file goes first, and the Worker reads `thing.mobility` in the JSON of its footer. So
-without a yes it refuses the first data file. Only the two files of a test upload can be public by then, and they hold no place. Each data file of a board says fixed or moving. One that says
+without a yes it refuses the first data file. It compares `thing.id` there too, so a data file of another Thing is not public before its File Item is refused. Only the two files of a test upload can be public by then, and they hold no place. Each data file of a board says fixed or moving. One that says
 neither, or whose footer cannot be read, could be from a trip, so it is refused too. So a firmware that writes the footer in another way needs a new Worker first. A board that is set to fixed and still
 carried around is not noticed here.
 
@@ -220,21 +256,24 @@ nothing is stored. The list and the versions are public and are of no use withou
 
 ### The yes of a Thing that moves
 
-The request comes by the form or by mail. Is it the owner who asks, and is each point of [the notice](#a-sensor-that-moves) clear to them. A request by mail needs the same answers as the form.
+The request comes by the form or by mail. Is it the owner who asks, and is each point of [the notice](#a-sensor-that-moves) clear to them. A request by mail needs the same answers as the form. Ask if the Thing needs a key, and
+tell the person in the first answer [which names become public](#which-names-become-public), also the organisation that they type into the app. For a Thing that was asked for by mail add the entry
+yourself with `guest: true`, or send the link of the form without an account. Never ask for a contact or for an issue.
 The Thing needs a line in `gateway/hosted.json` first, and both can come in one pull request.
 
 ```sh
 node scripts/host-thing.mjs <uuid> --moving
 ```
 
-It writes the start of the next quarter of an hour into `gateway/moving.json`, from which the yes counts. **Never write a name, an address or how the request came into the list, the commit or the pull request**, since the file and its past are public.
+It writes a time into `gateway/moving.json` from which the yes counts, the first quarter of an hour that is at least 24 hours away. **Never write a name, an address or how the request came into the list, the commit or the pull request**, since the file and its past are public.
 
-1. Open a pull request with the list, merge it and deploy the Worker as above.
+1. Open a pull request with the list, **merge it before that time** and deploy the Worker as above. A yes that comes to main later than its own time would reach back to trips that are on the card already. So CI and
+   `npm run deploy` refuse it. Then take the line out, run the script again and merge that.
 2. Look at the output of the deploy. It says how many Things may send moving files.
 3. Wait until the deploy is done and the time in the list is 15 minutes past, which leaves room for a clock of the board that is behind. **Only then tell the owner** to set the sensor to Moving, with that time.
    A moving file that comes earlier is refused for good.
 
-**Take a yes back.** Take the line out in a pull request, merge it and deploy. A line that comes back needs a later time, so files from the time between never go in. The script does that by itself, and CI and
+**Take a yes back.** Tell the owner [the steps](#stop), with the upload off first. Take the line out in a pull request, merge it and deploy. Then say that it is done. A line that comes back needs a later time, so files from the time between never go in. The script does that by itself, and CI and
 `npm run deploy` compare the list with its past. The [end of a key](#end-the-key-of-one-thing) takes this line out too.
 
 ### A new key

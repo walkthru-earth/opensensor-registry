@@ -31,16 +31,19 @@ const readList = (file, isRight, what) => {
 export const readHosted = (file = HOSTED_FILE) => readList(file, versionOf, 'a version');
 
 export const timeText = (ms) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, 'Z');
-// The time in the form of moving.json. A yes counts from the next quarter of an hour, where the window of a file starts too. So no file
+// The time in the form of moving.json. A yes counts from the start of a quarter of an hour, where the window of a file starts too. So no file
 // from before it goes in, and each file from then on does.
 export const nextQuarter = (now) => timeText(Math.ceil(now / QUARTER_MS) * QUARTER_MS);
+// A new yes counts from a day later, so that its pull request can be merged before that time. lateYeses refuses it after that, and so no
+// yes ever reaches back to a trip that is on a card already.
+export const LEAD_MS = 24 * 60 * 60_000;
 // The Worker reads the time with the same function. One that is further in the future is a mistake, and no earlier one could follow it, see
 // endedVersions.
 export const readMoving = (file = MOVING_FILE, now = Date.now()) => readList(file, (moving, id) => {
   let since;
   try { since = movingSince(moving, id); } catch { return false; }
-  return since <= now + QUARTER_MS && timeText(since) === moving[id];
-}, 'the time of a yes, a quarter of an hour that is not in the future');
+  return since < now + LEAD_MS + QUARTER_MS && timeText(since) === moving[id];
+}, 'the time of a yes, a quarter of an hour that is at most a day ahead');
 
 // Both lists of one side. A yes on one side never counts on the other.
 export const listsOf = (side = 'production') => (side === 'development'
@@ -64,20 +67,27 @@ export const writeHosted = (hosted, file = HOSTED_FILE) => {
 // that has ended never works again.
 export const nextVersion = (old = 0, now = Date.now()) => Math.max(Number(new Date(now).toISOString().replace(/\D/g, '').slice(0, 14)), old + 1);
 
-// The Things whose version in the list is not a new one. A line may come or change only with a version above each one the
-// Thing had before, or an ended key would work again, as after a pull request is taken back. The past is the one of the
-// branch that is checked out, with one step for each merge. The time of a yes follows the same rule, so files from before a yes was taken
-// back cannot come in later.
-export const endedVersions = (root, path = 'gateway/hosted.json') => {
+// The list as each commit left it, with the time of the commit, the oldest first. The past is the one of the branch, with one step for
+// each merge, so on main the time is the one of the merge. A commit that took the file away, or that broke it, has no line in use.
+const pastOf = (root, path, ref = 'HEAD') => {
   const git = (...args) => execFileSync('git', ['-C', root, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
   if (git('rev-parse', '--is-shallow-repository').trim() !== 'false') throw new Error('this checkout has no full history, so the versions cannot be compared');
+  return git('log', '--first-parent', '--reverse', '--format=%H %ct', ref, '--', path).split('\n').filter(Boolean).map((line) => {
+    const [commit, seconds] = line.split(' ');
+    let list = {};
+    try { list = JSON.parse(git('show', `${commit}:${path}`)); } catch { /* none */ }
+    return { at: Number(seconds) * 1000, list };
+  });
+};
+
+// The Things whose version in the list is not a new one. A line may come or change only with a version above each one the
+// Thing had before, or an ended key would work again, as after a pull request is taken back. The time of a yes follows the same
+// rule, so files from before a yes was taken back cannot come in later.
+export const endedVersions = (root, path = 'gateway/hosted.json') => {
   const [highest, ended] = [new Map(), new Set()];
   const rankOf = (version) => (typeof version === 'string' ? Date.parse(version) : version);
   let last = {};
-  for (const commit of git('log', '--first-parent', '--reverse', '--format=%H', '--', path).split('\n').filter(Boolean)) {
-    let hosted = {};
-    // A commit that took the file away, or that broke it, has no key in use.
-    try { hosted = JSON.parse(git('show', `${commit}:${path}`)); } catch { /* none */ }
+  for (const { list: hosted } of pastOf(root, path)) {
     for (const id of Object.keys(last)) if (!Object.hasOwn(hosted, id)) ended.delete(id);
     for (const [id, version] of Object.entries(hosted)) {
       if (Object.hasOwn(last, id) && last[id] === version) continue;
@@ -89,6 +99,31 @@ export const endedVersions = (root, path = 'gateway/hosted.json') => {
     last = hosted;
   }
   return [...ended].sort();
+};
+
+// The Things whose yes counts from before the commit that brought it, or from before now when it is in no commit yet. Such a yes would let in
+// the trips that a card has already, and nobody can take them back. A line of main that a branch got by a merge has a later commit there, so
+// what counts for it is its own commit on main.
+export const lateYeses = (root, path = 'gateway/moving.json', now = Date.now()) => {
+  const lateIn = (past) => {
+    const late = new Set();
+    let last = {};
+    for (const { at, list } of past) {
+      for (const id of Object.keys(last)) if (!Object.hasOwn(list, id)) late.delete(id);
+      for (const [id, time] of Object.entries(list)) {
+        if (Object.hasOwn(last, id) && last[id] === time) continue;
+        if (Date.parse(time) >= at) late.delete(id);
+        else late.add(id);
+      }
+      last = list;
+    }
+    return { late, last };
+  };
+  const { late, last } = lateIn([...pastOf(root, path), { at: now, list: JSON.parse(readFileSync(join(root, path), 'utf8')) }]);
+  if (late.size === 0) return [];
+  let main = { late: new Set(), last: {} };
+  try { main = lateIn(pastOf(root, path, 'origin/main')); } catch { /* A checkout with no origin has nothing to compare with. */ }
+  return [...late].filter((id) => main.last[id] !== last[id] || main.late.has(id)).sort();
 };
 
 // The [vars] of the Worker, which are plain texts.
