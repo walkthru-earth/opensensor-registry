@@ -72,6 +72,13 @@ test('a Collection that names a store for tests is refused, whatever address lea
   // A product whose name only starts the same, and the bucket behind the service.
   assert.match(storeError(boardIn(`${production.product}x`)), /not the one of production/);
   assert.match(storeError({ ...example, 'partition:glob': `s3://us-west-2.opendata.source.coop/${account}/${development.product}/dev/*.parquet`, 'storage:schemes': {} }), /not the one of production/);
+  // Behind a custom domain nothing has to name the service. The gateway of development is such a platform too.
+  for (const schemes of [undefined, {}, { a: { platform: 'https://upload.example', bucket: account } }]) {
+    const named = (path) => ({ 'partition:glob': `s3://${account}/${path}/thing=${THING}/*.parquet`, 'storage:schemes': schemes });
+    for (const path of [`${development.product}/dev`, `${development.product.toUpperCase()}/dev`, ...archive.map((name) => `${production.product}/${name}`)]) assert.match(storeError(named(path)) ?? '', /not the one of production/, path);
+    for (const folder of production.folders) assert.equal(storeError(named(`${production.product}/${folder}`)), undefined);
+  }
+  assert.equal(storeError({ 'partition:glob': `s3://someone/${development.product}/dev/*.parquet` }), undefined);
   // Another owner, and a bucket of our name at another service.
   assert.equal(storeError({ 'partition:glob': 's3://someone/dev/*.parquet', 'storage:schemes': { a: { platform: 'https://data.source.coop', bucket: 'someone' } } }), undefined);
   assert.equal(storeError({ 'partition:glob': `s3://${account}/dev/*.parquet`, 'storage:schemes': { a: { platform: 'https://s3.example', bucket: account } } }), undefined);
@@ -124,8 +131,29 @@ test('no script lists, plans or writes the archive', () => {
   assert.equal(status, 2);
   assert.match(stderr, /this is the archive/);
   // The places for Things and the store of another owner are fine.
-  for (const { product, folders } of [production, development]) for (const folder of folders) assert.equal(addressOf(`${base}/${product}/${folder}`, { upload: true }).prefix, `${product}/${folder}`);
+  for (const { product, folders } of [production, development]) for (const folder of folders) assert.equal(addressOf(`${base}/${product}/${folder}`, { upload: true, development: product === development.product }).prefix, `${product}/${folder}`);
   assert.equal(addressOf('s3://someone/archive', {}).prefix, 'archive');
+});
+
+test('the plan and the upload take the product of development only when they are told so, and then no other one', () => {
+  const never = () => assert.fail('nothing may be written');
+  for (const store of [`${base}/${development.product}/dev`, `${base}/${development.product}`, `s3://${account}/${development.product}/dev`, `${base}/${development.product.toUpperCase()}/dev`]) {
+    for (const mode of [false, true]) assert.throws(() => addressOf(store, { upload: mode }), /the product of development/, store);
+    assert.equal(addressOf(store, { development: true }).bucket, account);
+    assert.throws(() => upload(join(scratch, 'no-plan'), store, never), /the product of development/);
+  }
+  for (const store of [`${base}/${production.product}/dev`, 'https://store.example/bucket/net']) {
+    assert.throws(() => addressOf(store, { development: true }), /only/);
+    assert.throws(() => upload(join(scratch, 'no-plan'), store, never, undefined, true), /only/);
+  }
+  // The archive stays closed with it.
+  assert.throws(() => addressOf(`${base}/${development.product}/archive`, { development: true }), /this is the archive/);
+  const run = (script, ...args) => spawnSync(process.execPath, [join(ROOT, 'scripts', script), ...args], { encoding: 'utf8' });
+  const wrong = `${base}/${development.product}/dev`;
+  for (const { status, stderr } of [run('store-catalog.mjs', wrong), run('network-copy.mjs', `${base}/${development.product}`), run('store-upload.mjs', join(scratch, 'no-plan'), wrong)]) {
+    assert.notEqual(status, 0);
+    assert.match(stderr, /the product of development/);
+  }
 });
 
 test('places.json cannot name the archive as a place, or one product for both sides', () => {
@@ -141,4 +169,8 @@ test('places.json cannot name the archive as a place, or one product for both si
   assert.throws(() => read((p) => { p.development.product = p.production.product; }), /one product for production and development/);
   for (const name of ['', '..', 'a/b', 'A', 'a b']) assert.throws(() => read((p) => { p.development.folders = [name]; }), /no plain folder name/);
   assert.throws(() => read((p) => { p.production.folders = []; }), /no plain folder name/);
+  // A name that is missing is none, and not the text undefined.
+  for (const change of [(p) => { delete p.account; }, (p) => { delete p.production.product; }, (p) => { delete p.development.product; }, (p) => { p.development.folders = [null]; }]) {
+    assert.throws(() => read(change), /no plain folder name/);
+  }
 });

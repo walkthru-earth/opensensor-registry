@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 // Uploads the documents a dry run of store-catalog.mjs planned.
-//   node scripts/store-upload.mjs <folder> <https://host/bucket/prefix> [--network-copy]
+//   node scripts/store-upload.mjs <folder> <https://host/bucket/prefix> [--network-copy | --development]
 //
 // With --network-copy the documents come from network-copy.mjs, and the three files of the root are the only names it takes.
+// With --development the store is the product for tests, docs/environments.md. Without it that one is refused.
 // This runs in the job that holds the store sign in. It needs no npm package and reads no document of a Thing. The
 // folder comes from a job that did both, so nothing in it is trusted. A name must be one a catalog host may write, and
 // each file must have the size and SHA-256 of the plan. All of that is checked before the first write. Each write holds
@@ -47,8 +48,8 @@ export const plannedFiles = (folder, names = HOST_FILE) => {
   return documents;
 };
 
-export const upload = (folder, store, aws = (args) => execFileSync('aws', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }), names = HOST_FILE) => {
-  const { bucket, prefix, endpoint, region } = addressOf(store, { upload: true });
+export const upload = (folder, store, aws = (args) => execFileSync('aws', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }), names = HOST_FILE, development = false) => {
+  const { bucket, prefix, endpoint, region } = addressOf(store, { upload: true, development });
   if (!endpoint || (!endpoint.startsWith('https://') && !mayUseHttp(new URL(endpoint).hostname))) throw new Error('the store is not an https address');
   const documents = plannedFiles(folder, names);
   for (const { path, replaces } of documents) {
@@ -67,13 +68,13 @@ export const upload = (folder, store, aws = (args) => execFileSync('aws', args, 
 
 // With links resolved, or a start through one would do nothing and still end well.
 if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const [folder, store, copy, ...rest] = process.argv.slice(2);
-  if (!folder || !store || (copy !== undefined && copy !== '--network-copy') || rest.length > 0) {
-    complain('usage: node scripts/store-upload.mjs <folder> <https://host/bucket/prefix> [--network-copy]');
+  const [folder, store, option, ...rest] = process.argv.slice(2);
+  if (!folder || !store || ![undefined, '--network-copy', '--development'].includes(option) || rest.length > 0) {
+    complain('usage: node scripts/store-upload.mjs <folder> <https://host/bucket/prefix> [--network-copy | --development]');
     process.exit(2);
   }
   try {
-    say(`${upload(resolve(folder), store, undefined, copy ? COPY_FILE : HOST_FILE)} files uploaded`);
+    say(`${upload(resolve(folder), store, undefined, option === '--network-copy' ? COPY_FILE : HOST_FILE, option === '--development')} files uploaded`);
   } catch (e) {
     complain(`failed, ${e.message}`);
     process.exitCode = 1;

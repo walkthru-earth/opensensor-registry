@@ -18,7 +18,7 @@ import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { guardedStore, planErrors } from './lib/plan-guard.mjs';
-import { isArchive } from './lib/places.mjs';
+import { isArchive, isDevelopment } from './lib/places.mjs';
 import { checkout } from './lib/spec.mjs';
 import { complain, say } from './lib/text.mjs';
 
@@ -26,8 +26,9 @@ export const PLAN_FILE = 'store-catalog-plan.json';
 const DEFAULT_OUT = fileURLToPath(new URL('../artifacts/store-catalog', import.meta.url));
 
 const usage = `usage: npm run store-catalog -- <store> [--host <host.json>] [--out <folder>] [--upload]
-  [--endpoint <url>] [--region <name>] [--join] [--drop <uuid>] [--minutes <number>]
-  <store> is a folder, s3://bucket/prefix or https://host/bucket/prefix, the folder above the thing= folders`;
+  [--endpoint <url>] [--region <name>] [--join] [--drop <uuid>] [--minutes <number>] [--development]
+  <store> is a folder, s3://bucket/prefix or https://host/bucket/prefix, the folder above the thing= folders
+  --development goes with the product for tests, docs/environments.md, and nothing else takes that one`;
 
 export class UsageError extends Error {}
 
@@ -68,11 +69,11 @@ for (const [net, bits] of [['127.0.0.0', 8], ['10.0.0.0', 8], ['172.16.0.0', 12]
 export const mayUseHttp = (host) => host === 'localhost' || host === '[::1]' || (isIPv4(host) && LAN.check(host));
 
 // Where a store is. Credentials never come from here, so an address that could hold one is refused.
-export const addressOf = (text, { endpoint, region, upload }) => {
+export const addressOf = (text, { endpoint, region, upload, development = false }) => {
   if (/(^|\/)thing=[^/]*\/*$/.test(text)) throw new UsageError('a store is the folder above the thing= folders');
   if (!/^[a-z0-9]+:\/\//i.test(text)) {
     if (upload) throw new UsageError('--upload needs an object store. For a folder, copy the output into it');
-    if (endpoint || region) throw new UsageError('--endpoint and --region are for an object store');
+    if (endpoint || region || development) throw new UsageError('--endpoint, --region and --development are for an object store');
     return { folder: resolve(text) };
   }
   // The text is not repeated in these errors, since it can hold a secret.
@@ -90,6 +91,9 @@ export const addressOf = (text, { endpoint, region, upload }) => {
   const prefix = ((s3 ? s3[2] : web[4]) ?? '').replace(/\/+$/, '');
   // Here, since both the plan and the upload ask for each address.
   if (isArchive({ bucket, prefix })) throw new UsageError('this is the archive, and nothing here may list or write it');
+  if (isDevelopment({ bucket, prefix }) !== development) {
+    throw new UsageError(development ? '--development goes with the product of development only' : 'this is the product of development, so a run of production may not use it. For a test add --development');
+  }
   return {
     bucket,
     prefix,
@@ -263,6 +267,7 @@ const optionsOf = (args) => {
         join: { type: 'boolean', default: false },
         drop: { type: 'string', multiple: true, default: [] },
         minutes: { type: 'string' },
+        development: { type: 'boolean', default: false },
         help: { type: 'boolean', short: 'h' },
       },
     });

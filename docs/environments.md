@@ -11,7 +11,7 @@ This page has every step for the owner, with the check after it and the way back
 | --- | --- | --- |
 | Product | `walkthru-earth/opensensor-space`, public | `walkthru-earth/opensensor-space-dev`, Unlisted |
 | Folders for Things | `things/`, and `dev/` until [the switch](#the-switch) | `dev/`, `staging/` and `poc/` |
-| Other files | The three files at the root | `archive/`, which [no script touches](#the-archive) |
+| Other files | The three files at the root | `archive/`, which [no script writes](#the-archive) |
 | List of Things | [things/](../things), a pull request for each | None. A test Thing has no entry |
 
 - **An account at source.coop reaches a whole product**, never one folder of it [1]. So each side has its own accounts, and no account has access to both products.
@@ -26,7 +26,8 @@ The place does. There is no flag that somebody could forget.
 | Check | What it refuses | Where it runs |
 | --- | --- | --- |
 | The address of an entry | An address in our account at source.coop that is not `https://data.source.coop/<account>/<product>/<folder>/thing=<uuid>/collection.json` in a production folder | The pull request, before anything is read, and each daily build |
-| The store that the Collection names | A store in our account that is not the product of production, also when the address is a custom domain or a redirect | The same |
+| The store that the Collection names | A store in our account that is not the product of production, and its archive, also when the address is a custom domain or a redirect | The same |
+| The address of a plan and of an upload | The product of development, unless the command has `--development`, and then every other one | `store-catalog.mjs`, `network-copy.mjs` and `store-upload.mjs`, so also a wrong variable of the daily workflow |
 
 A pull request with such an entry fails. If one is on `main` all the same, the build leaves it out of the pages, `index.json` and the Catalog, at once and without the 30 days of
 a failing Thing. The run then shows an error with the file name and goes on with the others. An owner with their own store notices nothing of this.
@@ -50,7 +51,10 @@ Things. A test checks both. **An account that can write to the product can still
 
 ## Who may write
 
-Do this once now, and again after the switch. It changes nothing.
+**Change nothing on production before [step 7 of the switch](#the-switch).** The Thing `6875c9dc-b5ba-4461-9154-ea2770be9879` does not use the gateway yet. It moves in step 5. A board that is refused stops until a person
+acts, so an access that is taken away too early stops a live sensor.
+
+Look at the list now, and again in step 7. These commands change nothing.
 
 ```sh
 source-coop auth login
@@ -58,14 +62,14 @@ source-coop service-account list walkthru-earth
 source-coop service-account view <account>
 ```
 
-**Check.** Only the accounts in this table have access, each to one product and with `write`. A board that is hosted has no account, since the gateway writes for it.
+**Check, from step 7 on.** Only the accounts in this table have access, each to one product and with `write`. A board that is hosted has no account, since the gateway writes for it.
 
 | Account, after `walkthru-earth--` | Product | Used by |
 | --- | --- | --- |
 | `registry-catalog` | `opensensor-space` | The job `store` of the daily workflow |
 | `opensensor-gateway` | `opensensor-space` | The Worker in `gateway/` |
 
-Take the access of any other account away, when what uses it has another way to write. The way back is the same command with `=write`.
+In step 7, and not before, take the access of any other account away. The way back is the same command with `=write`.
 
 ```sh
 source-coop service-account edit <account> --access walkthru-earth/opensensor-space=none
@@ -114,7 +118,7 @@ A Parquet file and a File Item have only relative links, so a move does not chan
    *Way back.* The old target. The board finds its old record on the card and sends only what is new. After way B the old Thing id does not come back.
 6. **One pull request for the entries.** Way A changes the address in each entry. Way B adds the new entries and takes the old ones out. The merge starts the daily workflow.
    *Check.* The run is green, the network page and `https://data.source.coop/walkthru-earth/opensensor-space/things/catalog.json` have the Things. *Way back.* Take the pull request back.
-7. **Look at [who may write](#who-may-write) again**, and take away what is not in the table.
+7. **Look at [who may write](#who-may-write) again**, once every live Thing sends its files through the gateway, `6875c9dc` too. Then take away what is not in the table.
    *Check.* A next file of each board arrives. *Way back.* The same command with `=write`.
 8. **Clean up**, only after a clear yes to the exact list and number of files, and only when nothing reads the old folders any more. The app has the folder for hosted Things in its code, so
    its release with `things/` comes before a place for anyone else. Then take `dev` out of the production folders in `places.json`, and delete `dev/` and the old folders by the steps
