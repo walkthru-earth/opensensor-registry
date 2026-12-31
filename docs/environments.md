@@ -52,6 +52,18 @@ Things. The gateway of development writes only into the folders for Things and a
 - type the folder in each command by hand that writes or deletes, such as `.../opensensor-space-dev/dev/`, and look at `--dryrun` first
 - never delete the product to clean up. Delete the files of one folder.
 
+**Compare it** with the folder it comes from, `_archive/` in the product of production. This only reads, and takes no sign in.
+
+```sh
+list() { aws s3api list-objects-v2 --no-sign-request --endpoint-url https://data.source.coop --region us-west-2 --bucket walkthru-earth \
+  --prefix "$1/" --query 'Contents[].[Key,Size,ETag]' --output text | sed "s|^$1/||" | sort; }
+list opensensor-space/_archive > old.txt; list opensensor-space-dev/archive > new.txt
+wc -l old.txt new.txt; diff old.txt new.txt
+```
+
+*Check.* Both files have the same number of lines, not 0, and `diff` prints nothing. A line with the same size and another last field can be a file that was sent in parts. Download both and compare them.
+*Way back.* While `_archive/` is still there, copy a file that differs again.
+
 ## Who may write
 
 Do this once now, and again after the switch. It changes nothing.
@@ -224,7 +236,8 @@ A Parquet file and a File Item have only relative links, so a move does not chan
 7. **Look at [who may write](#who-may-write) again**, and take away what is not in the table.
    *Check.* A next file of each board arrives. *Way back.* The same command with `=write`.
 8. **Clean up**, only after a clear yes to the exact list and number of files, and only when nothing reads the old folders any more. The app has the folder for hosted Things in its code, so
-   its release with `things/` comes before a place for anyone else. Then take `dev` out of the production folders in `places.json`, and delete `dev/` and the old folders by the steps
+   its release with `things/` comes before a place for anyone else. `_archive/` goes only when [the comparison](#the-archive) finds no difference and the second copy
+   outside of the store is checked too. Then take `dev` out of the production folders in `places.json`, and delete `dev/` and the old folders by the steps
    in [hosting.md](hosting.md#take-the-files-of-one-thing-down).
    *Check.* The root shows the three files and `things/` only. **There is no sure way back.** source.coop can keep an old version for up to 90 days.
 
