@@ -112,7 +112,7 @@ const readThing = async ({ name, id, entry, errors }, spec, options) => {
   if (errors.length > 0) return result;
   // misplaced keeps an entry of a test out of the whole output, see build.mjs. Any other fault only marks its Thing.
   const misplaced = (error) => ({ ...result, errors: [error], misplaced: true });
-  const elsewhere = addressError(id, entry.collection);
+  const elsewhere = addressError(id, entry.collection, options?.side);
   if (elsewhere) return misplaced(elsewhere);
   let collection;
   try {
@@ -125,7 +125,7 @@ const readThing = async ({ name, id, entry, errors }, spec, options) => {
   const limits = { ...CHECK_LIMITS, ...options?.checkLimits };
   const wrong = shapeError(collection) ?? sizeError(collection, limits);
   if (wrong) return { ...result, errors: [wrong] };
-  const foreign = storeError(collection);
+  const foreign = storeError(collection, options?.side);
   if (foreign) return misplaced(foreign);
   // Only code that calls checkThing can give another check. The tests give one that runs checkCollection once for each
   // document. Neither an entry, a document nor the environment reaches it.

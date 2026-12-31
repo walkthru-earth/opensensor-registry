@@ -1118,7 +1118,7 @@ test('the jobs that can sign in run no package and no check, and the settings th
     }
   }
   // No workflow names a secret, and the check knows the bot from a variable.
-  for (const name of ['daily', 'test', 'validate']) assert.doesNotMatch(read(`.github/workflows/${name}.yml`), /\bsecrets\b/, name);
+  for (const name of ['daily', 'dev', 'test', 'validate']) assert.doesNotMatch(read(`.github/workflows/${name}.yml`), /\bsecrets\b/, name);
   assert.deepEqual(YAML.parse(read('.github/workflows/validate.yml')).jobs.entries.steps.at(-1).env, { INTAKE_BOT_LOGIN: '${{ vars.INTAKE_BOT_LOGIN }}' });
   assert.ok(YAML.parse(read('.github/workflows/validate.yml')).on.pull_request.types.includes('edited'));
   // The last rule that matches a path wins, and one without an owner frees it.

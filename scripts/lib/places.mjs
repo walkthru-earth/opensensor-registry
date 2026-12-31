@@ -16,6 +16,7 @@ export const readPlaces = (file = join(ROOT, 'places.json')) => {
     if (folders.some((name) => archive.includes(name))) throw new Error('places.json names the archive as a place for Things');
   }
   if (!development.folders.includes(development.gateway.folder)) throw new Error('places.json has a gateway that writes into no folder of development');
+  if (!NAME.test(development.run.account)) throw new Error('places.json has a name of an account that is no plain name');
   if (production.product === development.product) throw new Error('places.json has one product for production and development');
   return places;
 };
@@ -33,24 +34,24 @@ export const isArchive = ({ bucket, prefix }, { account, archive } = PLACES) => 
   return names.includes(account) && names.some((name) => archive.includes(name));
 };
 
-const storesOf = ({ account }, { product, folders }) => folders.map((folder) => `https://data.${SERVICE}/${account}/${product}/${folder}`);
+export const storesOf = (side, places = PLACES) => places[side].folders.map((folder) => `https://data.${SERVICE}/${places.account}/${places[side].product}/${folder}`);
 
-// Why an entry may not be in the public list, or undefined. An address that is not in our account is no matter of this check. One
-// that is has exactly one spelling, so no other way to write it leads around the check.
-export const addressError = (id, url, places = PLACES) => {
+// Why an entry may not be in the public list, or undefined. The run of development asks the same for its own side. An address that
+// is not in our account is no matter of this check. One that is has exactly one spelling, so no other way to write it leads around it.
+export const addressError = (id, url, side = 'production', places = PLACES) => {
   const { hostname, pathname, href } = new URL(url);
   if (!`${hostname}${pathname}`.toLowerCase().includes(SERVICE) || !segmentsOf(pathname).includes(places.account)) return undefined;
-  const right = storesOf(places, places.production).map((store) => `${store}/thing=${id}/collection.json`);
-  return right.includes(href) ? undefined : `the address is in the account ${places.account} at ${SERVICE} and is not a place of production. A test Thing has no entry, see docs/environments.md`;
+  const right = storesOf(side, places).map((store) => `${store}/thing=${id}/collection.json`);
+  return right.includes(href) ? undefined : `the address is in the account ${places.account} at ${SERVICE} and is not a place of ${side}. A test Thing has no entry, see docs/environments.md`;
 };
 
 // The same for the store that a Collection names. The address can be a custom domain or a redirect and say nothing, but a board
 // writes where its files go. The document is one of a stranger, so only its texts are compared.
-export const storeError = (collection, places = PLACES) => {
+export const storeError = (collection, side = 'production', places = PLACES) => {
   const glob = String(collection['partition:glob']);
   const schemes = Object.values(collection['storage:schemes'] ?? {});
   const atService = [glob, ...schemes.flatMap((s) => [s?.platform, s?.bucket])].some((text) => String(text).toLowerCase().includes(SERVICE));
   const isOurs = segmentsOf(glob).includes(places.account) || schemes.some((s) => s?.bucket === places.account);
-  if (!atService || !isOurs || glob.startsWith(`s3://${places.account}/${places.production.product}/`)) return undefined;
-  return `the Collection names a store in the account ${places.account} that is not the one of production. A test Thing has no entry, see docs/environments.md`;
+  if (!atService || !isOurs || glob.startsWith(`s3://${places.account}/${places[side].product}/`)) return undefined;
+  return `the Collection names a store in the account ${places.account} that is not the one of ${side}. A test Thing has no entry, see docs/environments.md`;
 };

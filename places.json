@@ -12,6 +12,11 @@
       "host": "upload-dev.opensensor.space",
       "folder": "dev",
       "settings_check": ""
+    },
+    "run": {
+      "account": "registry-catalog-dev",
+      "title": "OpenSensor.Space development",
+      "description": "Data of tests, which can change or go at any time. The network for everyone is at https://registry.opensensor.space."
     }
   },
   "archive": ["archive", "_archive"]

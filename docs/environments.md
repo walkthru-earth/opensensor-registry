@@ -13,6 +13,7 @@ This page has every step for the owner, with the check after it and the way back
 | Folders for Things | `things/`, and `dev/` until [the switch](#the-switch) | `dev/`, `staging/` and `poc/` |
 | Other files | The three files at the root | `archive/`, which [no script touches](#the-archive) |
 | List of Things | [things/](../things), a pull request for each | None. A test Thing has no entry |
+| Check and Catalogs | The daily workflow, from `main` | [The run of development](#the-run-of-development), by hand and from any branch |
 | Gateway for boards | `opensensor-gateway`, settings in `gateway/wrangler.toml`, list in `gateway/hosted.json` | `opensensor-gateway-dev`, settings in `places.json`, list in `gateway/hosted-dev.json` |
 
 - **An account at source.coop reaches a whole product**, never one folder of it [1]. So each side has its own accounts, and no account has access to both products.
@@ -36,7 +37,7 @@ a failing Thing. The run then shows an error with the file name and goes on with
 
 ## How things reach production
 
-- **A change of this repository.** The local tests, then the gateway of development with a test board when it is about uploads, then a pull request with a review. Production runs only what is on `main`.
+- **A change of this repository.** The local tests, then the gateway of development with a test board when it is about uploads, or the run of development when it is about the checks and the Catalogs, then a pull request with a review. Production runs only what is on `main`.
 - **A new board.** As in [hosting.md](hosting.md#for-a-maintainer), or with the store of its owner. Then an entry.
 - **A test board.** [A key of the gateway of development](#a-test-board) and no entry.
 - **A test board that goes to production.** `parquet factory-reset <pin>` on its USB port, which gives it a new Thing id. After that it is a new board. Its old files stay on the card and in development,
@@ -45,7 +46,7 @@ a failing Thing. The run then shows an error with the file name and goes on with
 ## The archive
 
 `archive/` holds old data that is not in use. `store-catalog.mjs` and `store-upload.mjs` refuse it by name, for a plan and for an upload, and `places.json` cannot name it as a folder for
-Things. The gateway of development writes only into the folders for Things and answers 503 with any other setting. Tests check all of it. **An account that can write to the product can still write there with another tool.** So
+Things. The gateway of development writes only into the folders for Things and answers 503 with any other setting. The run of development takes only those folders too. Tests check all of it. **An account that can write to the product can still write there with another tool.** So
 
 - keep a second copy outside of the store, compared file by file
 - type the folder in each command by hand that writes or deletes, such as `.../opensensor-space-dev/dev/`, and look at `--dryrun` first
@@ -68,6 +69,7 @@ source-coop service-account view <account>
 | `registry-catalog` | `opensensor-space` | The job `store` of the daily workflow |
 | `opensensor-gateway` | `opensensor-space` | The Worker in `gateway/` |
 | `opensensor-gateway-dev` | `opensensor-space-dev` | The gateway of development |
+| `registry-catalog-dev` | `opensensor-space-dev` | The job `store` of the run of development |
 
 Take the access of any other account away, when what uses it has another way to write. The way back is the same command with `=write`.
 
@@ -132,6 +134,49 @@ Bring the list to `main` with a pull request, or the next deploy from another br
 *Check.* `https://data.source.coop/walkthru-earth/opensensor-space-dev/dev/thing=<uuid>/collection.json` opens. *Way back.* Take the line out and deploy, as for [any key](hosting.md#end-the-key-of-one-thing).
 
 **To stop all test uploads at once**, `source-coop service-account edit walkthru-earth--opensensor-gateway-dev --disable`. The boards wait. `--enable` starts them again.
+
+## The run of development
+
+`.github/workflows/dev.yml` does for one folder of development what the daily workflow does for production. It lists the Things in the folder, checks each one, and builds the pages, `index.json` and the Catalog as a
+file to download. Then it writes the root, year and month Catalogs into that folder. It publishes no page, has no schedule and reads no entry. All names come from `places.json`.
+
+### Set it up, once
+
+Nothing in production notices these steps. Without them the job `Build` works and the job `Store` fails at its sign in.
+
+1. **The environment at GitHub.** It has no secret and no rule for branches, since a change is tried here before it is merged.
+
+   ```sh
+   gh api -X PUT repos/walkthru-earth/opensensor-registry/environments/catalog-dev
+   ```
+
+   *Check.* `gh api repos/walkthru-earth/opensensor-registry/environments/catalog-dev --jq .name` prints `catalog-dev`. The environment `catalog` must still allow `main` only, see [setup.md](setup.md).
+   *Way back.* The same address with `-X DELETE`.
+2. **The service account**, which trusts that environment and has no key.
+
+   ```sh
+   source-coop auth login
+   source-coop service-account create walkthru-earth--registry-catalog-dev --name "Registry, development" --environment catalog-dev \
+     --github "walkthru-earth@230347109/opensensor-registry@1511599126" --access walkthru-earth/opensensor-space-dev=write
+   ```
+
+   *Check.* `source-coop service-account view walkthru-earth--registry-catalog-dev` shows one product, `opensensor-space-dev`, and the environment `catalog-dev`.
+   *Way back.* `source-coop service-account delete walkthru-earth--registry-catalog-dev`.
+
+### Start it
+
+```sh
+gh workflow run dev.yml -R walkthru-earth/opensensor-registry --ref <branch> -f folder=dev
+```
+
+*Check.* The run is green. Its file `development-site` has the pages, and `https://data.source.coop/walkthru-earth/opensensor-space-dev/dev/catalog.json` opens once a test board has sent files. An empty folder is green too
+and writes nothing. *Way back.* Delete the Catalogs that it wrote, by the steps in [hosting.md](hosting.md#take-the-files-of-one-thing-down). They are made again by the next run.
+
+The same without GitHub, which only reads.
+
+```sh
+npm run build -- --dev dev
+```
 
 ## The switch
 

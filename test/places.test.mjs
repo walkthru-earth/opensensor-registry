@@ -1,12 +1,13 @@
 // What keeps a test out of the public list, and every script out of the archive, docs/environments.md. Nothing here reads the network.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { build } from '../scripts/build.mjs';
 import { checkThing } from '../scripts/lib/collection.mjs';
+import { developmentCatalog, developmentRole, developmentStore, entriesIn } from '../scripts/lib/development.mjs';
 import { parseEntry, readEntry } from '../scripts/lib/entry.mjs';
 import { readSettings } from '../scripts/lib/hosting.mjs';
 import { PLACES, addressError, isArchive, readPlaces, storeError } from '../scripts/lib/places.mjs';
@@ -14,6 +15,7 @@ import { ROOT, loadSpec } from '../scripts/lib/spec.mjs';
 import { addressOf } from '../scripts/store-catalog.mjs';
 import { upload } from '../scripts/store-upload.mjs';
 import { checkOnce } from './quick.mjs';
+import YAML from 'yaml';
 
 const THING = '3f2b9c1e-6a7d-4e58-9b1c-2d4f6a8e0c13';
 const spec = await loadSpec();
@@ -143,4 +145,70 @@ test('places.json cannot name the archive as a place, or one product for both si
   assert.throws(() => read((p) => { p.production.folders = []; }), /no plain folder name/);
   assert.throws(() => read((p) => { p.development.gateway.folder = 'other'; }), /no folder of development/);
   assert.throws(() => read((p) => { p.development.gateway.folder = 'archive'; }), /no folder of development/);
+});
+
+const dev = YAML.parse(readFileSync(join(ROOT, '.github/workflows/dev.yml'), 'utf8'));
+
+test('the run of development takes a folder of development only, and never the archive', () => {
+  assert.deepEqual(dev.on.workflow_dispatch.inputs.folder.options, development.folders);
+  assert.equal(developmentRole(), `arn:aws:iam::${account}--${development.run.account}:role/FullAccess`);
+  for (const folder of development.folders) {
+    assert.equal(developmentStore(folder), `${base}/${development.product}/${folder}`);
+    assert.equal(developmentCatalog(folder).id, `opensensor-development-${folder}`);
+  }
+  // The job that signs in has no node_modules, so the script must work without them.
+  const bare = join(scratch, 'bare');
+  for (const path of ['scripts', 'places.json', 'spec.json', 'package.json']) cpSync(join(ROOT, path), join(bare, path), { recursive: true });
+  const place = (...args) => spawnSync(process.execPath, [join(bare, 'scripts/dev-place.mjs'), ...args], { encoding: 'utf8' });
+  assert.equal(place('dev').stdout, `store=${developmentStore('dev')}\nrole=${developmentRole()}\n`);
+  assert.deepEqual(JSON.parse(place('poc', '--catalog').stdout), developmentCatalog('poc'));
+  for (const folder of [...archive, 'things', '', 'dev/../archive', '../opensensor-space/dev', 'dev\nrole=x']) {
+    assert.throws(() => developmentStore(folder), /folders of development/);
+    for (const args of [[folder], [folder, '--catalog']]) {
+      const { status, stdout } = place(...args);
+      assert.deepEqual([status, stdout], [2, ''], folder);
+    }
+    assert.equal(spawnSync(process.execPath, [join(ROOT, 'scripts/build.mjs'), `--dev=${folder}`, '--out', join(scratch, 'never')]).status, 2, folder);
+  }
+});
+
+test('the workflow of development starts by hand only and names nothing of production', () => {
+  assert.deepEqual(Object.keys(dev.on), ['workflow_dispatch']);
+  assert.deepEqual(Object.keys(dev.jobs), ['build', 'store']);
+  const { build: reads, store } = dev.jobs;
+  assert.deepEqual(reads.permissions, { contents: 'read' });
+  assert.equal(reads.environment, undefined);
+  assert.deepEqual(store.permissions, { contents: 'read', 'id-token': 'write' });
+  assert.equal(store.environment, 'catalog-dev');
+  const text = JSON.stringify(dev);
+  assert.doesNotMatch(text, /\bvars\.|github-pages|pages@|deploy-pages|archive/);
+  assert.ok(!text.includes(`${account}/${production.product}`));
+  // The folder that a person chose reaches a shell line as a variable only.
+  for (const { steps } of [reads, store]) for (const { run = '' } of steps) assert.doesNotMatch(run, /\$\{\{/);
+  // The job that signs in installs nothing, reads the place from its own checkout and keeps the plan out of it.
+  const runs = store.steps.flatMap(({ run }) => run ?? []).join('\n');
+  assert.deepEqual([...runs.matchAll(/\bnode (\S+)/g)].map((m) => m[1]), ['scripts/dev-place.mjs', 'scripts/store-upload.mjs']);
+  assert.doesNotMatch(runs, /\b(npm|npx|pnpm|yarn|curl|wget|gh|git|docker|pip|apt)\b/);
+  for (const { uses = '' } of store.steps) assert.doesNotMatch(uses, /^(actions\/(setup-|cache)|\.|docker:)/);
+  assert.deepEqual(store.steps.filter((s) => s.uses?.startsWith('actions/download-artifact@')).map((s) => s.with), [{ name: 'store-plan', path: '${{ runner.temp }}/store-plan' }]);
+  assert.equal(store.steps.find(({ id }) => id === 'login').with['role-to-assume'], '${{ steps.place.outputs.role }}');
+  assert.doesNotMatch(JSON.stringify(store), /needs\.build\.outputs\.(?!plan(ned)?\b)/);
+  const step = reads.steps.find((s) => s.run?.includes('store-catalog.mjs'));
+  assert.ok(Number(/--minutes (\d+)/.exec(step.run)[1]) < step['timeout-minutes']);
+});
+
+test('the build of development lists the Things of its folder and leaves out one that names production', async () => {
+  const things = join(scratch, 'development');
+  mkdirSync(things);
+  const other = THING.replace(/^3/, '4');
+  entriesIn(things, developmentStore('dev'), [`thing=${THING}`, `thing=${other}`, 'thing=x', 'admin', '..']);
+  assert.deepEqual(readdirSync(things).sort(), [`${THING}.yaml`, `${other}.yaml`]);
+  assert.deepEqual(readEntry(things, `${THING}.yaml`).errors, []);
+  const url = (id) => `${developmentStore('dev')}/thing=${id}/collection.json`;
+  const pages = { [url(THING)]: boardIn(development.product), [url(other)]: JSON.parse(JSON.stringify(boardIn(production.product)).replaceAll(THING, other)) };
+  const run = (options) => build({ things, out: join(scratch, 'development-site'), admin: join(scratch, 'none'), now: '2026-12-31T00:00:00Z', options });
+  const index = await run({ ...optionsFor(pages), side: 'development' });
+  assert.deepEqual(index.things.map(({ id }) => id), [THING]);
+  // Without the side it is the public list, and none of them may be in it.
+  assert.deepEqual((await run(optionsFor(pages))).things, []);
 });

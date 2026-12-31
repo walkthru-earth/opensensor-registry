@@ -10,9 +10,9 @@ builds a network Catalog. Read [README.md](README.md) first.
 | `spec.json` | The only place that pins stac-opensensor, opensensor-validator and the STAC schemas |
 | `places.json` | The only place that names the products and folders of production, development and the archive, [docs/environments.md](docs/environments.md) |
 | `schema/vendor/` | Unchanged copies of the STAC schemas, by host and path. Never edit one |
-| `.github/workflows/` | `validate` for pull requests, `test` on push, `daily` for all the rest |
+| `.github/workflows/` | `validate` for pull requests, `test` on push, `dev` by hand for the product of tests, [docs/environments.md](docs/environments.md#the-run-of-development), `daily` for all the rest |
 | `scripts/validate.mjs`, `scripts/build.mjs` | The two commands |
-| `scripts/lib/` | `entry` reads files, `fetch` reads URLs, `collection` checks a Thing, `document` has the checks that run in a thread with a time limit, `facts` takes the shown values out of it, `network` makes the output with one page for each language, `languages` reads and checks the language files, `store` runs the validator and has the table of what its rules do here, `spec` loads the pins, `places` keeps a test out of the public list and scripts out of the archive, `text` escapes, `history` carries the last index over, `ownership` says who may change an entry, `admin` checks the copy of the form, `plan-guard` and its thread `plan-check` keep one Thing from stopping the store plan |
+| `scripts/lib/` | `entry` reads files, `fetch` reads URLs, `collection` checks a Thing, `document` has the checks that run in a thread with a time limit, `facts` takes the shown values out of it, `network` makes the output with one page for each language, `languages` reads and checks the language files, `store` runs the validator and has the table of what its rules do here, `spec` loads the pins, `places` keeps a test out of the public list and scripts out of the archive, `development` has what the run of development needs, `text` escapes, `history` carries the last index over, `ownership` says who may change an entry, `admin` checks the copy of the form, `plan-guard` and its thread `plan-check` keep one Thing from stopping the store plan |
 | `scripts/store-catalog.mjs`, `scripts/store-upload.mjs` | Plan and upload the root, year and month Catalogs of one store, [docs/store-catalogs.md](docs/store-catalogs.md) |
 | `admin/` | The Sveltia CMS form, [docs/cms.md](docs/cms.md). The `guest` files are the form without an account |
 | `brand/` | The logo, icons and fonts of the pages and the form, [docs/brand.md](docs/brand.md). `intake/public/` has copies, so change both |
@@ -108,6 +108,8 @@ Rules that hold in every repo.
   changes on main. Do not add another schedule.
 - Add no new outside service. [README](README.md#services-this-needs) lists the ones in use. The network pages
   load nothing from another host and only link to the Portolan browser.
+- `dev.yml` starts by hand only and may run from any branch, so it never names a place, an account or an environment of production, publishes no page, and takes each name from `places.json`
+  through `scripts/dev-place.mjs`. Its job that signs in follows the rules of the one in `daily.yml`. Tests check it.
 - No workflow deletes an entry or pushes to main. A change of an entry is always a
   pull request a person merges.
 - The Worker asks for no name and no email address, has no database and keeps nothing about a person. A dump of data or
