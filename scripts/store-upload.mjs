@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Uploads the documents a dry run of store-catalog.mjs planned.
-//   node scripts/store-upload.mjs <folder> <https://host/bucket/prefix>
+//   node scripts/store-upload.mjs <folder> <https://host/bucket/prefix> [--network-copy]
 //
+// With --network-copy the documents come from network-copy.mjs, and the three files of the root are the only names it takes.
 // This runs in the job that holds the store sign in. It needs no npm package and reads no document of a Thing. The
 // folder comes from a job that did both, so nothing in it is trusted. A name must be one a catalog host may write, and
 // each file must have the size and SHA-256 of the plan. All of that is checked before the first write. Each write holds
@@ -18,20 +19,22 @@ import { complain, say } from './lib/text.mjs';
 // The same names as HOST_FILE in catalog-host.mjs of the spec. A test compares both.
 const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
 export const HOST_FILE = new RegExp(`^(thing=${UUID}/year=[0-9]{4}/(month=(0[1-9]|1[0-2])/)?)?(catalog\\.json|README\\.md|AGENTS\\.md)$`);
+// The copy of the network Catalog lies beside folders of others, docs/network-copy.md, so it gets no name inside a folder.
+export const COPY_FILE = /^(catalog\.json|README\.md|AGENTS\.md)$/;
 
 // A folder that is a link is not entered, and is then a file the plan does not name.
 const filesOf = (folder, at = '') => readdirSync(join(folder, at), { withFileTypes: true })
   .flatMap((e) => (e.isDirectory() ? filesOf(folder, `${at}${e.name}/`) : [`${at}${e.name}`]));
 
-export const plannedFiles = (folder) => {
+export const plannedFiles = (folder, names = HOST_FILE) => {
   const { documents } = JSON.parse(readFileSync(join(folder, PLAN_FILE), 'utf8'));
   if (!Array.isArray(documents)) throw new Error('the plan has no list of documents');
-  const names = new Set();
+  const seen = new Set();
   const found = filesOf(folder);
   for (const { path, bytes, sha256, replaces } of documents) {
-    if (typeof path !== 'string' || !HOST_FILE.test(path)) throw new Error(`${path} is not a name a catalog host may write`);
-    if (names.has(path)) throw new Error(`${path} is in the plan twice`);
-    names.add(path);
+    if (typeof path !== 'string' || !names.test(path)) throw new Error(`${path} is not a name ${names === COPY_FILE ? 'of the copy of the network Catalog' : 'a catalog host may write'}`);
+    if (seen.has(path)) throw new Error(`${path} is in the plan twice`);
+    seen.add(path);
     if (replaces !== null && !(typeof replaces === 'string' && /^"[0-9a-f]{32}(-[0-9]{1,5})?"$/.test(replaces))) throw new Error(`${path} has no usable ETag`);
     if (!found.includes(path)) throw new Error(`${path} is in the plan and not in the folder`);
     const file = join(folder, path);
@@ -39,15 +42,15 @@ export const plannedFiles = (folder) => {
     if (!stat.isFile() || stat.size > MAX_BYTES || stat.size !== bytes) throw new Error(`${path} is not a file of the planned size`);
     if (createHash('sha256').update(readFileSync(file)).digest('hex') !== sha256) throw new Error(`${path} is not the file of the plan`);
   }
-  const extra = found.find((path) => path !== PLAN_FILE && !names.has(path));
+  const extra = found.find((path) => path !== PLAN_FILE && !seen.has(path));
   if (extra) throw new Error(`${extra} is not in the plan`);
   return documents;
 };
 
-export const upload = (folder, store, aws = (args) => execFileSync('aws', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })) => {
+export const upload = (folder, store, aws = (args) => execFileSync('aws', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }), names = HOST_FILE) => {
   const { bucket, prefix, endpoint, region } = addressOf(store, { upload: true });
   if (!endpoint || (!endpoint.startsWith('https://') && !mayUseHttp(new URL(endpoint).hostname))) throw new Error('the store is not an https address');
-  const documents = plannedFiles(folder);
+  const documents = plannedFiles(folder, names);
   for (const { path, replaces } of documents) {
     try {
       aws(['s3api', 'put-object', '--endpoint-url', endpoint, '--region', region ?? 'us-east-1', '--bucket', bucket,
@@ -64,13 +67,13 @@ export const upload = (folder, store, aws = (args) => execFileSync('aws', args, 
 
 // With links resolved, or a start through one would do nothing and still end well.
 if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const [folder, store, ...rest] = process.argv.slice(2);
-  if (!folder || !store || rest.length > 0) {
-    complain('usage: node scripts/store-upload.mjs <folder> <https://host/bucket/prefix>');
+  const [folder, store, copy, ...rest] = process.argv.slice(2);
+  if (!folder || !store || (copy !== undefined && copy !== '--network-copy') || rest.length > 0) {
+    complain('usage: node scripts/store-upload.mjs <folder> <https://host/bucket/prefix> [--network-copy]');
     process.exit(2);
   }
   try {
-    say(`${upload(resolve(folder), store)} files uploaded`);
+    say(`${upload(resolve(folder), store, undefined, copy ? COPY_FILE : HOST_FILE)} files uploaded`);
   } catch (e) {
     complain(`failed, ${e.message}`);
     process.exitCode = 1;

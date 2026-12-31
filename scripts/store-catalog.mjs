@@ -29,7 +29,7 @@ const usage = `usage: npm run store-catalog -- <store> [--host <host.json>] [--o
   [--endpoint <url>] [--region <name>] [--join] [--drop <uuid>] [--minutes <number>]
   <store> is a folder, s3://bucket/prefix or https://host/bucket/prefix, the folder above the thing= folders`;
 
-class UsageError extends Error {}
+export class UsageError extends Error {}
 
 // The S3 client and the clients of the AWS chain that trade or fetch a credential, each with one of its commands.
 const sdkOf = (checkout) => {
@@ -236,6 +236,18 @@ const prepareOut = (out, address) => {
   mkdirSync(out, { recursive: true });
 };
 
+// Writes a plan into the output folder, the documents and the file that store-upload.mjs reads. Gives what that file names.
+export const savePlan = async (spec, out, address, writes) => {
+  prepareOut(out, address);
+  await spec.applyPlan(spec.localStore(out), writes);
+  const documents = writes.map(({ path, body, etag }) => ({
+    path, bytes: body.length, sha256: createHash('sha256').update(body).digest('hex'), content_type: contentTypeOf(path), replaces: etag ?? null,
+  }));
+  // Created new, so it never goes through a symlink, and a second run in the same folder stops here.
+  writeFileSync(join(out, PLAN_FILE), `${JSON.stringify({ documents }, null, 2)}\n`, { flag: 'wx' });
+  return documents;
+};
+
 const optionsOf = (args) => {
   let parsed;
   try {
@@ -295,13 +307,7 @@ const run = async (options) => {
     throw new Error('nothing was written, a document does not follow the profile');
   }
 
-  prepareOut(out, address);
-  await spec.applyPlan(spec.localStore(out), writes);
-  const documents = writes.map(({ path, body, etag }) => ({
-    path, bytes: body.length, sha256: createHash('sha256').update(body).digest('hex'), content_type: contentTypeOf(path), replaces: etag ?? null,
-  }));
-  // Created new, so it never goes through a symlink, and a second run in the same folder stops here.
-  writeFileSync(join(out, PLAN_FILE), `${JSON.stringify({ documents }, null, 2)}\n`, { flag: 'wx' });
+  const documents = await savePlan(spec, out, address, writes);
   for (const { path, bytes, content_type: type } of documents) say(`${upload ? 'will upload' : 'would upload'} ${path}, ${bytes} bytes, ${type}`);
   if (upload) await spec.applyPlan(base, writes);
   say(`${linked} Things linked, ${writes.length} files ${upload ? 'uploaded' : 'to upload'}, ${unchanged} unchanged`);
