@@ -129,15 +129,16 @@ Rules that hold in every repo.
   A new name needs a pattern of its own in `files.ts`, and no name of `HOST_FILE` may match one.
 - A fault that is not the board's own is 503 there, never 401, 403 or 404, since a board stops on those. No key, token, UUID or fetched text goes into its log, and
   no secret or text of source.coop into an answer. `SETTINGS_CHECK` finds a wrong secret or setting before any other check.
-- `ObjectNotAccepted` with 400 is final, since a board passes over the file and does not offer it again by itself. The spec has it in "Refused files". `codeOf` in `files.ts` gives it for `MovingThing` and `DateInFuture`
-  of a data file only. A File Item, a Collection, a guide and a probe never get it, nor does a fault of a key, a license, an address, a limit or a transfer. Tests check it.
+- `ObjectNotAccepted` with 400 is final, since a board passes over the file and does not offer it again by itself. The spec has it in "Refused files". `passedOver` in `files.ts` names the faults, which are
+  the date, the mobility, the size and a damaged footer of a data file, and the size alone of a File Item. A Collection, a guide and a probe never get it, nor does a fault of a key, a license, an address,
+  the number of requests or a transfer. Tests check it.
 - A moving file goes in only when the owner said yes and its window starts at or after the time in `gateway/moving.json` of the same side. That time is the start of a quarter of an hour, so no
-  window is partly before it. A line that cannot be read is a 503 and never a refusal. That file holds UUIDs and times and
+  window is partly before it. A line that cannot be read is a 503 and never a refusal. A data file that does not say if the Thing moves is refused. That file holds UUIDs and times and
   never who asked or how. It is written by `scripts/host-thing.mjs --moving` only, a time is always later than each one before, and each Thing in it is in the list of keys of its side.
   `movingError` marks a hosted Thing that moves with no line. The notice in the form and in [docs/hosting.md](docs/hosting.md#a-sensor-that-moves) says the risks and never promises that a home is hidden.
 - The day of a file may be one day ahead and `updated` of a Collection two, since it is the end of the last file. `files.ts` and `plan-guard.mjs` have the same limits.
 - Source Cooperative hosts the files of the shared store. Walkthru.Earth runs that place and the upload service, gives the keys and does removals. Never write that Walkthru.Earth hosts files. Tests check it.
-- The sizes in `files.ts` are what a board can write, and a file above them stops the board, so follow the firmware. `MAX_FILES` and `MAX_STORED` in `plan-guard.mjs` are the limit of one Thing in a shared store.
+- The sizes in `files.ts` are what a board can write, and a data file above them is refused for good, so follow the firmware. `MAX_FILES` and `MAX_STORED` in `plan-guard.mjs` are the limit of one Thing in a shared store.
 - A file must never cost the other Things their session at source.coop. Only 401, 403 and a 400 with exactly the code `ExpiredToken` end it, and a forced sign in waits 10 seconds. Any other 400 is the fault of one file.
 - `readDevSettings` in `scripts/lib/hosting.mjs` is the one check that keeps the commands for development away from the Worker and the host of production. Each of them goes through it, nothing of production does, and
   the name in `gateway/package.json` is never the one of a Worker. Tests check it.

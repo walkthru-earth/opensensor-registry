@@ -5,14 +5,16 @@ const FILE = 'data_(?:[01][0-9]|2[0-3])(?:00|15|30|45)(?:_(?:0[2-9]|[1-9][0-9]))
 const PROBE = '[0-9a-f]{32}-[1-9][0-9]{0,9}\\.json';
 const KIB = 1024;
 
-// What a file says wrong about itself, as the code of the answer. The board shows it, so it is one of these words, and stops there.
-export type Fault = 'DateInFuture' | 'InvalidItem' | 'InvalidCollection' | 'LicenseNotAllowed' | 'MovingThing' | 'PublicEndpointWrong';
-// The code in place of these two for a data file, "Refused files" in PROFILE.md of stac-opensensor. A board that knows it goes on with its
-// next file and does not offer this one again by itself, so it is only for what stays refused. A board that does not know it stops, as at
-// any other 400. The Item of a refused data file is not sent, so an Item that is wrong in this way does not fit a file that was taken, and
-// a person has to look at that. A Collection keeps the code of its own too, so that no fault of a setting is passed over.
-const PASSED_OVER: Fault[] = ['DateInFuture', 'MovingThing'];
-export const codeOf = (fault: Fault, { data }: Kind) => (data && PASSED_OVER.includes(fault) ? 'ObjectNotAccepted' : fault);
+// What is wrong with a file, as the code of the answer. The board shows it, so it is one of these words, and stops there.
+export type Fault = 'DateInFuture' | 'EntityTooLarge' | 'InvalidCollection' | 'InvalidFile' | 'InvalidItem' | 'LicenseNotAllowed' | 'MovingThing' | 'PublicEndpointWrong';
+// The answer in place of that for a file that this place never takes, "Refused files" in PROFILE.md of stac-opensensor. A board that knows
+// it goes on with its next file and does not offer this one again by itself. A board that does not know it stops, as at any other 400.
+// passedOver of a Kind says for which faults. The Item of a refused data file is not sent, so an Item with a wrong date or mobility does not
+// fit a file that was taken, and a person has to look at that. A Collection has none, so that no fault of a setting is passed over.
+export const answerOf = (fault: Fault, { passedOver }: Kind) => {
+  if (passedOver?.includes(fault)) return { status: 400, code: 'ObjectNotAccepted' };
+  return { status: fault === 'EntityTooLarge' ? 413 : 400, code: fault };
+};
 // The Thing, where people read its files, the time, the start of the window in the name, and if the Thing may move at a time. Times are in ms.
 export type Place = { thing: string; platform: string; bucket: string; prefix: string; now: number; start?: number; mayMove: (time?: number) => boolean };
 
@@ -24,8 +26,7 @@ export type Kind = {
   // Written once. The board must send If-None-Match, so no key can replace a finished file.
   once: boolean;
   cache?: string;
-  // A data file. A board can go on without one of them.
-  data?: boolean;
+  passedOver?: Fault[];
   faultOf?: (body: Uint8Array, place: Place) => Fault | undefined;
 };
 
@@ -67,15 +68,29 @@ export const mayMoveBy = (moving: Moving, thing: string) => (time?: number) => {
   return time !== undefined && since !== undefined && time >= since;
 };
 
-// Each File Item and the Collection say if a Thing moves. The Parquet file goes first, and its footer holds the same word as plain text in
-// the JSON of the key "opensensor". So the text of the footer is searched, with no Parquet reader. A file with no footer
-// passes here, since one damaged file must not stop a board. Its File Item is still looked at.
+// The JSON that a board writes into the footer of each data file under the key "opensensor". It is searched by its bytes, with no Parquet
+// reader. In front of the key and of its value are the mark of a text and its length, 7 bits in a byte with the lowest first.
+const KEY = '\x18\x0aopensensor\x18';
+const footerOf = (body: Uint8Array): any => {
+  const text = new TextDecoder('latin1').decode(body);
+  if (body.length < 12 || !text.startsWith('PAR1') || !text.endsWith('PAR1')) return undefined;
+  const end = body.length - 8;
+  const start = end - new DataView(body.buffer, body.byteOffset).getUint32(end, true);
+  const at = start < 4 ? -1 : text.indexOf(KEY, start);
+  if (at < 0) return undefined;
+  let [from, length, unit] = [at + KEY.length, 0, 1];
+  for (; body[from] > 127; from += 1, unit *= 128) length += (body[from] - 128) * unit;
+  length += body[from] * unit;
+  // A length that is wrong gives a text that is no JSON.
+  return parse(body.subarray(from + 1, from + 1 + length));
+};
+
+// The Parquet file goes first, so it is the one that decides if a file of a moving Thing gets in. Each data file of a board says fixed or
+// moving. One that says neither, or has no footer that can be read, is damaged and could be from a trip, so it stays out.
 const parquetFault = (body: Uint8Array, { start, mayMove }: Place): Fault | undefined => {
-  if (body.length < 12) return undefined;
-  const length = new DataView(body.buffer, body.byteOffset).getUint32(body.length - 8, true);
-  if (length > body.length - 12) return undefined;
-  const footer = new TextDecoder('latin1').decode(body.subarray(body.length - 8 - length, body.length - 8));
-  return /"mobility"\s*:\s*"moving"/.test(footer) && !mayMove(start) ? 'MovingThing' : undefined;
+  const mobility = footerOf(body)?.thing?.mobility;
+  if (mobility === 'moving') return mayMove(start) ? undefined : 'MovingThing';
+  return mobility === 'fixed' ? undefined : 'InvalidFile';
 };
 
 const itemFault = (body: Uint8Array, { thing, start, mayMove }: Place): Fault | undefined => {
@@ -108,8 +123,8 @@ const collectionFault = (body: Uint8Array, { thing, platform, bucket, prefix, no
 // The root and the year and month folders have a catalog.json, a README.md and an AGENTS.md of the catalog host. No pattern
 // here takes one of those.
 const KINDS: Kind[] = [
-  { pattern: `thing=<id>/${DAY}/${FILE}\\.parquet`, bytes: 256 * KIB, type: 'application/vnd.apache.parquet', once: true, data: true, faultOf: parquetFault },
-  { pattern: `thing=<id>/${DAY}/${FILE}\\.json`, bytes: 40 * KIB, type: 'application/geo+json', once: true, faultOf: itemFault },
+  { pattern: `thing=<id>/${DAY}/${FILE}\\.parquet`, bytes: 256 * KIB, type: 'application/vnd.apache.parquet', once: true, passedOver: ['DateInFuture', 'EntityTooLarge', 'InvalidFile', 'MovingThing'], faultOf: parquetFault },
+  { pattern: `thing=<id>/${DAY}/${FILE}\\.json`, bytes: 40 * KIB, type: 'application/geo+json', once: true, passedOver: ['EntityTooLarge'], faultOf: itemFault },
   { pattern: 'thing=<id>/collection\\.json', bytes: 96 * KIB, type: 'application/json', once: false, cache: 'no-cache', faultOf: collectionFault },
   { pattern: 'thing=<id>/(?:README|AGENTS)\\.md', bytes: 24 * KIB, type: 'text/markdown; charset=utf-8', once: false, cache: 'no-cache' },
   { pattern: `_probe/thing=<id>/create/${PROBE}`, bytes: 256, type: 'application/json', once: true },
