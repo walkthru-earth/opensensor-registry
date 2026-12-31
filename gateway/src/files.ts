@@ -7,13 +7,14 @@ const KIB = 1024;
 
 // What a file says wrong about itself, as the code of the answer. The board shows it, so it is one of these words, and stops there.
 export type Fault = 'DateInFuture' | 'InvalidItem' | 'InvalidCollection' | 'LicenseNotAllowed' | 'MovingThing' | 'PublicEndpointWrong';
-// The code in place of these two for a data file or its File Item, "Refused files" in PROFILE.md of stac-opensensor. A board that knows it
-// goes on with its next file and never offers this one again, so it is only for what stays refused. A board that does not know it stops, as
-// at any other 400. A Collection keeps the code of its own, so that no fault of a setting is passed over.
+// The code in place of these two for a data file, "Refused files" in PROFILE.md of stac-opensensor. A board that knows it goes on with its
+// next file and does not offer this one again by itself, so it is only for what stays refused. A board that does not know it stops, as at
+// any other 400. The Item of a refused data file is not sent, so an Item that is wrong in this way does not fit a file that was taken, and
+// a person has to look at that. A Collection keeps the code of its own too, so that no fault of a setting is passed over.
 const PASSED_OVER: Fault[] = ['DateInFuture', 'MovingThing'];
 export const codeOf = (fault: Fault, { data }: Kind) => (data && PASSED_OVER.includes(fault) ? 'ObjectNotAccepted' : fault);
-// The Thing, where people read its files, the time, the start of the window in the name, and since when the Thing may move. Times are in ms.
-export type Place = { thing: string; platform: string; bucket: string; prefix: string; now: number; start?: number; since: number };
+// The Thing, where people read its files, the time, the start of the window in the name, and if the Thing may move at a time. Times are in ms.
+export type Place = { thing: string; platform: string; bucket: string; prefix: string; now: number; start?: number; mayMove: (time?: number) => boolean };
 
 export type Kind = {
   pattern: string;
@@ -23,7 +24,7 @@ export type Kind = {
   // Written once. The board must send If-None-Match, so no key can replace a finished file.
   once: boolean;
   cache?: string;
-  // A data file or its File Item. A board can go on without one of them.
+  // A data file. A board can go on without one of them.
   data?: boolean;
   faultOf?: (body: Uint8Array, place: Place) => Fault | undefined;
 };
@@ -41,7 +42,7 @@ export const startOf = (name: string) => {
 };
 
 // One day ahead is the most for the day in a file name. So a file is refused only when it is a whole day ahead or more, and never for a
-// clock that is some minutes off, also around midnight. That matters, since a board never offers a refused file again. All Things share
+// clock that is some minutes off, also around midnight. That matters, since a board does not offer a refused file again by itself. All Things share
 // the root Catalog, and it takes the latest date. A Collection has the end of its last file as its time, so it may be one day further, or
 // the last file goes in and its Collection never does.
 const DAY_MS = 24 * 60 * 60_000;
@@ -51,40 +52,47 @@ export const isAhead = (name: string, now: number) => {
 };
 
 // The files of a moving Thing show where a person was. So they need the yes of its owner, which is one line in moving.json with the time
-// it was given, docs/hosting.md. Only a window that starts at that time or later goes in. Any doubt is a no, since a file cannot be taken back.
+// from which it counts, docs/hosting.md. That is the start of a quarter of an hour, as for each window, so no file is partly before it.
 export type Moving = Record<string, string>;
+export const QUARTER_MS = 15 * 60_000;
+// undefined when there is no yes. A line that is not a right time is a fault of ours. It throws, which is a 503 and never a refusal for good.
 export const movingSince = (moving: Moving, thing: string) => {
-  const time = Object.hasOwn(moving, thing) ? String(moving[thing]) : '';
-  return /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/.test(time) ? Date.parse(time) : Number.NaN;
+  if (!Object.hasOwn(moving, thing)) return undefined;
+  const since = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:00Z$/.test(moving[thing]) ? Date.parse(moving[thing]) : Number.NaN;
+  if (since % QUARTER_MS !== 0) throw new Error('moving.json has a line that is no quarter of an hour');
+  return since;
 };
-const mayMove = (time: number | undefined, since: number) => time !== undefined && time >= since;
+export const mayMoveBy = (moving: Moving, thing: string) => (time?: number) => {
+  const since = movingSince(moving, thing);
+  return time !== undefined && since !== undefined && time >= since;
+};
 
 // Each File Item and the Collection say if a Thing moves. The Parquet file goes first, and its footer holds the same word as plain text in
 // the JSON of the key "opensensor". So the text of the footer is searched, with no Parquet reader. A file with no footer
 // passes here, since one damaged file must not stop a board. Its File Item is still looked at.
-const parquetFault = (body: Uint8Array, { start, since }: Place): Fault | undefined => {
+const parquetFault = (body: Uint8Array, { start, mayMove }: Place): Fault | undefined => {
   if (body.length < 12) return undefined;
   const length = new DataView(body.buffer, body.byteOffset).getUint32(body.length - 8, true);
   if (length > body.length - 12) return undefined;
   const footer = new TextDecoder('latin1').decode(body.subarray(body.length - 8 - length, body.length - 8));
-  return /"mobility"\s*:\s*"moving"/.test(footer) && !mayMove(start, since) ? 'MovingThing' : undefined;
+  return /"mobility"\s*:\s*"moving"/.test(footer) && !mayMove(start) ? 'MovingThing' : undefined;
 };
 
-const itemFault = (body: Uint8Array, { thing, start, since }: Place): Fault | undefined => {
+const itemFault = (body: Uint8Array, { thing, start, mayMove }: Place): Fault | undefined => {
   const item = parse(body);
   if (item?.type !== 'Feature' || item.collection !== thing) return 'InvalidItem';
   const mobility = item.properties?.['opensensor:mobility'];
-  if (mobility === 'moving') return mayMove(start, since) ? undefined : 'MovingThing';
+  if (mobility === 'moving') return mayMove(start) ? undefined : 'MovingThing';
   return mobility === 'fixed' ? undefined : 'InvalidItem';
 };
 
-const collectionFault = (body: Uint8Array, { thing, platform, bucket, prefix, now, since }: Place): Fault | undefined => {
+const collectionFault = (body: Uint8Array, { thing, platform, bucket, prefix, now, mayMove }: Place): Fault | undefined => {
   const collection = parse(body);
   if (collection?.type !== 'Collection' || collection.id !== thing) return 'InvalidCollection';
   if (collection.license !== 'CC-BY-4.0') return 'LicenseNotAllowed';
   const mobility = collection['opensensor:mobility'];
   // The time of its last file is not compared. A board can say moving before its first file of a trip, and a refusal here would stop it.
-  if (mobility === 'moving' && !mayMove(now, since)) return 'MovingThing';
+  if (mobility === 'moving' && !mayMove(now)) return 'MovingThing';
   if (mobility !== 'fixed' && mobility !== 'moving') return 'InvalidCollection';
   const updated = typeof collection.updated === 'string' ? Date.parse(collection.updated) : Number.NaN;
   if (Number.isNaN(updated)) return 'InvalidCollection';
@@ -101,7 +109,7 @@ const collectionFault = (body: Uint8Array, { thing, platform, bucket, prefix, no
 // here takes one of those.
 const KINDS: Kind[] = [
   { pattern: `thing=<id>/${DAY}/${FILE}\\.parquet`, bytes: 256 * KIB, type: 'application/vnd.apache.parquet', once: true, data: true, faultOf: parquetFault },
-  { pattern: `thing=<id>/${DAY}/${FILE}\\.json`, bytes: 40 * KIB, type: 'application/geo+json', once: true, data: true, faultOf: itemFault },
+  { pattern: `thing=<id>/${DAY}/${FILE}\\.json`, bytes: 40 * KIB, type: 'application/geo+json', once: true, faultOf: itemFault },
   { pattern: 'thing=<id>/collection\\.json', bytes: 96 * KIB, type: 'application/json', once: false, cache: 'no-cache', faultOf: collectionFault },
   { pattern: 'thing=<id>/(?:README|AGENTS)\\.md', bytes: 24 * KIB, type: 'text/markdown; charset=utf-8', once: false, cache: 'no-cache' },
   { pattern: `_probe/thing=<id>/create/${PROBE}`, bytes: 256, type: 'application/json', once: true },

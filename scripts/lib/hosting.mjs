@@ -5,7 +5,7 @@
 import { execFileSync } from 'node:child_process';
 import { lstatSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, relative, sep } from 'node:path';
-import { movingSince } from '../../gateway/src/files.ts';
+import { QUARTER_MS, movingSince } from '../../gateway/src/files.ts';
 import { UUID, checkOf, versionOf } from '../../gateway/src/keys.ts';
 import { PLACES } from './places.mjs';
 import { ROOT } from './spec.mjs';
@@ -30,13 +30,17 @@ const readList = (file, isRight, what) => {
 };
 export const readHosted = (file = HOSTED_FILE) => readList(file, versionOf, 'a version');
 
-// The time in the form of moving.json, in whole seconds of UTC.
 export const timeText = (ms) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, 'Z');
-// The Worker reads the time with the same function. One in the future is a mistake, and no earlier one could follow it, see endedVersions.
+// The time in the form of moving.json. A yes counts from the next quarter of an hour, where the window of a file starts too. So no file
+// from before it goes in, and each file from then on does.
+export const nextQuarter = (now) => timeText(Math.ceil(now / QUARTER_MS) * QUARTER_MS);
+// The Worker reads the time with the same function. One that is further in the future is a mistake, and no earlier one could follow it, see
+// endedVersions.
 export const readMoving = (file = MOVING_FILE, now = Date.now()) => readList(file, (moving, id) => {
-  const since = movingSince(moving, id);
-  return since <= now && timeText(since) === moving[id];
-}, 'the time of a yes, which is not in the future');
+  let since;
+  try { since = movingSince(moving, id); } catch { return false; }
+  return since <= now + QUARTER_MS && timeText(since) === moving[id];
+}, 'the time of a yes, a quarter of an hour that is not in the future');
 
 // Both lists of one side. A yes on one side never counts on the other.
 export const listsOf = (side = 'production') => (side === 'development'

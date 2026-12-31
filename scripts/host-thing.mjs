@@ -3,7 +3,7 @@
 // own computer.
 //   node scripts/host-thing.mjs <thing-uuid> --master <file> [--key-file <file>] [--new-key] [--known]
 //   node scripts/host-thing.mjs --check --master <file>     prints SETTINGS_CHECK for wrangler.toml, once in the setup
-//   node scripts/host-thing.mjs <thing-uuid> --moving       writes down that its owner may publish where it goes, from now on
+//   node scripts/host-thing.mjs <thing-uuid> --moving       writes down that its owner may publish where it goes
 // With --dev each of them is about the gateway of development, its lists with -dev in the name and places.json, docs/environments.md.
 // It adds the Thing to gateway/hosted.json and writes the upload key of its board into a new file that only you can read. The key
 // works once that change is on main and the Worker is deployed. Neither the key nor the master secret is ever shown.
@@ -13,7 +13,7 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { checkOf, secretOf } from '../gateway/src/keys.ts';
-import { HOSTED_DEV_FILE, HOSTED_FILE, MOVING_DEV_FILE, MOVING_FILE, UUID, boardSettings, checkKeyFile, checkMaster, folderOf, nextVersion, readDevSettings, readHosted, readMaster, readMoving, readSettings, timeText, writeHosted } from './lib/hosting.mjs';
+import { HOSTED_DEV_FILE, HOSTED_FILE, MOVING_DEV_FILE, MOVING_FILE, UUID, boardSettings, checkKeyFile, checkMaster, folderOf, nextQuarter, nextVersion, readDevSettings, readHosted, readMaster, readMoving, readSettings, writeHosted } from './lib/hosting.mjs';
 import { ROOT } from './lib/spec.mjs';
 import { complain, say } from './lib/text.mjs';
 
@@ -66,13 +66,13 @@ export const hostThing = async (id, { master, keyFile, newKey = false, known = f
   return { version, settings };
 };
 
-// The yes of an owner whose Thing moves. It counts from now on, never for older files, and it needs no key.
+// The yes of an owner whose Thing moves. It counts from the next quarter of an hour, never for older files, and it needs no key.
 export const allowMoving = (id, { dev = false } = {}, { hosted = dev ? HOSTED_DEV_FILE : HOSTED_FILE, file = dev ? MOVING_DEV_FILE : MOVING_FILE, now = Date.now() } = {}) => {
   if (!UUID.test(id ?? '')) throw new Error('give the UUID of the Thing in lower case');
   if (!Object.hasOwn(readHosted(hosted), id)) throw new Error(`this Thing is not in the list of ${dev ? 'development' : 'production'}. Give it a key first`);
   const moving = readMoving(file, now);
   if (Object.hasOwn(moving, id)) throw new Error(`this Thing has a yes already, since ${moving[id]}`);
-  const since = timeText(now);
+  const since = nextQuarter(now);
   writeHosted({ ...moving, [id]: since }, file);
   return since;
 };
@@ -97,7 +97,7 @@ if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.me
     if (moving) {
       say(`This Thing may publish files from ${allowMoving(id, { dev })} on, also when it moves.`);
       say(dev ? 'Next commit gateway/moving-dev.json and run npm run deploy:dev in gateway/.' : 'Next open a pull request with gateway/moving.json, merge it and deploy the Worker.');
-      say('Only then tell the owner to set the sensor to Moving. A moving file that arrives before the deploy is refused for good.');
+      say('Tell the owner to set the sensor to Moving when the deploy is done and that time is 15 minutes past, not before. A moving file that comes too early is refused for good.');
       process.exit();
     }
     if (values.check) {

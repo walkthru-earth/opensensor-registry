@@ -10,7 +10,7 @@ import { kindOf, movingSince } from '../gateway/src/files.ts';
 import { checkOf, secretOf } from '../gateway/src/keys.ts';
 import { allowMoving, checkLine, hostThing as realHostThing } from '../scripts/host-thing.mjs';
 import { parseEntry } from '../scripts/lib/entry.mjs';
-import { HOSTED_DEV_FILE, boardSettings, checkKeyFile, endedVersions, folderOf, MOVING_DEV_FILE, listsOf, movingError, nextVersion, onBothSides, readDevSettings, readHosted, readMaster, readMoving, readSettings, strangersOf, textOf } from '../scripts/lib/hosting.mjs';
+import { HOSTED_DEV_FILE, boardSettings, checkKeyFile, endedVersions, folderOf, MOVING_DEV_FILE, listsOf, movingError, nextQuarter, nextVersion, onBothSides, readDevSettings, readHosted, readMaster, readMoving, readSettings, strangersOf, textOf } from '../scripts/lib/hosting.mjs';
 import { MAX_FILES, MAX_STORED } from '../scripts/lib/plan-guard.mjs';
 import { ROOT, checkout } from '../scripts/lib/spec.mjs';
 import { addressOf } from '../scripts/store-catalog.mjs';
@@ -168,7 +168,9 @@ test('the command shows neither the key nor the master secret', () => {
   const yes = (...args) => spawnSync(process.execPath, [join(copy, 'scripts/host-thing.mjs'), A, '--moving', ...args], { encoding: 'utf8' });
   for (const args of [['--master', options.master], ['--known'], ['--check'], ['--new-key']]) assert.match(yes(...args).stderr, /usage/, args.join(' '));
   assert.match(yes('--dev').stderr, /not in the list of development/);
-  assert.equal(yes().status, 0);
+  const given = yes();
+  assert.equal(given.status, 0, given.stderr);
+  assert.match(given.stdout, /when the deploy is done and that time is 15 minutes past, not before/);
   assert.deepEqual([Object.keys(readMoving(join(copy, 'gateway/moving.json'))), readMoving(join(copy, 'gateway/moving-dev.json'))], [[A], readMoving(MOVING_DEV_FILE)]);
 });
 
@@ -253,9 +255,9 @@ const listAt = (list) => {
   return file;
 };
 
-test('a yes is written with the present time, for a hosted Thing only, and never twice', () => {
+test('a yes counts from the next quarter of an hour, for a hosted Thing only, and is never given twice', () => {
   const [hosted, file] = [listAt({ [A]: 1 }), listAt({})];
-  const now = Date.parse(YES) + 789;
+  const now = Date.parse(YES) - 789;
   assert.throws(() => allowMoving(B, {}, { hosted, file, now }), /not in the list of production/);
   assert.throws(() => allowMoving(B, { dev: true }, { hosted, file, now }), /not in the list of development/);
   for (const id of [undefined, 'x', A.toUpperCase()]) assert.throws(() => allowMoving(id, {}, { hosted, file, now }), /UUID/);
@@ -264,13 +266,17 @@ test('a yes is written with the present time, for a hosted Thing only, and never
   assert.throws(() => allowMoving(A, {}, { hosted, file, now: now + 1000 }), /has a yes already/);
   assert.deepEqual(readMoving(file, now), { [A]: YES });
   assert.equal(movingSince(readMoving(file, now), A), Date.parse(YES));
+  // So no window is partly before a yes. One that starts then is all after it.
+  for (const [at, since] of [['09:00:00.000', '09:00:00'], ['09:00:00.001', '09:15:00'], ['09:14:59.999', '09:15:00'], ['23:45:01.000', '24:00:00']]) {
+    assert.equal(nextQuarter(Date.parse(`2027-01-10T${at}Z`)), `${since === '24:00:00' ? '2027-01-11T00:00:00' : `2027-01-10T${since}`}Z`);
+  }
 });
 
 test('a list of a yes that the Worker would not read as it stands is refused', () => {
   const now = Date.parse(YES);
-  for (const list of [{ [A]: 1 }, { [A]: '' }, { [A]: '2027-01-10' }, { [A]: '2027-01-10T09:00:00.000Z' }, { [A]: '2027-01-10T09:00:00+00:00' }, { [A]: '2027-02-30T09:00:00Z' }, { [A]: '2026-13-01T09:00:00Z' }, { [A]: null }, { x: YES },
+  for (const list of [{ [A]: 1 }, { [A]: '' }, { [A]: '2027-01-10' }, { [A]: '2027-01-10T09:00:00.000Z' }, { [A]: '2027-01-10T09:00:00+00:00' }, { [A]: '2027-01-10T08:59:00Z' }, { [A]: '2027-01-10T08:45:01Z' }, { [A]: '2026-02-30T09:00:00Z' }, { [A]: '2026-13-01T09:00:00Z' }, { [A]: null }, { x: YES },
     // A time in the future would let nothing in, and a right one could not follow it.
-    { [A]: '2027-01-10T09:00:01Z' }]) assert.throws(() => readMoving(listAt(list), now), /no UUID with the time of a yes/, JSON.stringify(list));
+    { [A]: '2027-01-10T09:30:00Z' }]) assert.throws(() => readMoving(listAt(list), now), /no UUID with the time of a yes/, JSON.stringify(list));
   for (const side of ['production', 'development']) assert.deepEqual(strangersOf(listsOf(side)), []);
   assert.deepEqual(strangersOf({ hosted: { [A]: 1 }, moving: { [A]: YES, [B]: YES } }), [B]);
 });

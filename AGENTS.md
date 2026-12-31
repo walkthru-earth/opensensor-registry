@@ -129,9 +129,10 @@ Rules that hold in every repo.
   A new name needs a pattern of its own in `files.ts`, and no name of `HOST_FILE` may match one.
 - A fault that is not the board's own is 503 there, never 401, 403 or 404, since a board stops on those. No key, token, UUID or fetched text goes into its log, and
   no secret or text of source.coop into an answer. `SETTINGS_CHECK` finds a wrong secret or setting before any other check.
-- `ObjectNotAccepted` with 400 is final, since a board passes over the file and never offers it again. The spec has it in "Refused files". `codeOf` in `files.ts` gives it for `MovingThing` and `DateInFuture`
-  of a data file or its File Item only. A Collection, a guide and a probe never get it, nor does a fault of a key, a license, an address, a limit or a transfer. Tests check it.
-- A moving file goes in only when the owner said yes and its window starts at or after the time in `gateway/moving.json` of the same side. Any doubt is a no. That file holds UUIDs and times and
+- `ObjectNotAccepted` with 400 is final, since a board passes over the file and does not offer it again by itself. The spec has it in "Refused files". `codeOf` in `files.ts` gives it for `MovingThing` and `DateInFuture`
+  of a data file only. A File Item, a Collection, a guide and a probe never get it, nor does a fault of a key, a license, an address, a limit or a transfer. Tests check it.
+- A moving file goes in only when the owner said yes and its window starts at or after the time in `gateway/moving.json` of the same side. That time is the start of a quarter of an hour, so no
+  window is partly before it. A line that cannot be read is a 503 and never a refusal. That file holds UUIDs and times and
   never who asked or how. It is written by `scripts/host-thing.mjs --moving` only, a time is always later than each one before, and each Thing in it is in the list of keys of its side.
   `movingError` marks a hosted Thing that moves with no line. The notice in the form and in [docs/hosting.md](docs/hosting.md#a-sensor-that-moves) says the risks and never promises that a home is hidden.
 - The day of a file may be one day ahead and `updated` of a Collection two, since it is the end of the last file. `files.ts` and `plan-guard.mjs` have the same limits.
