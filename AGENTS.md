@@ -13,6 +13,7 @@ builds a network Catalog. Read [README.md](README.md) first.
 | `scripts/validate.mjs`, `scripts/build.mjs` | The two commands |
 | `scripts/lib/` | `entry` reads files, `fetch` reads URLs, `collection` checks a Thing, `document` has the checks that run in a thread with a time limit, `facts` takes the shown values out of it, `network` makes the output with one page for each language, `languages` reads and checks the language files, `store` runs the validator and has the table of what its rules do here, `spec` loads the pins, `text` escapes, `history` carries the last index over, `ownership` says who may change an entry, `admin` checks the copy of the form, `plan-guard` and its thread `plan-check` keep one Thing from stopping the store plan |
 | `scripts/store-catalog.mjs`, `scripts/store-upload.mjs` | Plan and upload the root, year and month Catalogs of one store, [docs/store-catalogs.md](docs/store-catalogs.md) |
+| `scripts/network-copy.mjs`, `store-root/` | Plans the copy of the network Catalog at the root of the shared store, and the texts of its two guides, [docs/network-copy.md](docs/network-copy.md) |
 | `admin/` | The Sveltia CMS form, [docs/cms.md](docs/cms.md). The `guest` files are the form without an account |
 | `brand/` | The logo, icons and fonts of the pages and the form, [docs/brand.md](docs/brand.md). `intake/public/` has copies, so change both |
 | `intake/public/lang/` | The texts of the network page and the page for guests, one file for each language, read by `scripts/lib/languages.mjs`, [docs/languages.md](docs/languages.md) |
@@ -129,6 +130,9 @@ Rules that hold in every repo.
   with the past. The text a key is made from never changes. `HOSTNAME` in its `wrangler.toml` never changes, since boards
   would send all files again. `UPSTREAM`, `BUCKET` and `PREFIX` are the store in `CATALOG_STORE_URL`.
 - A master secret or a key of a board never lies in a repository folder and is never printed.
+- The root of the shared store holds a copy of the network Catalog. It comes from the output of `build.mjs` and never from a second build, and
+  `canonical` names the one of the registry. Only `catalog.json`, `README.md` and `AGENTS.md` are written there, and never `_archive/`. An empty
+  build, a lost history or a file of somebody else stops the plan of the copy, not the run. Its texts have whole addresses only.
 - In a shared store one owner must not hold up the others. What a Collection or a folder can do to the whole plan of `store-catalog.mjs` belongs in `plan-guard.mjs`,
   with a test.
 - An entry with `guest: true` has no contact. The bot or a maintainer adds it, and only a maintainer changes or removes it.

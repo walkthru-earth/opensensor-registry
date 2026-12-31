@@ -1,7 +1,8 @@
 # The one scheduled workflow. Once a day, and when a pull request that changes
 # things/ is merged, it checks every entry, builds the network site and
 # publishes it, and writes the Catalogs of the shared place at Source
-# Cooperative that Walkthru.Earth runs.
+# Cooperative that Walkthru.Earth runs. The root of that place gets a copy of
+# the network Catalog from the same build, see docs/network-copy.md.
 #
 #   build   reads the documents of all stores. It holds no secret, cannot sign
 #           in anywhere, and hands files to the other two jobs
@@ -21,6 +22,9 @@
 #                      of the form then links to it, see docs/cms.md
 #   CATALOG_STORE_URL  https://data.source.coop/<account>/<product>/<prefix>
 #   CATALOG_ROLE_ARN   arn:aws:iam::<account>--<name>:role/FullAccess
+#   NETWORK_COPY_URL   https://data.source.coop/<account>/<product>, the root
+#                      that gets the copy of the network Catalog. It needs the
+#                      site and the two variables above
 name: Daily
 
 on:
@@ -59,6 +63,8 @@ jobs:
       store: ${{ steps.parts.outputs.store }}
       plan: ${{ steps.plan.outcome }}
       planned: ${{ steps.planned.outcome }}
+      copy: ${{ steps.parts.outputs.copy }}
+      copied: ${{ steps.copied.outcome }}
     steps:
       - name: See which parts are set up
         id: parts
@@ -67,6 +73,7 @@ jobs:
           SITE_URL: ${{ vars.SITE_URL }}
           STORE_URL: ${{ vars.CATALOG_STORE_URL }}
           ROLE_ARN: ${{ vars.CATALOG_ROLE_ARN }}
+          COPY_URL: ${{ vars.NETWORK_COPY_URL }}
         run: |
           site=true
           if [[ -z "${SITE_URL}" ]]; then
@@ -86,8 +93,16 @@ jobs:
             store=false
             echo "::notice title=Store not written::CATALOG_STORE_URL and CATALOG_ROLE_ARN are not both set, see docs/store-catalogs.md"
           fi
-          echo "site=${site}" >> "${GITHUB_OUTPUT}"
-          echo "store=${store}" >> "${GITHUB_OUTPUT}"
+          copy=true
+          if [[ -z "${COPY_URL}" || "${site}" != true || "${store}" != true ]]; then
+            copy=false
+            echo "::notice title=Network Catalog not copied::NETWORK_COPY_URL is not set, or the site or the store is not set up, see docs/network-copy.md"
+          fi
+          {
+            echo "site=${site}"
+            echo "store=${store}"
+            echo "copy=${copy}"
+          } >> "${GITHUB_OUTPUT}"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -107,6 +122,26 @@ jobs:
       - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:
           path: _site
+
+      # The copy of the Catalog that was just built, with no sign in. When it
+      # cannot be planned, the root of the store stays as it is, the site is
+      # still published, and the store job fails.
+      - name: Plan the copy of the network Catalog
+        id: copy
+        if: steps.parts.outputs.copy == 'true'
+        continue-on-error: true
+        timeout-minutes: 5
+        env:
+          COPY_URL: ${{ vars.NETWORK_COPY_URL }}
+        run: node scripts/network-copy.mjs "${COPY_URL}"
+      - name: Hand the copy over
+        id: copied
+        if: steps.copy.outcome == 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: network-copy
+          path: artifacts/network-copy
+          retention-days: 1
 
       # A dry run. It reads the public store without a sign in. Exit 3 is a link
       # whose target is gone and 4 a Collection that is not valid. The rest of
@@ -149,16 +184,23 @@ jobs:
           name: store-plan
           # Not into the checkout, so no file of it can take the place of a script.
           path: ${{ runner.temp }}/store-plan
+      # The Catalogs of the store and the copy do not wait for each other.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        id: copy
+        if: ${{ !cancelled() && needs.build.outputs.copied == 'success' }}
+        with:
+          name: network-copy
+          path: ${{ runner.temp }}/network-copy
       - name: Sign in to Source Cooperative
         id: login
-        if: needs.build.outputs.planned == 'success'
+        if: ${{ !cancelled() && (needs.build.outputs.planned == 'success' || needs.build.outputs.copied == 'success') }}
         uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
         with:
           role-to-assume: ${{ vars.CATALOG_ROLE_ARN }}
           audience: https://data.source.coop
           sts-endpoint: https://data.source.coop/.sts
           aws-region: us-west-2
-          # Only the next step gets the credentials.
+          # Only the two steps that upload get the credentials.
           output-env-credentials: false
           output-credentials: true
       - name: Upload the planned files
@@ -171,8 +213,23 @@ jobs:
           AWS_REQUEST_CHECKSUM_CALCULATION: when_required
           AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
         run: node scripts/store-upload.mjs "${RUNNER_TEMP}/store-plan" "${STORE_URL}"
+      - name: Upload the copy of the network Catalog
+        if: ${{ !cancelled() && steps.copy.outcome == 'success' && steps.login.outcome == 'success' }}
+        env:
+          COPY_URL: ${{ vars.NETWORK_COPY_URL }}
+          AWS_ACCESS_KEY_ID: ${{ steps.login.outputs.aws-access-key-id }}
+          AWS_SECRET_ACCESS_KEY: ${{ steps.login.outputs.aws-secret-access-key }}
+          AWS_SESSION_TOKEN: ${{ steps.login.outputs.aws-session-token }}
+          AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+          AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
+        run: node scripts/store-upload.mjs "${RUNNER_TEMP}/network-copy" "${COPY_URL}" --network-copy
+      - name: Report a copy that was not planned
+        if: ${{ !cancelled() && needs.build.outputs.copy == 'true' && needs.build.outputs.copied != 'success' }}
+        run: |
+          echo "The root of the store was left as it is, see the step Plan the copy of the network Catalog of the job Build."
+          exit 1
       - name: Report a plan that is not whole
-        if: needs.build.outputs.plan != 'success'
+        if: ${{ !cancelled() && needs.build.outputs.plan != 'success' }}
         run: |
           echo "The plan had a problem, see the step Plan the store Catalogs of the job Build."
           exit 1

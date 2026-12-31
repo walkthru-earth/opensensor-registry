@@ -6,6 +6,7 @@ import { partsOf } from './languages.mjs';
 import { escapeHtml } from './text.mjs';
 
 // Of the Catalog, which is in English only. The texts of the page are in the language files, docs/languages.md.
+export const NETWORK_ID = 'opensensor-network';
 const TITLE = 'OpenSensor.Space network';
 const DESCRIPTION = 'Things of different owners that share open sensor data. Each child is the Thing Collection in the '
   + 'object store of its owner, and this Catalog holds no data itself.';
@@ -65,7 +66,7 @@ export const buildCatalog = (index, spec, site) => {
   const updated = linked.map((t) => t.updated).filter(Boolean)
     .reduce((a, b) => (a && spec.canonical.microsOf(a) >= spec.canonical.microsOf(b) ? a : b), undefined);
   const catalog = spec.portolan.buildRootCatalog({
-    id: 'opensensor-network', title: TITLE, description: DESCRIPTION, updated, things: linked.map((t) => ({ collection: t })),
+    id: NETWORK_ID, title: TITLE, description: DESCRIPTION, updated, things: linked.map((t) => ({ collection: t })),
   });
   const urls = linked.map((t) => t.collection);
   const links = catalog.links.map((link) => (link.rel === 'child' ? { ...link, href: urls.shift() } : link));
@@ -73,10 +74,10 @@ export const buildCatalog = (index, spec, site) => {
   return { ...catalog, links: [...self, ...links] };
 };
 
-const childrenOf = (catalog) => catalog.links.filter((l) => l.rel === 'child');
+export const childrenOf = (catalog) => catalog.links.filter((l) => l.rel === 'child');
 
 // The escaping of the spec leaves &, so a title like &lt; would show as another character. CommonMark takes \& as a plain &.
-const inMarkdown = (text, escapeText) => escapeText(text).replace(/&(?=#?[a-z0-9]+;)/gi, '\\&');
+export const inMarkdown = (text, escapeText) => escapeText(text).replace(/&(?=#?[a-z0-9]+;)/gi, '\\&');
 
 export const renderReadme = (catalog, { escapeText }) => `# ${catalog.title}
 
