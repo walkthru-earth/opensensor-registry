@@ -68,10 +68,10 @@ only those. `admin/index.html` loads the fonts. The script is not changed.
   commit `1be98dcfe6c56f30dd062950e0d4026c4f0d9dc1`, unchanged. The text and the editor
   data of that file were left out.
 - **Source Cooperative.** `logotype-light.svg` and `logotype-dark.svg` of <https://docs.source.coop/img/>, unchanged, read on 2026-12-28.
-- **Quicksand.** Version 3.006 of the font, Fontsource 6.0.0, unchanged, from
-  `https://cdn.jsdelivr.net/fontsource/fonts/quicksand:vf@6.0.0/latin-wght-normal.woff2`.
+- **Quicksand.** Version 3.006 of the font, Fontsource 6.0.1, unchanged, from
+  `https://cdn.jsdelivr.net/fontsource/fonts/quicksand:vf@6.0.1/latin-wght-normal.woff2`.
   The licence is SIL OFL 1.1, from
-  `https://cdn.jsdelivr.net/npm/@fontsource-variable/quicksand@6.0.0/LICENSE`.
+  `https://cdn.jsdelivr.net/npm/@fontsource-variable/quicksand@6.0.1/LICENSE`.
 
 - **Cairo.** Fontsource 6.0.0, unchanged, `files/cairo-arabic-wght-normal.woff2` and `LICENSE`
   of the npm package `@fontsource-variable/cairo`. The archive is
