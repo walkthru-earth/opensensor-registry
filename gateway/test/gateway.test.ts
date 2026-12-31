@@ -1,7 +1,8 @@
 // The Worker with a board and a source.coop of the tests. Nothing here reads the network outside of this computer.
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { createServer } from 'node:http';
+import { join } from 'node:path';
 import { after, afterEach, test } from 'node:test';
 import { encoded, kindOf } from '../src/files.ts';
 import worker, { handle } from '../src/index.ts';
@@ -9,7 +10,7 @@ import { checkOf, masterOf, secretOf, versionOf } from '../src/keys.ts';
 import { OUTSIDE } from '../src/outside.ts';
 import { authorizationOf } from '../src/sigv4.ts';
 import { HOST_FILE } from '../../scripts/store-upload.mjs';
-import { loadScripts, loadSpec } from '../../scripts/lib/spec.mjs';
+import { checkout, loadScripts, loadSpec } from '../../scripts/lib/spec.mjs';
 import {
   COLLECTION, CREATE, FOLDER, HOST, ITEM, MASTER, NOW, OTHER, OVERWRITE, PARQUET, SOURCE_KEY, THING, VERSION, amzDate, boardPut, collection, item, parquet, sign,
   startSource, type Change,
@@ -30,9 +31,19 @@ console.error = (...args) => { log.push(args.join(' ')); };
 after(() => { console.error = error; });
 
 const codeOf = async (answer: Response) => [answer.status, /<Code>([^<]*)<\/Code>/.exec(await answer.text())?.[1]];
+// A data file of this many bytes.
+const padded = (bytes: number) => parquet('fixed', undefined, ' '.repeat(bytes - parquet('fixed', undefined, '').length));
 const refused = async (source: Awaited<ReturnType<typeof startSource>>, name: string, change: Change, status: number, code: string) => {
   assert.deepEqual(await codeOf(await source.send(name, change)), [status, code], JSON.stringify([name, change]).slice(0, 300));
 };
+// What a board that knows it passes over, with the words for a person.
+const passed = async (source: Awaited<ReturnType<typeof start>>, name: string, change: Change, words: RegExp) => {
+  const answer = await source.send(name, change);
+  const text = await answer.text();
+  assert.deepEqual([answer.status, /<Code>(.+)<\/Code>/.exec(text)?.[1]], [400, 'ObjectNotAccepted'], name);
+  assert.match(text, words);
+};
+const [MOVES, TOO_FAR, DAMAGED, TOO_LARGE] = [/<Message>This place has no yes for files of this Thing/, /<Message>The date is too far ahead/, /<Message>The data file is damaged/, /<Message>The file is too large/];
 
 // Pinned in tools/test_upload.cpp of opensensor-space-firmware at dc4aa399, test_requests and test_engine_static_keys. The
 // second one is the first PUT of the engine to a generic store with path style, a Parquet of 2500 bytes.
@@ -259,10 +270,15 @@ test('the body must be the one that was signed, whole and not too large', async 
   await refused(source, CREATE, { body: '{"a":1}', late: { 'content-length': '8' } }, 408, 'RequestTimeout');
   await refused(source, CREATE, { body: '' }, 400, 'InvalidRequest');
   const limits: [string, number][] = [[PARQUET, 256 * 1024], [ITEM, 40 * 1024], [COLLECTION, 96 * 1024], [`thing=${THING}/README.md`, 24 * 1024], [`thing=${THING}/AGENTS.md`, 24 * 1024], [CREATE, 256], [OVERWRITE, 256]];
-  for (const [name, bytes] of limits) await refused(source, name, { body: Buffer.alloc(bytes + 1, 0x20) }, 413, 'EntityTooLarge');
+  for (const [name, bytes] of limits) {
+    const change = { body: Buffer.alloc(bytes + 1, 0x20) };
+    // A data file or its Item never gets smaller, so a board goes on without it.
+    if ([PARQUET, ITEM].includes(name)) await passed(source, name, change, TOO_LARGE);
+    else await refused(source, name, change, 413, 'EntityTooLarge');
+  }
   assert.equal(source.got.length, 0);
   assert.equal((await source.send(`thing=${THING}/README.md`, { body: Buffer.alloc(24 * 1024, 0x20) })).status, 200);
-  assert.equal((await source.send(PARQUET, { body: Buffer.alloc(256 * 1024, 0x20) })).status, 200);
+  assert.equal((await source.send(PARQUET, { body: padded(256 * 1024) })).status, 200);
 });
 
 test('the largest file that a board can write goes in', async () => {
@@ -275,8 +291,8 @@ test('the largest file that a board can write goes in', async () => {
   // The board has 960 bytes for each column of a Collection, in steps of 8 columns.
   const sizes: [string, number][] = [[PARQUET, largest], [ITEM, most * 256 + 4096 + 11 * 68 + 6], [COLLECTION, 16 * 1024 + 960 * 56], [`thing=${THING}/README.md`, 24 * 1024]];
   for (const [name, bytes] of sizes) {
-    const text = name === ITEM ? JSON.stringify(item()) : name === COLLECTION ? JSON.stringify(collection(source.env.UPSTREAM)) : '';
-    assert.equal((await source.send(name, { body: Buffer.from(text.padEnd(bytes)) })).status, 200, `${name} ${bytes}`);
+    const text = name === PARQUET ? padded(bytes).toString('latin1') : name === ITEM ? JSON.stringify(item()) : name === COLLECTION ? JSON.stringify(collection(source.env.UPSTREAM)) : '';
+    assert.equal((await source.send(name, { body: Buffer.from(text.padEnd(bytes), 'latin1') })).status, 200, `${name} ${bytes}`);
   }
 });
 
@@ -298,32 +314,59 @@ test('a Collection must be of this Thing, with the license, in one place and at 
   assert.equal(source.got.length, 0);
 });
 
-// What a board that knows it passes over, with the words for a person.
-const passed = async (source: Awaited<ReturnType<typeof start>>, name: string, change: Change, words: RegExp) => {
-  const answer = await source.send(name, change);
-  const text = await answer.text();
-  assert.deepEqual([answer.status, /<Code>(.+)<\/Code>/.exec(text)?.[1]], [400, 'ObjectNotAccepted'], name);
-  assert.match(text, words);
-};
-const [MOVES, TOO_FAR] = [/<Message>This place has no yes for files of this Thing/, /<Message>The date is too far ahead/];
-
 test('no file of a Thing that moves goes in without a yes', async () => {
   const source = await start();
   await passed(source, PARQUET, { body: parquet('moving') }, MOVES);
-  await passed(source, PARQUET, { body: Buffer.from(parquet('moving').toString('latin1').replace('"mobility":"moving"', '"mobility" : "moving"').replace(/.\0\0\0PAR1$/s, (end) => `${String.fromCharCode(end.charCodeAt(0) + 2)}\0\0\0PAR1`), 'latin1') }, MOVES);
-  // A footer that fills the whole file.
-  const only = Buffer.from('"mobility":"moving"');
-  await passed(source, PARQUET, { body: Buffer.concat([Buffer.from('PAR1'), only, Buffer.from([only.length, 0, 0, 0]), Buffer.from('PAR1')]) }, MOVES);
+  // The same value in other spellings of JSON, and in a long text.
+  for (const json of ['{ "thing" : { "mobility" : "moving" } }', '{"thing":{"\\u006dobility":"\\u006doving"}}', `{"note":"${'x'.repeat(5000)}","thing":{"mobility":"moving"}}`, '{"thing":{"mobility":"fixed","mobility":"moving"}}']) {
+    await passed(source, PARQUET, { body: parquet('', json) }, MOVES);
+  }
   // Its data file would be refused, so this one belongs to a file that was taken. That is never passed over.
   await refused(source, ITEM, { body: JSON.stringify(item({ properties: { 'opensensor:mobility': 'moving' } })) }, 400, 'MovingThing');
   for (const body of ['{}', '[]', 'x', JSON.stringify(item({ collection: OTHER })), JSON.stringify(item({ properties: null })), JSON.stringify(item({ properties: {} }))]) await refused(source, ITEM, { body }, 400, 'InvalidItem');
   assert.equal(source.got.length, 0);
-  // Only the footer counts, and a file that has none must not stop a board.
-  const text = Buffer.from('"mobility":"moving"');
-  for (const [at, body] of [Buffer.concat([text, parquet()]), text, Buffer.from('PAR1'), Buffer.alloc(40, 0xff),
-    Buffer.concat([text, Buffer.alloc(12, 0xff), Buffer.from('PAR1')]), parquet('fixed","note":"moving')].entries()) {
+  // Only that value counts, wherever else the word stands.
+  for (const [at, body] of [parquet('fixed', undefined, 'opensensor{"thing":{"mobility":"moving"}}'), parquet('fixed","note":"moving'), parquet('', '{"mobility":"moving","thing":{"mobility":"fixed"}}')].entries()) {
     assert.equal((await source.send(PARQUET.replace('2300', `2300_1${at}`), { body })).status, 200, String(at));
   }
+});
+
+test('a data file that does not say if the Thing moves stays out, and the board goes on', async () => {
+  const source = await start();
+  const good = parquet();
+  const changed = (at: number, ...bytes: number[]) => { const copy = Buffer.from(good); copy.set(bytes, at < 0 ? copy.length + at : at); return copy; };
+  const broken = [Buffer.from('x'), Buffer.from('PAR1'), Buffer.alloc(40, 0xff), good.subarray(0, -1), good.subarray(1), good.subarray(0, good.length / 2),
+    // Another mark in front or at the end, and a length of the footer that is 0, short, longer than the file or as long as a number can be.
+    changed(0, 0x51), changed(-1, 0x45), changed(-8, 0, 0, 0, 0), changed(-8, 9, 0, 0, 0), changed(-8, good.length - 11, 0, 0, 0), changed(-8, 0xff, 0xff, 0xff, 0xff),
+    // The key is missing, or its value is damaged, cut, longer than the footer or without the word.
+    Buffer.from(good.toString('latin1').replace('opensensor', 'opensensoR'), 'latin1'), Buffer.from(good.toString('latin1').replace('{"thing"', '{"thing\x00'), 'latin1'),
+    ...['', '{', 'null', '7', '[]', '{}', '{"thing":null}', '{"thing":{}}', '{"thing":{"mobility":null}}', '{"thing":{"mobility":"Fixed"}}', '{"thing":{"mobility":["fixed"]}}', '{"mobility":"fixed"}'].map((json) => parquet('', json))];
+  const long = parquet().toString('latin1');
+  broken.push(Buffer.from(long.replace(/opensensor\x18./s, 'opensensor\x18\xff'), 'latin1'), Buffer.from(long.replace(/opensensor\x18.{6}/s, `opensensor\x18${'\xff'.repeat(6)}`), 'latin1'));
+  // Also for a Thing with a yes, since nobody could tell what such a file is.
+  for (const moving of [{}, { [THING]: '2026-01-01T00:00:00Z' }]) {
+    source.outside.moving = moving;
+    for (const body of broken) await passed(source, PARQUET, { body }, DAMAGED);
+  }
+  // Only when these are the bytes that the board signed. A damaged transfer is tried again.
+  await refused(source, PARQUET, { body: good, sent: Buffer.from(good.toString('latin1').replace('PAR1', 'PAR2'), 'latin1') }, 400, 'XAmzContentSHA256Mismatch');
+  assert.equal(source.got.length, 0);
+});
+
+test('the data files that the spec and the boards wrote say what they are', async () => {
+  const source = await start();
+  const golden = join(checkout(), 'fixtures/golden');
+  const states = [];
+  for (const [at, board] of readdirSync(golden).sort().entries()) {
+    const [name] = readdirSync(join(golden, board)).filter((file) => file.endsWith('.parquet'));
+    const body = readFileSync(join(golden, board, name));
+    const [status, code] = await codeOf(await source.send(PARQUET.replace('2300', `2300_1${at}`), { body }));
+    states.push([board, status, code]);
+  }
+  assert.deepEqual(states, [['elecrow-crowpanel-epaper-42', 200, undefined], ['m5stack-cores3', 200, undefined], ['waveshare-esp32-s3-sim7670g', 400, 'ObjectNotAccepted']]);
+  source.outside.moving = { [THING]: '2026-01-01T00:00:00Z' };
+  const [file] = readdirSync(join(golden, 'waveshare-esp32-s3-sim7670g')).filter((name) => name.endsWith('.parquet'));
+  assert.equal((await source.send(PARQUET, { body: readFileSync(join(golden, 'waveshare-esp32-s3-sim7670g', file)) })).status, 200);
 });
 
 test('a yes lets the files in from its time on, for this Thing alone', async () => {

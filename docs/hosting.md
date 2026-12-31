@@ -147,19 +147,19 @@ In this order. Each answer has the form of an S3 store, and the app shows its co
 | The path is one exact name that a board writes for its own Thing | 403 `AccessDenied` |
 | `If-None-Match: *` on a Parquet file, a File Item and the first test file, and on no other | 400 `InvalidRequest` |
 | The day in the name is at most one day ahead | 400 `ObjectNotAccepted`, and `DateInFuture` for a File Item |
-| The size, below | 411, 413 `EntityTooLarge` |
+| The size, below | 411, 413 `EntityTooLarge`, and 400 `ObjectNotAccepted` for a data file or a File Item that is too large |
 | The body is whole and has the signed SHA-256 | 408, 400 `XAmzContentSHA256Mismatch` |
 | The content, below | 400 with a code of its own |
 
 | Name | Most | Content |
 | --- | --- | --- |
-| `thing=<uuid>/year=/month=/day=/data_HHMM.parquet`, also with `_NN` | 256 KiB | `ObjectNotAccepted` when the footer says that the Thing moves and there is no yes for that time |
+| `thing=<uuid>/year=/month=/day=/data_HHMM.parquet`, also with `_NN` | 256 KiB | `ObjectNotAccepted` when the footer says that the Thing moves and there is no yes for that time, and when it is damaged or does not say if the Thing moves |
 | The File Item beside it, `.json` | 40 KiB | `InvalidItem` for another Thing, `MovingThing` as for the Parquet file |
 | `thing=<uuid>/collection.json` | 96 KiB | `InvalidCollection`, `LicenseNotAllowed`, `MovingThing` when it moves and has no yes, `DateInFuture` when `updated` is more than two days ahead, since it is the end of the last file, and `PublicEndpointWrong` when it does not name the store at `data.source.coop` |
 | `thing=<uuid>/README.md` and `AGENTS.md` | 24 KiB | Not looked at |
 | `_probe/thing=<uuid>/create/` and `overwrite/`, the test | 256 bytes | Not looked at |
 
-The sizes are the largest that a board can write, read from the firmware at `b750dc4e`, with some room. A larger file would stop the board,
+The sizes are the largest that a board can write, read from the firmware at `b750dc4e`, with some room. A larger data file or File Item is refused for good and any other one stops the board,
 so look at them again when a board gets more columns or writes more rows.
 
 - **Parquet.** With 50 columns, the most of any board, one row each 10 seconds and nothing compressed, a file has at most about 95 kB. With one row each second, which the
@@ -178,18 +178,19 @@ The root Catalog and the ones of a year and a month belong to the daily workflow
 - No key, no token and no text from source.coop goes into an answer or the log. The log has fixed words only.
 - It does not check a File Item or a Parquet file as a whole. The daily check of the registry does that.
 
-**A file that is never taken.** `ObjectNotAccepted` with the status 400 is about one data file only, by the part "Refused files" in `PROFILE.md` of
-[stac-opensensor](https://github.com/walkthru-earth/stac-opensensor). The text beside the code says why. A board that knows the code goes on with its next file, and one that does not,
+**A file that is never taken.** `ObjectNotAccepted` with the status 400 is about one file only, by the part "Refused files" in `PROFILE.md` of
+[stac-opensensor](https://github.com/walkthru-earth/stac-opensensor). It is for a data file that
+is too large, damaged, a day too far ahead or from a trip with no yes, and for a File Item that is too large. The text beside the code says why. A board that knows the code goes on with its next file, and one that does not,
 such as firmware v0.1.0, stops as at any other 400. The Worker never gives it for a Collection, a guide or a test file, so a wrong license or public address always stops the board. The Item of a refused
-data file is not sent. So an Item that moves with no yes does not fit a file that was taken, and it stops the board too, for a person to look at. The
+data file is not sent. So an Item that moves with no yes, or has another date, does not fit a file that was taken, and it stops the board too, for a person to look at. The
 answer is final. So a clock that is off by minutes or hours must not lead to it, also around midnight in UTC, and a day counts as too far only when it starts more than 24 hours after now.
 
 **A Thing that moves.** `gateway/moving.json` has one line for each hosted Thing whose owner said yes, with the time from which it counts. A moving file goes in only when the 15 minutes in its name
 start at that time or later. The time is always the start of a quarter of an hour, so no file from before it goes in and each one from then on does. A line that the Worker cannot read is a 503 for the moving
-files of that Thing, so they wait and none is lost. The footer of each Parquet file names the mobility as plain text, and the Parquet file goes first. So
-without a yes the Worker refuses the first data file. Only the two files of a test upload can be public by then, and they hold no place. If a
-later firmware wrote the footer in another way, the File Item right after it would be refused, and one Parquet file, 15 minutes of data
-with its cells, would be public. A board that is set to fixed and still carried around is not noticed here.
+files of that Thing, so they wait and none is lost. The Parquet file goes first, and the Worker reads `thing.mobility` in the JSON of its footer. So
+without a yes it refuses the first data file. Only the two files of a test upload can be public by then, and they hold no place. Each data file of a board says fixed or moving. One that says
+neither, or whose footer cannot be read, could be from a trip, so it is refused too. So a firmware that writes the footer in another way needs a new Worker first. A board that is set to fixed and still
+carried around is not noticed here.
 
 ## For a maintainer
 
