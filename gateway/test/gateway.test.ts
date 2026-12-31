@@ -298,14 +298,23 @@ test('a Collection must be of this Thing, with the license, in one place and at 
   assert.equal(source.got.length, 0);
 });
 
-test('a Thing that moves is stopped at its first file', async () => {
+// What a board that knows it passes over, with the words for a person.
+const passed = async (source: Awaited<ReturnType<typeof start>>, name: string, change: Change, words: RegExp) => {
+  const answer = await source.send(name, change);
+  const text = await answer.text();
+  assert.deepEqual([answer.status, /<Code>(.+)<\/Code>/.exec(text)?.[1]], [400, 'ObjectNotAccepted'], name);
+  assert.match(text, words);
+};
+const [MOVES, TOO_FAR] = [/<Message>This place has no yes for files of this Thing/, /<Message>The date is too far ahead/];
+
+test('no file of a Thing that moves goes in without a yes', async () => {
   const source = await start();
-  await refused(source, PARQUET, { body: parquet('moving') }, 400, 'MovingThing');
-  await refused(source, PARQUET, { body: Buffer.from(parquet('moving').toString('latin1').replace('"mobility":"moving"', '"mobility" : "moving"').replace(/.\0\0\0PAR1$/s, (end) => `${String.fromCharCode(end.charCodeAt(0) + 2)}\0\0\0PAR1`), 'latin1') }, 400, 'MovingThing');
+  await passed(source, PARQUET, { body: parquet('moving') }, MOVES);
+  await passed(source, PARQUET, { body: Buffer.from(parquet('moving').toString('latin1').replace('"mobility":"moving"', '"mobility" : "moving"').replace(/.\0\0\0PAR1$/s, (end) => `${String.fromCharCode(end.charCodeAt(0) + 2)}\0\0\0PAR1`), 'latin1') }, MOVES);
   // A footer that fills the whole file.
   const only = Buffer.from('"mobility":"moving"');
-  await refused(source, PARQUET, { body: Buffer.concat([Buffer.from('PAR1'), only, Buffer.from([only.length, 0, 0, 0]), Buffer.from('PAR1')]) }, 400, 'MovingThing');
-  await refused(source, ITEM, { body: JSON.stringify(item({ properties: { 'opensensor:mobility': 'moving' } })) }, 400, 'MovingThing');
+  await passed(source, PARQUET, { body: Buffer.concat([Buffer.from('PAR1'), only, Buffer.from([only.length, 0, 0, 0]), Buffer.from('PAR1')]) }, MOVES);
+  await passed(source, ITEM, { body: JSON.stringify(item({ properties: { 'opensensor:mobility': 'moving' } })) }, MOVES);
   for (const body of ['{}', '[]', 'x', JSON.stringify(item({ collection: OTHER })), JSON.stringify(item({ properties: null })), JSON.stringify(item({ properties: {} }))]) await refused(source, ITEM, { body }, 400, 'InvalidItem');
   assert.equal(source.got.length, 0);
   // Only the footer counts, and a file that has none must not stop a board.
@@ -314,6 +323,95 @@ test('a Thing that moves is stopped at its first file', async () => {
     Buffer.concat([text, Buffer.alloc(12, 0xff), Buffer.from('PAR1')]), parquet('fixed","note":"moving')].entries()) {
     assert.equal((await source.send(PARQUET.replace('2300', `2300_1${at}`), { body })).status, 200, String(at));
   }
+});
+
+test('a yes lets the files in from its time on, for this Thing alone', async () => {
+  const source = await start();
+  const moves = JSON.stringify(item({ properties: { 'opensensor:mobility': 'moving' } }));
+  const both = [[PARQUET, parquet('moving')], [ITEM, moves]] as const;
+  // The files have the window of 23:00. One that began before the yes stays out, also when most of it is later.
+  for (const time of ['2026-10-26T23:00:01Z', '2026-10-26T23:14:59Z', '2027-01-01T00:00:00Z']) {
+    source.outside.moving = { [THING]: time };
+    for (const [name, body] of both) await passed(source, name, { body }, MOVES);
+  }
+  // A doubt is a no, and so is the yes of another Thing.
+  for (const moving of [{ [OTHER]: '2026-01-01T00:00:00Z' }, { [THING]: '' }, { [THING]: 'soon' }, { [THING]: '2026-01-01' }, { [THING]: '2026-13-01T00:00:00Z' }, { [THING]: 1 as unknown as string }, Object.create({ [THING]: '2026-01-01T00:00:00Z' })]) {
+    source.outside.moving = moving;
+    for (const [name, body] of both) await passed(source, name, { body }, MOVES);
+    await refused(source, COLLECTION, { body: JSON.stringify(collection(source.env.UPSTREAM, { 'opensensor:mobility': 'moving' })) }, 400, 'MovingThing');
+  }
+  assert.equal(source.got.length, 0);
+  source.outside.moving = { [THING]: '2026-10-26T23:00:00Z' };
+  for (const [name, body] of both) assert.equal((await source.send(name, { body })).status, 200, name);
+  // A second file of the same window, and the last file before the yes.
+  assert.equal((await source.send(PARQUET.replace('2300', '2300_02'), { body: parquet('moving') })).status, 200);
+  await passed(source, PARQUET.replace('2300', '2245_02'), { body: parquet('moving') }, MOVES);
+  const says = (more: object) => source.send(COLLECTION, { body: JSON.stringify(collection(source.env.UPSTREAM, { 'opensensor:mobility': 'moving', ...more })) });
+  assert.equal((await says({})).status, 200);
+  // The board can say moving while its last file is still a fixed one from before the yes.
+  assert.equal((await says({ updated: '2026-10-20T00:00:00Z' })).status, 200);
+  // All other rules hold for it too.
+  for (const [more, code] of [[{ license: 'CC-BY-SA-4.0' }, 'LicenseNotAllowed'], [{ 'storage:schemes': {} }, 'PublicEndpointWrong'], [{ updated: 'soon' }, 'InvalidCollection']] as const) {
+    assert.deepEqual(await codeOf(await says(more)), [400, code]);
+  }
+  await refused(source, ITEM, { body: moves.replace(THING, OTHER) }, 400, 'InvalidItem');
+  // A fixed file is never asked for a yes.
+  assert.equal((await source.send(PARQUET.replace('2300', '1000'), { body: parquet() })).status, 200);
+  // The yes ends with its line.
+  source.outside.moving = {};
+  await passed(source, PARQUET.replace('2300', '2330'), { body: parquet('moving') }, MOVES);
+});
+
+test('the largest File Item of a moving Thing goes in', async () => {
+  const source = await start();
+  source.outside.moving = { [THING]: '2026-01-01T00:00:00Z' };
+  // 90 cells that do not touch, one for each row of 15 minutes. A hexagon has 7 points of 2 numbers, and the board writes at most 7 decimals.
+  const ring = Array.from({ length: 7 }, () => [-123.1234567, -45.1234567]);
+  const body = JSON.stringify(item({ geometry: { type: 'MultiPolygon', coordinates: Array.from({ length: 90 }, () => [ring]) }, properties: { 'opensensor:mobility': 'moving' } }));
+  // The board with the most columns has 50, and the rest is as in the test above.
+  assert.equal((await source.send(ITEM, { body: body.padEnd(body.length + 50 * 256) })).status, 200, String(body.length));
+});
+
+test('a file that is hours ahead goes in, and only one of a day too far is refused for good', async () => {
+  const source = await start();
+  source.state.minutes = 100 * 24 * 60;
+  const day = (now: number, days: number) => {
+    const [year, month, date] = new Date(now + days * 24 * 60 * 60_000).toISOString().slice(0, 10).split('-');
+    return PARQUET.replace(/year=.*\//, `year=${year}/month=${month}/day=${date}/`);
+  };
+  // Around midnight, and at the end of a year, with a clock of the board that is 14 minutes off to both sides.
+  for (const midnight of [Date.UTC(2026, 9, 28), Date.UTC(2027, 0, 1)]) for (const minutes of [-15, -1, 0, 1, 15]) for (const off of [-14, 0, 14]) {
+    const now = midnight + minutes * 60_000;
+    source.clock.now = now;
+    const board = now + off * 60_000;
+    const date = amzDate(board);
+    const window = new Date(board - (board % (15 * 60_000))).toISOString();
+    const [, year, month, d, hour, minute] = /^(\d+)-(\d+)-(\d+)T(\d+):(\d+)/.exec(window) ?? [];
+    const name = `thing=${THING}/year=${year}/month=${month}/day=${d}/data_${hour}${minute}.parquet`;
+    assert.ok([200, 412].includes((await source.send(name, { date, body: parquet() })).status), `${name} at ${date}`);
+    // The whole next day of UTC goes in.
+    assert.ok([200, 412].includes((await source.send(day(now, 1).replace('2300', '2345'), { date, body: parquet() })).status));
+    await passed(source, day(now, 2).replace('2300', '0000'), { date, body: parquet() }, TOO_FAR);
+  }
+});
+
+test('only a data file or its File Item is ever passed over', async () => {
+  const source = await start();
+  const ahead = (name: string) => name.replace('year=2026', 'year=2031');
+  for (const name of [PARQUET, ITEM]) {
+    await passed(source, ahead(name), {}, TOO_FAR);
+    // Who sends it and how comes first, so a wrong key or a damaged body is never taken for a bad file.
+    await refused(source, ahead(name), { secret: 'x'.repeat(43) }, 403, 'SignatureDoesNotMatch');
+    await refused(source, name, { body: parquet('moving'), headers: { 'x-amz-content-sha256': 'a'.repeat(64) } }, 400, 'XAmzContentSHA256Mismatch');
+    await refused(source, name, { body: '' }, 400, 'InvalidRequest');
+  }
+  await refused(source, ITEM, { body: '{}' }, 400, 'InvalidItem');
+  const platform = source.env.UPSTREAM;
+  for (const [more, code] of [[{ 'opensensor:mobility': 'moving' }, 'MovingThing'], [{ updated: '2031-01-01T00:00:00Z' }, 'DateInFuture'], [{ license: 'x' }, 'LicenseNotAllowed'], [{ 'storage:schemes': {} }, 'PublicEndpointWrong'], [{ id: OTHER }, 'InvalidCollection']] as const) {
+    await refused(source, COLLECTION, { body: JSON.stringify(collection(platform, more)) }, 400, code);
+  }
+  for (const name of [`thing=${THING}/README.md`, CREATE, OVERWRITE]) assert.notEqual((await codeOf(await source.send(name, { body: 'x'.repeat(30_000) })))[1], 'ObjectNotAccepted');
+  assert.equal(source.got.length, 0);
 });
 
 test('too many files at once are told to wait, by the Thing that signed', async () => {
@@ -664,10 +762,10 @@ test('no file is more than one day ahead, and no Collection more than the end of
   const at = (day: string) => PARQUET.replace('month=10/day=26', day);
   assert.equal((await source.send(at('month=10/day=28'), { body: parquet() })).status, 200);
   for (const day of ['month=10/day=29', 'month=11/day=01']) {
-    await refused(source, at(day), { body: parquet() }, 400, 'DateInFuture');
-    await refused(source, at(day).replace('parquet', 'json'), { body: JSON.stringify(item()) }, 400, 'DateInFuture');
+    await passed(source, at(day), { body: parquet() }, TOO_FAR);
+    await passed(source, at(day).replace('parquet', 'json'), { body: JSON.stringify(item()) }, TOO_FAR);
   }
-  await refused(source, PARQUET.replace('2026', '2099'), { body: parquet() }, 400, 'DateInFuture');
+  await passed(source, PARQUET.replace('2026', '2099'), { body: parquet() }, TOO_FAR);
   const body = (ms: number) => JSON.stringify(collection(source.env.UPSTREAM, { updated: new Date(NOW + ms).toISOString() }));
   assert.equal((await source.send(COLLECTION, { body: body(2 * DAY_MS) })).status, 200);
   await refused(source, COLLECTION, { body: body(2 * DAY_MS + 1) }, 400, 'DateInFuture');
@@ -681,12 +779,13 @@ test('no file is more than one day ahead, and no Collection more than the end of
     assert.ok([200, 412].includes((await source.send(last, { body: parquet(), date })).status));
     assert.ok([200, 412].includes((await source.send(last.replace('parquet', 'json'), { body: JSON.stringify(item()), date })).status));
     assert.equal((await source.send(COLLECTION, { body: JSON.stringify(collection(source.env.UPSTREAM, { updated: '2026-10-29T00:00:00Z' })), date })).status, 200);
-    await refused(source, at('month=10/day=29'), { body: parquet(), date }, 400, 'DateInFuture');
+    await passed(source, at('month=10/day=29'), { body: parquet(), date }, TOO_FAR);
   }
 });
 
 test('the Worker that is deployed uses the real list, the real clock and the real fetch', async () => {
-  assert.deepEqual({ ...OUTSIDE, memory: undefined }, { fetcher: fetch, clock: Date.now, hosted: JSON.parse(readFileSync(new URL('../hosted.json', import.meta.url), 'utf8')), memory: undefined });
+  const read = (name: string) => JSON.parse(readFileSync(new URL(`../${name}.json`, import.meta.url), 'utf8'));
+  assert.deepEqual({ ...OUTSIDE, memory: undefined }, { fetcher: fetch, clock: Date.now, hosted: read('hosted'), moving: read('moving'), memory: undefined });
   const source = await start();
   // A Thing of the tests is not in the list, and nothing goes out for it.
   assert.deepEqual(await codeOf(await worker.fetch(await boardPut(OVERWRITE, { date: amzDate(Date.now()) }), source.env)), [403, 'InvalidAccessKeyId']);
@@ -775,7 +874,7 @@ test('the Worker can only write one file, runs no package and is apart from the 
   const code = ['index', 'files', 'keys', 'outside', 'sigv4', 'source'].map((name) => read(`src/${name}.ts`)).join('\n');
   assert.deepEqual([...new Set([...code.matchAll(/method: '([A-Z]+)'/g)].map((m) => m[1]))].sort(), ['POST', 'PUT']);
   assert.equal(code.match(/await fetcher\(/g)?.length, 2);
-  assert.ok([...code.matchAll(/from '([^']+)'/g)].every(([, from]) => from.startsWith('./') || from === '../hosted.json'));
+  assert.ok([...code.matchAll(/from '([^']+)'/g)].every(([, from]) => from.startsWith('./') || ['../hosted.json', '../moving.json'].includes(from)));
   assert.equal(JSON.parse(read('package.json')).dependencies, undefined);
   const settings = read('wrangler.toml');
   assert.doesNotMatch(settings, /GITHUB|GUEST|^MASTER_SECRET|^SOURCE_KEY/m);

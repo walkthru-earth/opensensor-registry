@@ -24,6 +24,12 @@ That limit is ours, so it never marks a Thing.
 - In a pull request an entry that was not read in time is `unread` and fails the check. Run the
   check again, or change fewer entries in one pull request.
 
+## A hosted Thing that moves
+
+A Thing in `gateway/hosted.json` whose Collection says `moving` needs a line in `gateway/moving.json`, which stands for [the yes of its owner](hosting.md#a-sensor-that-moves). Without
+one it is `invalid`, in a pull request and in the daily run, and nothing else of it is checked. It is a rule about the shared place and not about the data, so opensensor-validator does not
+have it. A Thing in the store of its owner is not looked at. The run of development compares its own two lists, so a yes there never counts here.
+
 ## The check of the store
 
 Step 9 runs [opensensor-validator](https://github.com/walkthru-earth/opensensor-validator)

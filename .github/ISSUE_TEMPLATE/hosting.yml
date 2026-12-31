@@ -10,7 +10,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        For the owner of an OpenSensor board who has no object store. With a store of your own you do not need this. How it works is in [docs/hosting.md](https://github.com/walkthru-earth/opensensor-registry/blob/main/docs/hosting.md).
+        For the owner of an OpenSensor board who has no object store. With a store of your own you do not need this. A sensor that moves has [a form of its own](https://github.com/walkthru-earth/opensensor-registry/issues/new?template=hosting-moving.yml). How it works is in [docs/hosting.md](https://github.com/walkthru-earth/opensensor-registry/blob/main/docs/hosting.md).
         Source Cooperative hosts the files. Walkthru.Earth runs the shared place there, gives the key and does removals.
         This issue is public. Do not write an email address, a street address, a key or a password here.
         **All that the board sends is public, from the first test upload on.** Anyone can see each reading with its time and the cell of its place. A cell has about 0.74 km². Where few people live, that can point to one home.

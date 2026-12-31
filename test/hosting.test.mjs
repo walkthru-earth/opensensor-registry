@@ -6,11 +6,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 import YAML from 'yaml';
-import { kindOf } from '../gateway/src/files.ts';
+import { kindOf, movingSince } from '../gateway/src/files.ts';
 import { checkOf, secretOf } from '../gateway/src/keys.ts';
-import { checkLine, hostThing as realHostThing } from '../scripts/host-thing.mjs';
+import { allowMoving, checkLine, hostThing as realHostThing } from '../scripts/host-thing.mjs';
 import { parseEntry } from '../scripts/lib/entry.mjs';
-import { HOSTED_DEV_FILE, boardSettings, checkKeyFile, endedVersions, folderOf, nextVersion, onBothSides, readDevSettings, readHosted, readMaster, readSettings, textOf } from '../scripts/lib/hosting.mjs';
+import { HOSTED_DEV_FILE, boardSettings, checkKeyFile, endedVersions, folderOf, MOVING_DEV_FILE, listsOf, movingError, nextVersion, onBothSides, readDevSettings, readHosted, readMaster, readMoving, readSettings, strangersOf, textOf } from '../scripts/lib/hosting.mjs';
 import { MAX_FILES, MAX_STORED } from '../scripts/lib/plan-guard.mjs';
 import { ROOT, checkout } from '../scripts/lib/spec.mjs';
 import { addressOf } from '../scripts/store-catalog.mjs';
@@ -18,6 +18,7 @@ import { addressOf } from '../scripts/store-catalog.mjs';
 const [A, B] = ['a', 'b'].map((x) => `${x.repeat(8)}-0000-4000-8000-${x.repeat(12)}`);
 const MASTER = 'canary-master-secret-of-the-tests-0123456789abc';
 const NOW = Date.UTC(2026, 11, 28, 12, 0, 0);
+const MOVING_FORM = '.github/ISSUE_TEMPLATE/hosting-moving.yml';
 // The settings of the repository with the check value of the test secret.
 const SETTINGS = { ...readSettings(), SETTINGS_CHECK: await checkOf(MASTER, readSettings()) };
 const hostThing = (id, options, outside) => realHostThing(id, options, { settings: SETTINGS, ...outside });
@@ -151,7 +152,7 @@ test('the command shows neither the key nor the master secret', () => {
   }
   // A copy of the repository, so that the whole way changes nothing here. --known asks no store.
   const copy = join(scratch, 'copy');
-  for (const path of ['scripts', 'gateway/src', 'gateway/hosted.json', 'gateway/hosted-dev.json', 'gateway/wrangler.toml', 'package.json', 'places.json', 'spec.json']) cpSync(join(ROOT, path), join(copy, path), { recursive: true });
+  for (const path of ['scripts', 'gateway/src', 'gateway/hosted.json', 'gateway/hosted-dev.json', 'gateway/moving.json', 'gateway/moving-dev.json', 'gateway/wrangler.toml', 'package.json', 'places.json', 'spec.json']) cpSync(join(ROOT, path), join(copy, path), { recursive: true });
   const toml = join(copy, 'gateway/wrangler.toml');
   writeFileSync(toml, readFileSync(toml, 'utf8').replace(/^SETTINGS_CHECK = .*$/m, `SETTINGS_CHECK = "${SETTINGS.SETTINGS_CHECK}"`));
   const { status, stdout, stderr } = spawnSync(process.execPath, [join(copy, 'scripts/host-thing.mjs'), A, '--master', options.master, '--key-file', options.keyFile, '--known'], { encoding: 'utf8' });
@@ -163,6 +164,12 @@ test('the command shows neither the key nor the master secret', () => {
   assert.match(stdout, /up\.source_url is the page of the owner about the Thing when there is one/);
   assert.match(stdout, /up\.create_only stays on auto/);
   assert.ok(readHosted(join(copy, 'gateway/hosted.json'))[A]);
+  // The yes of one that moves needs no secret, and goes into the list of its own side only.
+  const yes = (...args) => spawnSync(process.execPath, [join(copy, 'scripts/host-thing.mjs'), A, '--moving', ...args], { encoding: 'utf8' });
+  for (const args of [['--master', options.master], ['--known'], ['--check'], ['--new-key']]) assert.match(yes(...args).stderr, /usage/, args.join(' '));
+  assert.match(yes('--dev').stderr, /not in the list of development/);
+  assert.equal(yes().status, 0);
+  assert.deepEqual([Object.keys(readMoving(join(copy, 'gateway/moving.json'))), readMoving(join(copy, 'gateway/moving-dev.json'))], [[A], readMoving(MOVING_DEV_FILE)]);
 });
 
 test('the list in this repository is one the Worker can use', () => {
@@ -204,12 +211,76 @@ test('the request form asks what the docs promise, and for no secret', () => {
   const text = terms.map(({ label }) => label).join('\n');
   for (const words of [/stays in one place/, /files from a time when it moved/, /CC BY 4\.0/, /test upload/, /people are at home/, /0\.74 km²/]) assert.match(`${form}${text}`, words);
   const docs = readFileSync(join(ROOT, 'docs/hosting.md'), 'utf8');
-  for (const words of [/fixed sensors only/i, /test upload is public/i, /people are at home/, /0\.74 km²/, /--drop <uuid>/, /_probe\/thing=<uuid>/]) assert.match(docs, words);
+  for (const words of [/test upload is public/i, /people are at home/, /0\.74 km²/, /--drop <uuid>/, /_probe\/thing=<uuid>/]) assert.match(docs, words);
   assert.match(docs, /within 30 days of the request/);
   assert.doesNotMatch(form, /[\w.]+@[\w.]+/);
-  // Both say it until the first real upload is done, and then neither.
+  // All say it until the first real upload is done, and then none.
   const waits = /\*\*Places open after .+/;
   assert.equal(waits.exec(form)?.[0], waits.exec(docs)?.[0]);
+  assert.equal(waits.exec(readFileSync(join(ROOT, MOVING_FORM), 'utf8'))?.[0], waits.exec(docs)?.[0]);
+});
+
+test('the form for a Thing that moves has the whole notice, and the guide says the same', () => {
+  const form = readFileSync(join(ROOT, MOVING_FORM), 'utf8');
+  const { body } = YAML.parse(form);
+  const byId = Object.fromEntries(body.filter((part) => part.id).map((part) => [part.id, part]));
+  for (const id of ['thing', 'board', 'purpose']) assert.equal(byId[id].validations.required, true, id);
+  const terms = byId.terms.attributes.options;
+  assert.equal(terms.length, 8);
+  assert.ok(terms.every(({ required }) => required));
+  const docs = readFileSync(join(ROOT, 'docs/hosting.md'), 'utf8');
+  const guide = /\n## A sensor that moves\n([^]+?)\n## /.exec(docs)[1];
+  // The notice comes before the first question.
+  const notice = body.slice(0, body.findIndex(({ id }) => id)).map(({ attributes }) => attributes.value).join('\n');
+  for (const text of [notice, guide]) {
+    for (const words of [/This makes trips public/, /every 10 seconds/, /0\.74 km²/, /where\s+you live and work/, /nobody is home/, /cannot be taken back/, /not the copies of others/, /research and education, but not limited to them/,
+      /CC BY 4\.0 lets anyone use the data for any purpose, also for business/, /your GitHub name next\s+to the/, /write to hi@walkthru\.earth/]) assert.match(text, words);
+  }
+  // Hiding an area is not there, so nothing may sound as if it were.
+  assert.doesNotMatch(form, /\bhid(e|es|den|ing)\b|private|anonym/i);
+  assert.match(guide, /No part of a trip is left out/);
+  // The only address in it is the public one of the network.
+  assert.deepEqual([...new Set(form.match(/[\w.]+@[\w.]+\w/g))], ['hi@walkthru.earth']);
+  // The other form leads here, and the guide to both.
+  for (const text of [readFileSync(join(ROOT, '.github/ISSUE_TEMPLATE/hosting.yml'), 'utf8'), guide]) assert.ok(text.includes('issues/new?template=hosting-moving.yml'));
+});
+
+const YES = '2027-01-10T09:00:00Z';
+const listAt = (list) => {
+  count += 1;
+  const file = join(scratch, `list-${count}.json`);
+  writeFileSync(file, textOf(list));
+  return file;
+};
+
+test('a yes is written with the present time, for a hosted Thing only, and never twice', () => {
+  const [hosted, file] = [listAt({ [A]: 1 }), listAt({})];
+  const now = Date.parse(YES) + 789;
+  assert.throws(() => allowMoving(B, {}, { hosted, file, now }), /not in the list of production/);
+  assert.throws(() => allowMoving(B, { dev: true }, { hosted, file, now }), /not in the list of development/);
+  for (const id of [undefined, 'x', A.toUpperCase()]) assert.throws(() => allowMoving(id, {}, { hosted, file, now }), /UUID/);
+  assert.equal(allowMoving(A, {}, { hosted, file, now }), YES);
+  assert.equal(readFileSync(file, 'utf8'), `{\n  "${A}": "${YES}"\n}\n`);
+  assert.throws(() => allowMoving(A, {}, { hosted, file, now: now + 1000 }), /has a yes already/);
+  assert.deepEqual(readMoving(file, now), { [A]: YES });
+  assert.equal(movingSince(readMoving(file, now), A), Date.parse(YES));
+});
+
+test('a list of a yes that the Worker would not read as it stands is refused', () => {
+  const now = Date.parse(YES);
+  for (const list of [{ [A]: 1 }, { [A]: '' }, { [A]: '2027-01-10' }, { [A]: '2027-01-10T09:00:00.000Z' }, { [A]: '2027-01-10T09:00:00+00:00' }, { [A]: '2027-02-30T09:00:00Z' }, { [A]: '2026-13-01T09:00:00Z' }, { [A]: null }, { x: YES },
+    // A time in the future would let nothing in, and a right one could not follow it.
+    { [A]: '2027-01-10T09:00:01Z' }]) assert.throws(() => readMoving(listAt(list), now), /no UUID with the time of a yes/, JSON.stringify(list));
+  for (const side of ['production', 'development']) assert.deepEqual(strangersOf(listsOf(side)), []);
+  assert.deepEqual(strangersOf({ hosted: { [A]: 1 }, moving: { [A]: YES, [B]: YES } }), [B]);
+});
+
+test('a hosted Thing that moves needs its line, and nobody else does', () => {
+  const [moving, fixed] = ['moving', 'fixed'].map((mobility) => ({ 'opensensor:mobility': mobility }));
+  assert.match(movingError(A, moving, { hosted: { [A]: 1 }, moving: { [B]: YES } }), /no yes of its owner/);
+  assert.equal(movingError(A, moving, { hosted: { [A]: 1 }, moving: { [A]: YES } }), undefined);
+  assert.equal(movingError(A, fixed, { hosted: { [A]: 1 }, moving: {} }), undefined);
+  assert.equal(movingError(A, moving, { hosted: { [B]: 1 }, moving: {} }), undefined);
 });
 
 test('every text says that Source Cooperative hosts the files', () => {
@@ -310,7 +381,7 @@ test('CI and the deploy both compare the versions with the past', () => {
   assert.equal(scripts.deploy, 'node ready.mjs && wrangler deploy');
   // The script itself, in a copy of the repository with a past of its own.
   const { root, git, commit } = historyOf({ [A]: 5 }, {}, {});
-  for (const path of ['scripts', 'gateway/src', 'gateway/ready.mjs', 'gateway/hosted-dev.json', 'gateway/wrangler.toml', 'package.json', 'places.json', 'spec.json']) cpSync(join(ROOT, path), join(root, path), { recursive: true });
+  for (const path of ['scripts', 'gateway/src', 'gateway/ready.mjs', 'gateway/hosted-dev.json', 'gateway/moving.json', 'gateway/moving-dev.json', 'gateway/wrangler.toml', 'package.json', 'places.json', 'spec.json']) cpSync(join(ROOT, path), join(root, path), { recursive: true });
   const ready = (...args) => spawnSync(process.execPath, [join(root, 'gateway/ready.mjs'), ...args], { encoding: 'utf8' });
   commit({});
   assert.equal(ready('--list').status, 0, ready('--list').stderr);
@@ -364,6 +435,34 @@ test('CI and the deploy both compare the versions with the past', () => {
   listDev({ [B]: 1 });
   commit({ [A]: 6 });
   for (const args of [['--dev'], ['--list']]) assert.match(ready(...args).stderr, new RegExp(`hosted-dev\\.json has a version that was used before, for ${B}`));
+});
+
+test('a yes that was taken back comes back with a later time only, and ends with the key', () => {
+  const { root, commit } = historyOf({ [A]: 5 });
+  for (const path of ['scripts', 'gateway/src', 'gateway/ready.mjs', 'gateway/hosted-dev.json', 'gateway/moving-dev.json', 'gateway/wrangler.toml', 'package.json', 'places.json', 'spec.json']) cpSync(join(ROOT, path), join(root, path), { recursive: true });
+  const allow = (moving, hosted = { [A]: 5 }, name = 'moving.json') => {
+    writeFileSync(join(root, 'gateway', name), textOf(moving));
+    commit(hosted);
+  };
+  const ready = (...args) => spawnSync(process.execPath, [join(root, 'gateway/ready.mjs'), ...args], { encoding: 'utf8' });
+  const [first, second, third] = ['2026-12-01T00:00:00Z', '2026-12-02T00:00:00Z', '2026-12-03T00:00:00Z'];
+  allow({ [A]: second });
+  assert.equal(ready('--list').status, 0, ready('--list').stderr);
+  allow({});
+  for (const time of [first, second]) {
+    allow({ [A]: time });
+    for (const args of [[], ['--list'], ['--dev']]) assert.match(ready(...args).stderr, new RegExp(`moving\\.json has a time that is not later than each one before, for ${A}`));
+    allow({});
+  }
+  allow({ [A]: third });
+  assert.equal(ready('--list').status, 0, ready('--list').stderr);
+  allow({ [A]: third }, {});
+  for (const args of [[], ['--list']]) assert.match(ready(...args).stderr, new RegExp(`moving\\.json has ${A}, which hosted\\.json does not have`));
+  // A yes on the side of development counts for nothing in production, and a fault there does not stop its deploy.
+  allow({}, { [A]: 6 });
+  allow({ [A]: third }, { [A]: 6 }, 'moving-dev.json');
+  for (const args of [['--dev'], ['--list']]) assert.match(ready(...args).stderr, new RegExp(`moving-dev\\.json has ${A}, which hosted-dev\\.json does not have`));
+  assert.doesNotMatch(ready().stderr, /moving/);
 });
 
 test('the master secret must be the one of the Worker', async () => {

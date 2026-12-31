@@ -14,7 +14,7 @@ This page has every step for the owner, with the check after it and the way back
 | Other files | The three files at the root | `archive/`, which [no script writes](#the-archive) |
 | List of Things | [things/](../things), a pull request for each | None. A test Thing has no entry |
 | Check and Catalogs | The daily workflow, from `main` | [The run of development](#the-run-of-development), by hand and from any branch |
-| Gateway for boards | `opensensor-gateway`, settings in `gateway/wrangler.toml`, list in `gateway/hosted.json` | `opensensor-gateway-dev`, settings in `places.json`, list in `gateway/hosted-dev.json` |
+| Gateway for boards | `opensensor-gateway`, settings in `gateway/wrangler.toml`, lists in `gateway/hosted.json` and `gateway/moving.json` | `opensensor-gateway-dev`, settings in `places.json`, lists in `gateway/hosted-dev.json` and `gateway/moving-dev.json` |
 
 - **An account at source.coop reaches a whole product**, never one folder of it [1]. So each side has its own accounts, and no account has access to both products.
 - **Unlisted is not private.** The product is not in the search, and anyone with the address can read it [2]. Put nothing there that may not be public.
@@ -31,6 +31,7 @@ The place does. There is no flag that somebody could forget.
 | The store that the Collection names | A store in our account that is not the product of production, and its archive, also when the address is a custom domain or a redirect | The same |
 | The address of a plan and of an upload | The product of development, unless the command has `--development`, and then every other one | `store-catalog.mjs`, `network-copy.mjs` and `store-upload.mjs`, so also a wrong variable of the daily workflow |
 | The two lists of the gateways | A UUID that is in both | `host-thing.mjs`, the tests of each push and each deploy of development. A deploy of production does not read the other list, so a fault there cannot hold it up |
+| The lists of Things that may move | A Thing that is not in the list of keys of the same side. So a yes for a test never counts in production, and none of production for a test | Each gateway reads the list of its own side only, and so do the daily run and the run of development. The tests of each push and each deploy compare the lists |
 | The key of a board | A key of the other gateway, since each has a master secret of its own | Each gateway, with a 403 |
 
 A pull request with such an entry fails. If one is on `main` all the same, the build leaves it out of the pages, `index.json` and the Catalog, at once and without the 30 days of
@@ -162,6 +163,9 @@ The first command writes the key into a new file in your home folder and prints 
 Bring the list to `main` with a pull request, or the next deploy from another branch ends the key.
 
 *Check.* `https://data.source.coop/walkthru-earth/opensensor-space-dev/dev/thing=<uuid>/collection.json` opens. *Way back.* Take the line out and deploy, as for [any key](hosting.md#end-the-key-of-one-thing).
+
+**A test board that moves** needs `node scripts/host-thing.mjs <uuid> --moving --dev` too, which writes `gateway/moving-dev.json`. Its trips are public like all others, so read [the notice](hosting.md#a-sensor-that-moves)
+first, and set the board to Moving only after the deploy.
 
 **To stop all test uploads at once**, `source-coop service-account edit walkthru-earth--opensensor-gateway-dev --disable`. The boards wait. `--enable` starts them again.
 
