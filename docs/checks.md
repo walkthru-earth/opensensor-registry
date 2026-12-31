@@ -28,7 +28,7 @@ That limit is ours, so it never marks a Thing.
 
 Step 9 runs [opensensor-validator](https://github.com/walkthru-earth/opensensor-validator)
 at the commit in [spec.json](../spec.json), with the packages of its own lock file. It reads
-the newest three months of the Thing. In these it reads up to 24 of the newest data files, each
+the newest three months of the Thing. In these it reads up to 200 of the newest data files, each
 with its File Item and Parquet footer, the Catalogs with their guides, and a listing when the
 store gives one. Nothing older is read or reported. Its
 [RULES.md](https://github.com/walkthru-earth/opensensor-validator/blob/main/RULES.md)
@@ -57,31 +57,42 @@ some stores answer 403 for a file that its owner deleted. The table in
 
 ### Limits and what a check costs
 
-- One Thing usually costs 60 to 75 requests, however old it is. Each of the 24 files costs two,
+- One Thing usually costs 410 to 425 requests, however old it is. Each of the 200 files costs two,
   and each of the three months about four. A listing costs one more for each further 1,000 names
   of a month, up to 20 for one month. Links to files that are gone cost up to about 40 more, and
   each read that has to be tried again costs one. Left over Catalogs in folders with a date after
-  the check cost up to 70 more. The limit is the 60 seconds.
-  This was measured with 24 files in each month and an answer after 0.45 seconds, from a stand
+  the check cost up to 70 more. The limit is the 120 seconds.
+  This was measured with 200 files in the one month or 70 in each month and an answer after 0.45 seconds, from a stand
   in for the network.
 
   | Months in the store | Requests with a listing | Time | Requests without one | Time |
   | --- | --- | --- | --- | --- |
-  | 1 | 62 | 12 s | 60 | 11 s |
-  | 12 | 70 | 15 s | 66 | 14 s |
-  | 36 | 70 | 16 s | 66 | 14 s |
+  | 1 | 414 | 30 s | 412 | 29 s |
+  | 12 | 423 | 35 s | 418 | 33 s |
+  | 36 | 423 | 35 s | 418 | 33 s |
 
-- Three months are enough for the newest 24 files. A Thing that writes a file every 15 minutes
-  has them in 6 hours, so in at most two months. The third is for a month with only a few files.
-  A Thing that has fewer than 24 files in its newest three months is checked with those. A month
+- Three months are enough for the newest 200 files. A Thing that writes a file every 15 minutes
+  has them in about two days, so in at most two months. The third is for a month with only a few files.
+  A Thing that has fewer than 200 files in its newest three months is checked with those. A month
   counts when it has a file or a Catalog, so one whose files were deleted still counts while its
   Catalog is there.
-- The daily check reads the newest files only. It covers about 6 hours of a Thing that
-  writes a file every 15 minutes, and an older file is not checked again.
+- The 200 are two full days of 96 files and 8 more, for further files of a window such as `_02`. A board
+  sends its oldest file first, so the files that came since the last run are also the newest by name.
+  They are all checked when no more than 200 came. That holds for a run that starts late or is
+  skipped once, and for a board that was offline for about a day.
+- These files are not seen. When more than 200 come between two runs, such as after some days offline,
+  the oldest of them are not checked. Neither is a file that comes behind 200 newer ones, such as from an
+  old card or a copy that somebody uploads by hand. An older file is not checked again when it changes.
+- A wrong file marks its Thing until 200 newer files are there, which is about two days, or until it is
+  mended. That is far from the 30 days. After a move of the pins to another version of the spec the
+  files of the version before count as wrong for the same time.
+- The check reads the footer of each Parquet file and not its rows, the header mode of the validator.
+  The footer has the first and the last time, so rows outside the window of the name are found. A
+  damaged row, a wrong checksum and a wrong footer are not. See [deep mode](#deep-mode).
 - A listing of more than 20,000 names in one month is given up. The year and month Catalogs then
   lead to the newest files they link. When those Catalogs are more than two days behind the
   Collection, the store counts as not checked in full.
-- Files that start more than one day after the check are not read and take no place among the 24, so
+- Files that start more than one day after the check are not read and take no place among the 200, so
   a fault in them is not seen. While a store has such files it counts as not checked in full.
 - While such files are left out, a template link of the Collection that does not fit the newest file
   that was read shows only as the warning `OST-CRL-008`. It sets no mark, and it keeps an old one.
@@ -105,18 +116,32 @@ some stores answer 403 for a file that its owner deleted. The table in
   when `OST-NAM-004` names its folder.
 - A check during an upload can mark a Thing for one day, which never removes it from the
   Catalog, since that takes 30 days.
-- The check runs in a process of its own. It starts no read after 60 seconds or 64 MiB, and
-  a process that still runs after 90 seconds is stopped.
+- The check runs in a process of its own. It starts no read after 120 seconds or 64 MiB, and
+  a process that still runs after 150 seconds is stopped. A store that needs 1.6 seconds for each answer
+  ends in that time.
 - A limit, a crash or a report that cannot be read never marks a Thing. It is a warning that
   the store was not checked, or not in full. `store_checked` in `index.json` says when it last was.
 - Both commands first run the validator once on a small good store from its own tests. When
   that fails they stop before they read any Thing.
-- In the worst case one Thing takes 234 seconds. That is 64 for three tries to read the
-  Collection, 80 for its checks and 90 for its store. So at least 16 Things get every check in
-  the 10 minutes, eight at a time and two after each other. At about 15 seconds for one
-  Thing, as measured on two, about 320 fit.
+- In the worst case one Thing takes 294 seconds. That is 64 for three tries to read the
+  Collection, 80 for its checks and 150 for its store. So at least 16 Things get every check in
+  the 10 minutes, eight at a time and two after each other. At about 35 seconds for one
+  Thing, as measured on two from outside GitHub, about 135 fit. Above that the Things take turns, and
+  above twice that a turn comes less often than every two days, so files are missed again.
 - A store whose turn comes after the 10 minutes is not checked in that run, which is a
   warning too.
+
+### Deep mode
+
+The validator recommends its deep mode for a daily check, and it also reads every row. On 2026-12-31 it
+cost the same requests and time as the header mode for the newest 200 files of the two Things, 25 and
+54 percent more bytes, and found nothing more. It is not in use yet. It needs these first.
+
+- Test stores with right rows. `test/store-months.mjs` changes the footers and not the rows.
+- A look at the memory. Up to eight files are unpacked at a time for each of eight Things, and the memory
+  limit of the process does not count buffers.
+- A decision on what its rules do to a Thing, since `OST-ITM-004`, `OST-ITM-011`, `OST-ROW-006`,
+  `OST-ROW-008` and `OST-ROW-009` would mark it as `invalid`.
 
 ### How a mark ends
 
@@ -170,7 +195,7 @@ Both follow the same idea as the table above.
 - The self test shows that the validator starts and works on a local folder. It does not show
   that reads over the network work.
 - A marked Thing whose store is so slow that the newest three months, with any left over Catalogs,
-  take longer than the 60 seconds keeps its mark also when it was mended. The age of a store is no
+  take longer than the 120 seconds keeps its mark also when it was mended. The age of a store is no
   reason for that.
 
 ### In a pull request

@@ -52,10 +52,14 @@ export const writerOf = (path, thumbnail) => {
 // The validator starts no read after totalMs, and one that runs then ends within its own 20 seconds. So only a check
 // that hangs is still there after graceMs and is killed. A listing of more than listNames names in one month is given up,
 // and the links of the Catalogs then lead to the newest files.
-// maxMonths has to reach the newest maxFiles files. A board that writes every 15 minutes has 24 of them in 6 hours, so
-// they lie in at most two months. The third is for a month that has only a few, such as after a board was off. Each month
-// costs about 4 reads more, also when its files are not needed, so the number is small.
-export const STORE_LIMITS = { maxFiles: 24, maxMonths: 3, totalMs: 60_000, graceMs: 30_000, totalBytes: 64 * 1024 * 1024, concurrency: 4, listNames: 20_000 };
+// maxFiles is two full days of 96 files, one for each 15 minutes, and 8 more for further files of a window. A board sends its
+// oldest file first, so what came since the last run is the newest by name too. 200 of them are enough for a run that
+// starts late or is skipped once, and for a board that was offline for about a day.
+// A store that needs 1.6 seconds for each answer has all 200 files read within totalMs with this concurrency. A test counts it.
+// maxMonths has to reach the newest maxFiles files. They are of about two days, so they lie in at most two months. The third
+// is for a month that has only a few, such as after a board was off. Each month costs about 4 reads more, also when its
+// files are not needed, so the number is small.
+export const STORE_LIMITS = { maxFiles: 200, maxMonths: 3, totalMs: 120_000, graceMs: 30_000, totalBytes: 64 * 1024 * 1024, concurrency: 8, listNames: 20_000 };
 const [MAX_LINES, MAX_TEXT] = [20, 400];
 
 // The rules that say something was not read. OST-LNK-005 says without a listing how far the Catalogs are behind. The host
