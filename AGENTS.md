@@ -130,12 +130,13 @@ Rules that hold in every repo.
 - A fault that is not the board's own is 503 there, never 401, 403 or 404, since a board stops on those. No key, token, UUID or fetched text goes into its log, and
   no secret or text of source.coop into an answer. `SETTINGS_CHECK` finds a wrong secret or setting before any other check.
 - `ObjectNotAccepted` with 400 is final, since a board passes over the file and does not offer it again by itself. The spec has it in "Refused files". `passedOver` in `files.ts` names the faults, which are
-  the date, the mobility, the size and a damaged footer of a data file, and the size alone of a File Item. A Collection, a guide and a probe never get it, nor does a fault of a key, a license, an address,
+  the date, the mobility, the size and a footer of a data file that is damaged or of another Thing, and the size alone of a File Item. A Collection, a guide and a probe never get it, nor does a fault of a key, a license, an address,
   the number of requests or a transfer. Tests check it.
 - A moving file goes in only when the owner said yes and its window starts at or after the time in `gateway/moving.json` of the same side. That time is the start of a quarter of an hour, so no
   window is partly before it. A line that cannot be read is a 503 and never a refusal. A data file that does not say if the Thing moves is refused. That file holds UUIDs and times and
-  never who asked or how. It is written by `scripts/host-thing.mjs --moving` only, a time is always later than each one before, and each Thing in it is in the list of keys of its side.
+  never who asked or how. It is written by `scripts/host-thing.mjs --moving` only, a time is always later than each one before and never earlier than the commit that brings it to main, and each Thing in it is in the list of keys of its side.
   `movingError` marks a hosted Thing that moves with no line. The notice in the form and in [docs/hosting.md](docs/hosting.md#a-sensor-that-moves) says the risks and never promises that a home is hidden.
+  [Which names become public](docs/hosting.md#which-names-become-public) names every place where a name can stand next to the UUID. Keep it complete, and never send a person who asked by mail to a public form or to an entry with a contact.
 - The day of a file may be one day ahead and `updated` of a Collection two, since it is the end of the last file. `files.ts` and `plan-guard.mjs` have the same limits.
 - Source Cooperative hosts the files of the shared store. Walkthru.Earth runs that place and the upload service, gives the keys and does removals. Never write that Walkthru.Earth hosts files. Tests check it.
 - The sizes in `files.ts` are what a board can write, and a data file above them is refused for good, so follow the firmware. `MAX_FILES` and `MAX_STORED` in `plan-guard.mjs` are the limit of one Thing in a shared store.

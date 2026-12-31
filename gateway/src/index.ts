@@ -27,7 +27,7 @@ const unavailable = () => refuse(503, 'ServiceUnavailable', 'Try again later');
 const FAULTS: Record<Fault, string> = {
   DateInFuture: 'The date is too far ahead',
   EntityTooLarge: 'The file is too large',
-  InvalidFile: 'The data file is damaged, or does not say if the Thing moves',
+  InvalidFile: 'The data file is damaged, is of another Thing, or does not say if the Thing moves',
   InvalidItem: 'The File Item is not one of this Thing',
   InvalidCollection: 'The Collection is not the one of this Thing',
   LicenseNotAllowed: 'Data in this place has the license CC-BY-4.0',
