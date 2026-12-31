@@ -170,7 +170,7 @@ write, about a day of them.
 
 - To see a plan first, run the script on a computer. **Run workflow** on the
   Actions page does the whole daily job at once.
-- Only the upload step gets the credentials.
+- Only the upload step gets the credentials, and the one of the [copy of the network Catalog](network-copy.md).
 - A failed sign in or write, and exit code 3 or 4 of the plan, do not stop the network
   page. The job `store` then fails, so the owner sees it.
 - The access covers the whole product, not one prefix. The environment keeps the

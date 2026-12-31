@@ -14,6 +14,7 @@ The data stays in that store. Nothing is copied into this repository.
 | The network page, with the state of each Thing | <https://registry.opensensor.space>, and in [Egyptian Arabic](https://registry.opensensor.space/ar-EG/) |
 | The form to add a Thing | <https://registry.opensensor.space/admin/> |
 | The Catalog for programs | <https://registry.opensensor.space/catalog.json> |
+| A copy of that Catalog as plain files at Source Cooperative | <https://source.coop/walkthru-earth/opensensor-space>, see [docs/network-copy.md](docs/network-copy.md) |
 | Every registered Thing with its place, dates and errors | <https://registry.opensensor.space/index.json> |
 | The entries | [things/](things) |
 | The data | In the store of each Thing. The Collection of the Thing leads to it |
@@ -201,7 +202,8 @@ how the 30 days are counted.
 
 The same workflow writes the Catalogs inside the shared place that Walkthru.Earth runs and Source Cooperative hosts, see
 [docs/store-catalogs.md](docs/store-catalogs.md). The [hosted Things](docs/hosting.md) are in that store too. This registry cannot write into
-the bucket of another owner.
+the bucket of another owner. The root of the product, the folder above it, gets a copy of `catalog.json` from the
+same build, see [docs/network-copy.md](docs/network-copy.md).
 
 ## Languages
 
@@ -240,6 +242,7 @@ the files and the rules that hold for all of them.
 | [docs/cms.md](docs/cms.md) | The form in `admin/`, its sign in and its update |
 | [docs/guest.md](docs/guest.md) | The Worker for people without a GitHub account |
 | [docs/store-catalogs.md](docs/store-catalogs.md) | The Catalogs inside one store |
+| [docs/network-copy.md](docs/network-copy.md) | The copy of the network Catalog at the root of the product |
 | [docs/hosting.md](docs/hosting.md) | A place for a Thing that has no store, for owners and maintainers |
 | [docs/languages.md](docs/languages.md) | The texts of the pages and how to translate them |
 | [docs/brand.md](docs/brand.md) | The logo, colors and fonts |
@@ -255,6 +258,7 @@ part that is not set up, with a notice.
 | The protection of `main` | The ruleset of step 7. Its review of code owners is not optional, since the check alone cannot protect the workflows and the scripts |
 | The links to the form | `FORM_SIGN_IN` for the form and `FORM_GUEST` for the way without an account, step 9 |
 | The store Catalogs | `CATALOG_STORE_URL` and `CATALOG_ROLE_ARN`, [docs/store-catalogs.md](docs/store-catalogs.md) |
+| The copy of the network Catalog | The site, the store Catalogs and `NETWORK_COPY_URL`, [docs/network-copy.md](docs/network-copy.md#turn-it-on) |
 | The bot for people without an account | `INTAKE_BOT_LOGIN` and a Worker, [docs/guest.md](docs/guest.md#owner-setup) |
 | The place for Things without a store | A service account at source.coop and a Worker, [docs/hosting.md](docs/hosting.md#owner-setup) |
 

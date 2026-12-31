@@ -1066,9 +1066,11 @@ test('Cairo has the letters docs/brand.md names, and each page names it after Qu
 
 test('a title in the README of the site cannot become another character', () => {
   const line = (title) => /^- (.*)$/m.exec(renderReadme({ links: [{ rel: 'child', title, href: 'https://a.example/' }] }, spec.portolan))[1];
-  for (const [title, shown] of [['&lt;b&gt; &#60; &#x3C; &amp;', '\\&lt;b\\&gt; \\&#60; \\&#x3C; \\&amp;'], ['\\&lt;', '\\\\\\&lt;'], ['R&D & co; [x]', 'R&D & co; \\[x\\]']]) {
+  for (const [title, shown] of [['&lt;b&gt; &#60; &#x3C; &amp;', '\\&lt;b\\&gt; \\&#60; \\&#x3C; \\&amp;'], ['\\&lt;', '\\\\\\&lt;'], ['R&D & co; [x]', 'R&D & co; \\[x\\]'], ['x ` y', 'x \\` y']]) {
     assert.equal(line(title), `[${shown}](<https://a.example/>)`);
   }
+  const evil = renderReadme({ links: [{ rel: 'child', title: 'x', href: 'https://a.example/`b`](https://evil.example/)/collection.json' }] }, spec.portolan);
+  assert.ok(evil.includes('[x](<https://a.example/%60b%60%5D(https://evil.example/)/collection.json>)'));
 });
 
 test('a line of the errors and warnings follows the rule of a title', () => {
@@ -1099,13 +1101,13 @@ test('the jobs that can sign in run no package and no check, and the settings th
   const { jobs } = YAML.parse(read('.github/workflows/daily.yml'));
   assert.equal(jobs.build.permissions['id-token'], undefined);
   assert.equal(jobs.build.environment, undefined);
-  for (const name of ['store', 'deploy']) assert.doesNotMatch(JSON.stringify(jobs[name]), /npm |npx |build\.mjs|validate\.mjs|store-catalog\.mjs|scripts\/lib|validator/);
+  for (const name of ['store', 'deploy']) assert.doesNotMatch(JSON.stringify(jobs[name]), /npm |npx |build\.mjs|validate\.mjs|store-catalog\.mjs|network-copy\.mjs|scripts\/lib|validator/);
   // The setup fetches and installs the pinned validator, so only a job that cannot sign in runs it.
   assert.match(JSON.stringify(jobs.build), /npm run setup/);
   assert.deepEqual(Object.keys(jobs), ['build', 'store', 'deploy']);
   assert.deepEqual(Object.keys(jobs).filter((name) => jobs[name].environment === 'catalog'), ['store']);
   // Each job that can sign in. It installs nothing, checks out only this repository and runs only the named scripts.
-  const scripts = { store: ['scripts/store-upload.mjs'], deploy: [] };
+  const scripts = { store: ['scripts/store-upload.mjs', 'scripts/store-upload.mjs'], deploy: [] };
   assert.deepEqual(Object.keys(jobs).filter((name) => jobs[name].permissions['id-token'] || jobs[name].environment), Object.keys(scripts));
   for (const [name, wanted] of Object.entries(scripts)) {
     const { steps } = jobs[name];
@@ -1161,11 +1163,12 @@ test('no backup and no key is in the repository, and git ignores one that is put
 test('the store plan is kept out of the checkout and uploaded from where it was put', () => {
   const { jobs } = YAML.parse(readFileSync(join(ROOT, '.github/workflows/daily.yml'), 'utf8'));
   const downloads = Object.values(jobs).flatMap(({ steps }) => steps).filter((s) => s.uses?.startsWith('actions/download-artifact@'));
-  assert.deepEqual(downloads.map((s) => s.with), [{ name: 'store-plan', path: '${{ runner.temp }}/store-plan' }], 'nothing is downloaded into the checkout');
+  assert.deepEqual(downloads.map((s) => s.with), ['store-plan', 'network-copy'].map((name) => ({ name, path: `\${{ runner.temp }}/${name}` })), 'nothing is downloaded into the checkout');
   const { steps } = jobs.store;
-  assert.ok(steps.includes(downloads[0]));
+  for (const step of downloads) assert.ok(steps.includes(step));
   const uploads = steps.filter((s) => s.run?.includes('store-upload.mjs')).map((s) => s.run.trim());
-  assert.deepEqual(uploads, ['node scripts/store-upload.mjs "${RUNNER_TEMP}/store-plan" "${STORE_URL}"']);
+  assert.deepEqual(uploads, ['node scripts/store-upload.mjs "${RUNNER_TEMP}/store-plan" "${STORE_URL}"',
+    'node scripts/store-upload.mjs "${RUNNER_TEMP}/network-copy" "${COPY_URL}" --network-copy']);
 });
 
 const STORE = 'https://store.example/bucket/net';
