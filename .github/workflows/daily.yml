@@ -49,7 +49,7 @@ jobs:
   build:
     name: Build
     if: github.repository == 'walkthru-earth/opensensor-registry' && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 75
     permissions:
       contents: read # To check out the repository
@@ -132,7 +132,7 @@ jobs:
     name: Store
     needs: build
     if: needs.build.outputs.store == 'true'
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 45
     # The service account of the store trusts only this environment.
     environment: catalog
@@ -181,7 +181,7 @@ jobs:
     name: Deploy
     needs: build
     if: needs.build.outputs.site == 'true'
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 15
     environment:
       name: github-pages
