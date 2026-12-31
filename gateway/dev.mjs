@@ -36,7 +36,8 @@ try {
 mkdirSync(join(here, '.dev'), { recursive: true });
 writeFileSync(config, `${JSON.stringify(settings, null, 2)}\n`);
 // A variable that names an environment of wrangler has no meaning here, and one that names another Worker would win over the settings.
-const { WRANGLER_CI_OVERRIDE_NAME, ...env } = process.env;
-const { status, error } = spawnSync(join(here, 'node_modules/.bin/wrangler'), [...args, '--config', config], { stdio: 'inherit', env: { ...env, CLOUDFLARE_ENV: '' } });
+// wrangler also reads it from a file .env when it is not set or empty, so it gets the right name.
+const env = { ...process.env, CLOUDFLARE_ENV: '', WRANGLER_CI_OVERRIDE_NAME: settings.name };
+const { status, error } = spawnSync(join(here, 'node_modules/.bin/wrangler'), [...args, '--config', config], { stdio: 'inherit', env });
 if (error) complain(`wrangler did not start, ${error.message}. Run npm ci --ignore-scripts in gateway/`);
 process.exitCode = status ?? 1;
