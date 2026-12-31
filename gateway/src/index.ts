@@ -3,7 +3,8 @@
 //
 // A board stops until a person acts on 401, 403 and most other answers from 400 to 499. It waits and tries again on 408, 429, 5xx
 // and the codes RequestTimeTooSkewed and XAmzContentSHA256Mismatch. So a fault that is not the board's own is always 503.
-import { encoded, isAhead, kindOf, type Fault } from './files.ts';
+// ObjectNotAccepted is about one file, and a board that knows it goes on with the next one.
+import { codeOf, encoded, isAhead, kindOf, movingSince, startOf, type Fault } from './files.ts';
 import { checkOf, secretOf, versionOf, type Settings } from './keys.ts';
 import { OUTSIDE, type Outside } from './outside.ts';
 import { isSignedWith, sha256, type Signed } from './sigv4.ts';
@@ -28,7 +29,7 @@ const FAULTS: Record<Fault, string> = {
   InvalidItem: 'The File Item is not one of this Thing',
   InvalidCollection: 'The Collection is not the one of this Thing',
   LicenseNotAllowed: 'Data in this place has the license CC-BY-4.0',
-  MovingThing: 'This place is only for a Thing that does not move',
+  MovingThing: 'This place has no yes for files of this Thing from a time when it moved',
   PublicEndpointWrong: 'The Collection must name the public address of this place',
 };
 
@@ -49,7 +50,7 @@ const read = async (request: Request, length: number) => {
   return at === length ? body : undefined;
 };
 
-const take = async (request: Request, env: Env, { fetcher, clock, memory, hosted: things }: Outside) => {
+const take = async (request: Request, env: Env, { fetcher, clock, memory, hosted: things, moving }: Outside) => {
   // A setting that is missing or wrong is our fault, so it is looked at before anything a board could get wrong. SETTINGS_CHECK
   // covers the master secret, the host name and the place.
   const url = new URL(request.url);
@@ -93,7 +94,8 @@ const take = async (request: Request, env: Env, { fetcher, clock, memory, hosted
   }
 
   // What it holds.
-  if (isAhead(name, clock())) return refuse(400, 'DateInFuture', FAULTS.DateInFuture);
+  const wrong = (fault: Fault) => refuse(400, codeOf(fault, kind), FAULTS[fault]);
+  if (isAhead(name, clock())) return wrong('DateInFuture');
   if (!/^[0-9a-f]{64}$/.test(payload)) return refuse(400, 'InvalidRequest', 'The SHA-256 of the body is missing');
   const length = request.headers.get('content-length') ?? '';
   if (!/^\d{1,15}$/.test(length)) return refuse(411, 'MissingContentLength', 'The length is missing');
@@ -102,8 +104,10 @@ const take = async (request: Request, env: Env, { fetcher, clock, memory, hosted
   const body = await read(request, Number(length));
   if (!body) return refuse(408, 'RequestTimeout', 'The body did not arrive whole');
   if (await sha256(body) !== payload) return refuse(400, 'XAmzContentSHA256Mismatch', 'The body is not the one that was signed');
-  const fault = kind.faultOf?.(body, { thing, platform: env.UPSTREAM, bucket: env.BUCKET, prefix: env.PREFIX, now: clock() });
-  if (fault) return refuse(400, fault, FAULTS[fault]);
+  const fault = kind.faultOf?.(body, {
+    thing, platform: env.UPSTREAM, bucket: env.BUCKET, prefix: env.PREFIX, now: clock(), start: startOf(name), since: movingSince(moving, thing),
+  });
+  if (fault) return wrong(fault);
 
   // A Content-MD5 of the board ends here. The SHA-256 says the same, and a wrong MD5 of one file must not trouble the session of all.
   const answer = await put({ path, kind, body, payload }, env, fetcher, clock, memory);

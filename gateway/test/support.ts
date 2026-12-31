@@ -145,7 +145,7 @@ export const startSource = async () => {
   // What the Worker hands to fetch, since Node.js adds a cache-control of its own to a request with If-None-Match.
   const handed: Request[] = [];
   const fetcher: typeof fetch = (url, init) => { handed.push(new Request(url as string, init)); return fetch(url, init); };
-  const outside: Outside = { fetcher, clock: () => clock.now, memory: {}, hosted: { [THING]: VERSION } };
+  const outside: Outside = { fetcher, clock: () => clock.now, memory: {}, hosted: { [THING]: VERSION }, moving: {} };
   const send = async (name: string, change?: Change) => handle(await boardPut(name, change), env, outside);
   const uploads = () => got.filter(({ path }) => path !== '/.sts');
   const close = () => new Promise<void>((done) => { server.close(() => done()); server.closeAllConnections(); });

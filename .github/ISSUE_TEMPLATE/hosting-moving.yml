@@ -1,0 +1,68 @@
+name: Host my moving Thing
+description: Ask for a public place for the data of a sensor that moves, and so for its trips
+title: "Host a moving Thing"
+body:
+  # The last step of docs/hosting.md#the-first-real-upload takes this block out.
+  - type: markdown
+    attributes:
+      value: |
+        **Places open after a first test with a board of our own.** You can ask for one now, and the request waits until then.
+  - type: markdown
+    attributes:
+      value: |
+        For the owner of an OpenSensor board that is carried or drives, and who has no object store. For a sensor that stays in one place use the form [Host my Thing](https://github.com/walkthru-earth/opensensor-registry/issues/new?template=hosting.yml). How it works is in [docs/hosting.md](https://github.com/walkthru-earth/opensensor-registry/blob/main/docs/hosting.md#a-sensor-that-moves).
+        Source Cooperative hosts the files. Walkthru.Earth runs the shared place there, gives the key and does removals.
+  - type: markdown
+    attributes:
+      value: |
+        **This makes trips public.** Anyone can see where the sensor was, every 10 seconds, as an area of about 0.74 km², with the time and the readings. This can show where you live and work, and when nobody is home.
+
+        **It cannot be taken back.** Files are never changed, and anyone can copy them. We can remove our files when you ask, but not the copies of others.
+
+        **It is meant for research and education, but not limited to them.** The licence CC BY 4.0 lets anyone use the data for any purpose, also for business.
+
+        **This request is public.** It puts your GitHub name next to the Thing ID, and so next to the trips. If you do not want that, write to hi@walkthru.earth and do not send this form.
+  - type: input
+    id: thing
+    attributes:
+      label: Thing UUID
+      description: The app shows it in the settings of the device
+      placeholder: 123e4567-e89b-12d3-a456-426614174000
+    validations:
+      required: true
+  - type: input
+    id: board
+    attributes:
+      label: Board and sensors
+      description: The board needs a receiver for its position, such as the one of the Waveshare SIM7670G
+      placeholder: Waveshare SIM7670G with SEN63C
+    validations:
+      required: true
+  - type: textarea
+    id: purpose
+    attributes:
+      label: What does it measure, and for whom
+      description: One or two sentences. Do not write a name, a street address, a route, a key or a password
+    validations:
+      required: true
+  - type: checkboxes
+    id: terms
+    attributes:
+      label: Please confirm
+      options:
+        - label: I own this board or may speak for its owner
+          required: true
+        - label: I chose to publish where this sensor goes. I know this can show where I live and work, and when I am away
+          required: true
+        - label: I know that anyone can copy the files and that they cannot be taken back
+          required: true
+        - label: I know that the licence is CC BY 4.0, for any use, also by a business
+          required: true
+        - label: Everyone who carries the sensor or travels with it knows this and agrees
+          required: true
+        - label: I took the files it made as Moving before today off the card, and I know that a test upload is public too
+          required: true
+        - label: If this sensor was Fixed at my home before, I know that this area may be public already
+          required: true
+        - label: Walkthru.Earth may stop the upload or take the data down, and I keep my own copy
+          required: true

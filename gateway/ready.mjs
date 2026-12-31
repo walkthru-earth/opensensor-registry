@@ -1,24 +1,29 @@
 // Stops a deploy that is not exactly what is on main, or that would give a key back that has ended. The list of hosted Things is
-// part of the Worker. With --list it looks at the lists and the settings only, for CI. With --dev it is about the gateway of
+// part of the Worker, and so is the one of those that may move. With --list it looks at the lists and the settings only, for CI. With --dev it is about the gateway of
 // development, which may be deployed from any branch, docs/environments.md.
 import { execFileSync } from 'node:child_process';
 import { ROOT } from '../scripts/lib/spec.mjs';
-import { HOSTED_DEV_FILE, HOSTED_FILE, endedVersions, onBothSides, readDevSettings, readHosted, readSettings } from '../scripts/lib/hosting.mjs';
+import { endedVersions, listsOf, onBothSides, readDevSettings, readSettings, strangersOf } from '../scripts/lib/hosting.mjs';
 import { complain, say } from '../scripts/lib/text.mjs';
 
 const git = (...args) => execFileSync('git', ['-C', ROOT, ...args], { encoding: 'utf8' }).trim();
-const countOf = (file, name) => {
-  const count = Object.keys(readHosted(file)).length;
-  const ended = endedVersions(ROOT, `gateway/${name}`);
-  if (ended.length > 0) throw new Error(`${name} has a version that was used before, for ${ended.join(', ')}. Run host-thing.mjs with --new-key, or take the line out`);
-  return count;
+const countOf = (side) => {
+  const [hosted, moving] = ['hosted', 'moving'].map((name) => `${name}${side === 'development' ? '-dev' : ''}.json`);
+  const lists = listsOf(side);
+  const ended = endedVersions(ROOT, `gateway/${hosted}`);
+  if (ended.length > 0) throw new Error(`${hosted} has a version that was used before, for ${ended.join(', ')}. Run host-thing.mjs with --new-key, or take the line out`);
+  const strangers = strangersOf(lists);
+  if (strangers.length > 0) throw new Error(`${moving} has ${strangers.join(', ')}, which ${hosted} does not have. Take the line out`);
+  const old = endedVersions(ROOT, `gateway/${moving}`);
+  if (old.length > 0) throw new Error(`${moving} has a time that is not later than each one before, for ${old.join(', ')}. Take the line out and run host-thing.mjs with --moving`);
+  return Object.keys(lists.hosted).length;
 };
 try {
   const [dev, list] = ['--dev', '--list'].map((option) => process.argv[2] === option);
   const { HOSTNAME, UPSTREAM, BUCKET, PREFIX, SETTINGS_CHECK } = dev ? readDevSettings() : readSettings();
-  const count = countOf(HOSTED_FILE, 'hosted.json');
+  const count = countOf('production');
   // A fault in the list of development must not hold up a deploy of production, which can be the end of a key. CI looks at both.
-  const tests = dev || list ? countOf(HOSTED_DEV_FILE, 'hosted-dev.json') : 0;
+  const tests = dev || list ? countOf('development') : 0;
   const both = dev || list ? onBothSides() : [];
   if (both.length > 0) throw new Error(`hosted.json and hosted-dev.json both have ${both.join(', ')}, and no Thing is on both sides`);
   if (list) {

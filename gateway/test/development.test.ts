@@ -90,6 +90,9 @@ test('its settings share nothing with production but the service', () => {
   assert.ok(config.ratelimits[0].simple.limit < 20);
   assert.deepEqual([config.workers_dev, config.preview_urls, config.observability.enabled, config.routes], [false, false, false, [{ pattern: development.gateway.host, custom_domain: true }]]);
   assert.notEqual(DEVELOPMENT.hosted, OUTSIDE.hosted);
+  assert.notEqual(DEVELOPMENT.moving, OUTSIDE.moving);
+  const list = (name: string) => JSON.parse(readFileSync(new URL(`../${name}.json`, import.meta.url), 'utf8'));
+  assert.deepEqual([DEVELOPMENT.hosted, DEVELOPMENT.moving], [list('hosted-dev'), list('moving-dev')]);
   assert.notEqual(DEVELOPMENT.memory, OUTSIDE.memory);
   assert.deepEqual(Object.keys(dev), ['fetch']);
   assert.ok(!JSON.stringify(config).includes(SOURCE_KEY));
@@ -112,7 +115,7 @@ test('each command of it names its own settings, and nothing else is run', () =>
 const root = fileURLToPath(new URL('../..', import.meta.url));
 const copy = mkdtempSync(join(tmpdir(), 'gateway-development-'));
 after(() => rmSync(copy, { recursive: true, force: true }));
-for (const path of ['scripts', 'gateway/src', 'gateway/dev.mjs', 'gateway/ready.mjs', 'gateway/hosted.json', 'gateway/hosted-dev.json', 'gateway/wrangler.toml', 'gateway/package.json', 'package.json', 'places.json', 'spec.json']) cpSync(join(root, path), join(copy, path), { recursive: true });
+for (const path of ['scripts', 'gateway/src', 'gateway/dev.mjs', 'gateway/ready.mjs', 'gateway/hosted.json', 'gateway/hosted-dev.json', 'gateway/moving.json', 'gateway/moving-dev.json', 'gateway/wrangler.toml', 'gateway/package.json', 'package.json', 'places.json', 'spec.json']) cpSync(join(root, path), join(copy, path), { recursive: true });
 const started = join(copy, 'started.json');
 const tool = join(copy, 'gateway/node_modules/.bin/wrangler');
 mkdirSync(join(copy, 'gateway/node_modules/.bin'), { recursive: true });

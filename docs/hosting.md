@@ -26,6 +26,7 @@ flowchart LR
   GATE -- "PUT with its own key" --> STORE[("source.coop<br/>one store, a folder for each Thing")]
   STORE --> DAILY["daily workflow<br/>Catalogs and the network page"]
   LIST["gateway/hosted.json"] --> GATE
+  YES["gateway/moving.json"] --> GATE
 ```
 
 - All hosted Things share the store that the daily workflow already reads, `https://data.source.coop/walkthru-earth/opensensor-space/dev/`.
@@ -40,13 +41,16 @@ flowchart LR
 
 Read this first. A copy that somebody made of public data cannot be called back.
 
-- **Fixed sensors only, for now.** The files of a sensor that moves show where a person was and when. The Worker refuses them at the
-  first file.
-- **Files from a time when the sensor moved must leave the card first.** A board sends its oldest file first and stops at one that is refused, so
-  no newer file would follow. Copy those files, then take them off the card before the first upload. A firmware that skips such a file is not there yet.
-- **Files with a day in the future must leave the card too.** A board whose clock was wrong can have some. The Worker refuses a day more than one day ahead, and the
-  app shows `DateInFuture`. The board then stops at that file, also after a restart, and sends no newer file and no Collection. Copy all files of those days, take them off
-  the card and start the upload again. A file stays public under its name for good, so do not wait until its wrong day has come.
+- **A sensor that moves needs a yes of its own**, since its files show where a person was and when. Read [the part about it](#a-sensor-that-moves) first.
+  Without that yes the Worker refuses each file from a time when the sensor moved.
+- **Files from a time when the sensor moved must leave the card first**, for a sensor with no yes and for files that are older than the yes. A board sends its oldest
+  file first. Firmware v0.1.0 stops at one that is refused, also after a restart, and sends no newer file and no Collection. Copy those files, then take them off the
+  card before the first upload.
+- **Files with a day in the future must leave the card too.** A board whose clock was wrong can have some. The Worker refuses a day more than one day ahead. Copy all files of
+  those days, take them off the card and start the upload again. A file stays public under its name for good, so do not wait until its wrong day has come. A clock
+  that is some minutes or hours off loses no file.
+- **A firmware that knows the code `ObjectNotAccepted` goes on after both.** It passes over the refused file, keeps it on the card and never offers it to this place again, not even
+  after a later yes. So the files that must leave the card do no harm there, and the order of [the steps](#a-sensor-that-moves) counts.
 - **The place is public** as an H3 cell of about 0.74 km² [2]. Where few people live, a cell can point to one home.
 - **Indoor readings can show when people are at home.** CO2, noise, light or heat follow the people in a room. Each reading has its time. Everyone who lives
   or works there should know that the readings are public, and agree. Then a sensor indoors can have a place too.
@@ -56,6 +60,47 @@ Read this first. A copy that somebody made of public data cannot be called back.
 - **You can ask for a removal at any time**, as for [any Thing](../CONTRIBUTING.md#remove-a-thing). Walkthru.Earth does it within 30 days of the request. An
   old version of a deleted file can stay at source.coop for up to 90 more days [13], and copies that others made stay.
 - Walkthru.Earth can stop the upload or take the data down. Keep your own copy. The files also stay on the card of the board.
+
+## A sensor that moves
+
+Everyone may ask for it, by their own choice. It is off until then. Read this together with everybody who carries the sensor or travels with it.
+
+- **This makes trips public.** Anyone can see where the sensor was, every 10 seconds, as an area of about 0.74 km² [2], with the time and the readings. This can show
+  where you live and work, when you leave and when nobody is home, also without your name. All files have the same UUID, so all days belong together.
+- **It cannot be taken back.** Files are never changed, and anyone can copy them. Walkthru.Earth can remove the files here when you ask, but not the copies of others.
+- **It is meant for research and education, but not limited to them.** The licence CC BY 4.0 lets anyone use the data for any purpose, also for business.
+- **No part of a trip is left out**, and that includes the area around a home. Turn the board off where nobody should see it.
+- A sensor that was Fixed at a home before may have published that area already.
+- **The board needs a receiver for its position.** Of the boards of the firmware only the Waveshare SIM7670G has one. A trip with it was not tested yet. A row without a position has
+  no place, and a file without any has no File Item.
+
+**Ask, in this order.** An answer of the Worker is final for each file, so an early start loses files for this place.
+
+1. Send the form [Host my moving Thing](https://github.com/walkthru-earth/opensensor-registry/issues/new?template=hosting-moving.yml). **It is public** and puts your GitHub name next
+   to the UUID, and so next to the trips. If you do not want that, write to hi@walkthru.earth and do not send the form. Then the list holds the UUID and the time, and no name.
+2. Leave the upload off until a maintainer says that the place is open. Do not carry a sensor that is set to Fixed, since all its rows would name the wrong place. A sensor that has no key yet also needs the steps [for an owner](#for-an-owner).
+3. Copy the files from before that time that it made as Moving, and take them off the card.
+4. Set the sensor to Moving, and then turn the upload on. Only files whose 15 minutes started after the yes go in.
+
+**Stop.** You can do it at any time.
+
+| What you do | What happens |
+| --- | --- |
+| Turn the upload off in the app | It stops at once. The files wait on the card |
+| Set the sensor to Fixed | New rows have the cell that you picked on the map. Moving files that wait still go up |
+| Take the yes back, in the issue or by mail | After the next deploy the Worker refuses each further moving file. Set the sensor to Fixed as well, or its Collection still says moving, the board stops and [the daily check](checks.md#a-hosted-thing-that-moves) marks the Thing |
+| Ask for [a removal](../CONTRIBUTING.md#remove-a-thing) | As for a fixed Thing. Copies that others made stay |
+
+**How a reader tells moving from fixed.** An owner can change a sensor from one to the other, and finished files never change.
+
+| Where | Sign |
+| --- | --- |
+| A row | `location_source` is 1 for fixed, and 2 or 3 for moving |
+| A Parquet file | `thing.mobility` in its footer |
+| A File Item | `opensensor:mobility`. A fixed one has a `grid:code`, and a moving one has none |
+| The Collection and `index.json` | What the Thing is now. Older files can differ |
+
+Who wants only the data of fixed Things looks at each File Item and not at the Collection.
 
 ## For an owner
 
@@ -100,16 +145,16 @@ In this order. Each answer has the form of an S3 store, and the app shows its co
 | At most 20 files in 60 seconds for each Thing [3] | 429 `SlowDown` |
 | The path is one exact name that a board writes for its own Thing | 403 `AccessDenied` |
 | `If-None-Match: *` on a Parquet file, a File Item and the first test file, and on no other | 400 `InvalidRequest` |
-| The day in the name is at most one day ahead | 400 `DateInFuture` |
+| The day in the name is at most one day ahead | 400 `ObjectNotAccepted` |
 | The size, below | 411, 413 `EntityTooLarge` |
 | The body is whole and has the signed SHA-256 | 408, 400 `XAmzContentSHA256Mismatch` |
 | The content, below | 400 with a code of its own |
 
 | Name | Most | Content |
 | --- | --- | --- |
-| `thing=<uuid>/year=/month=/day=/data_HHMM.parquet`, also with `_NN` | 256 KiB | `MovingThing` when the footer says that the Thing moves |
-| The File Item beside it, `.json` | 40 KiB | `InvalidItem` for another Thing, `MovingThing` when it moves |
-| `thing=<uuid>/collection.json` | 96 KiB | `InvalidCollection`, `LicenseNotAllowed`, `MovingThing`, `DateInFuture` when `updated` is more than two days ahead, since it is the end of the last file, and `PublicEndpointWrong` when it does not name the store at `data.source.coop` |
+| `thing=<uuid>/year=/month=/day=/data_HHMM.parquet`, also with `_NN` | 256 KiB | `ObjectNotAccepted` when the footer says that the Thing moves and there is no yes for that time |
+| The File Item beside it, `.json` | 40 KiB | `InvalidItem` for another Thing, `ObjectNotAccepted` as for the Parquet file |
+| `thing=<uuid>/collection.json` | 96 KiB | `InvalidCollection`, `LicenseNotAllowed`, `MovingThing` when it moves and has no yes, `DateInFuture` when `updated` is more than two days ahead, since it is the end of the last file, and `PublicEndpointWrong` when it does not name the store at `data.source.coop` |
 | `thing=<uuid>/README.md` and `AGENTS.md` | 24 KiB | Not looked at |
 | `_probe/thing=<uuid>/create/` and `overwrite/`, the test | 256 bytes | Not looked at |
 
@@ -118,7 +163,8 @@ so look at them again when a board gets more columns or writes more rows.
 
 - **Parquet.** With 50 columns, the most of any board, one row each 10 seconds and nothing compressed, a file has at most about 95 kB. With one row each second, which the
   firmware allows and no board does, it has about 245 kB. The largest one in the public store on 2026-12-28 had 17.5 kB.
-- **File Item.** A fixed Thing has one cell, so with the 128 columns that the firmware allows it has less than 38 kB. The largest one in the store had 3.8 kB.
+- **File Item.** A fixed Thing has one cell, so with the 128 columns that the firmware allows it has less than 38 kB. The largest one in the store had 3.8 kB. A moving Thing has at most
+  90 cells in a file, one for each row, which add about 25 kB. With the 50 columns of the largest board that is under the limit too.
 - **Collection.** The firmware gives it 16 KiB and 960 bytes for each column, which is about 70 kB for the board with the most columns. The larger one of the two in the store has 29 kB.
 - **Guides.** 24 KiB is the limit of the firmware itself.
 
@@ -131,14 +177,20 @@ The root Catalog and the ones of a year and a month belong to the daily workflow
 - No key, no token and no text from source.coop goes into an answer or the log. The log has fixed words only.
 - It does not check a File Item or a Parquet file as a whole. The daily check of the registry does that.
 
-**A Thing that moves.** The footer of each Parquet file names the mobility as plain text, and the Parquet file goes first. So
-the Worker refuses the first data file. Only the two files of a test upload can be public by then, and they hold no place. If a
+**A file that is never taken.** `ObjectNotAccepted` with the status 400 is about one data file or File Item only, by the part "Refused files" in `PROFILE.md` of
+[stac-opensensor](https://github.com/walkthru-earth/stac-opensensor). The text beside the code says why. A board that knows the code goes on with its next file, and one that does not,
+such as firmware v0.1.0, stops as at any other 400. The Worker never gives it for a Collection, a guide or a test file, so a wrong license or public address always stops the board. The
+answer is final. So a clock that is off by minutes or hours must not lead to it, also around midnight in UTC, and a day counts as too far only when it starts more than 24 hours after now.
+
+**A Thing that moves.** `gateway/moving.json` has one line for each hosted Thing whose owner said yes, with the time of that yes. A moving file goes in only when the 15 minutes in its name
+start at that time or later. The footer of each Parquet file names the mobility as plain text, and the Parquet file goes first. So
+without a yes the Worker refuses the first data file. Only the two files of a test upload can be public by then, and they hold no place. If a
 later firmware wrote the footer in another way, the File Item right after it would be refused, and one Parquet file, 15 minutes of data
 with its cells, would be public. A board that is set to fixed and still carried around is not noticed here.
 
 ## For a maintainer
 
-Look at the request first. Is it one real board that stays in one place, and does its owner ask. For a sensor
+Look at the request first. Is it one real board, and does its owner ask. Does it stay in one place, or is it a request for [one that moves](#the-yes-of-a-thing-that-moves). For a sensor
 indoors, do the people there know.
 
 ```sh
@@ -162,6 +214,23 @@ Then, in this order
 nothing is stored. The list and the versions are public and are of no use without the master secret. `SETTINGS_CHECK` in `gateway/wrangler.toml` holds
 16 digits that fit the master secret and the settings of the place. The Worker and the script both compare it, so another file by mistake gives no key.
 
+### The yes of a Thing that moves
+
+The request comes by the form or by mail. Is it the owner who asks, and is each point of [the notice](#a-sensor-that-moves) clear to them. A request by mail needs the same answers as the form.
+The Thing needs a line in `gateway/hosted.json` first, and both can come in one pull request.
+
+```sh
+node scripts/host-thing.mjs <uuid> --moving
+```
+
+It writes the present time into `gateway/moving.json`. **Never write a name, an address or how the request came into the list, the commit or the pull request**, since the file and its past are public.
+
+1. Open a pull request with the list, merge it and deploy the Worker as above.
+2. Wait a minute, so that each place of Cloudflare has the new version. **Only then tell the owner** to set the sensor to Moving. A moving file that comes earlier is refused for good.
+
+**Take a yes back.** Take the line out in a pull request, merge it and deploy. A line that comes back needs a later time, so files from the time between never go in. The script does that by itself, and CI and
+`npm run deploy` compare the list with its past. The [end of a key](#end-the-key-of-one-thing) takes this line out too.
+
 ### A new key
 
 `node scripts/host-thing.mjs <uuid> --master <file> --new-key` writes a new key and a higher version. The old key ends with the deploy. The
@@ -169,7 +238,7 @@ board stops until its owner types the new one, and then sends what waited.
 
 ### End the key of one Thing
 
-1. Take its line out of `gateway/hosted.json` in a pull request and merge it.
+1. Take its line out of `gateway/hosted.json`, and out of `gateway/moving.json` when it has one, in a pull request and merge it.
 2. Deploy the Worker as above. **The key works until the deploy**, not until the merge.
 3. Each upload of the board now gets 403 `InvalidAccessKeyId`, and the board stops. An upload that had started can still end, so
    wait a minute before the next step.
@@ -343,7 +412,7 @@ checkout with new files in it. The sign in of step 8 stays in its terminal, so u
 - [ ] 11. **The removal**, only with a Thing that may lose all its files. End the key again and follow [Take the files of one Thing down](#take-the-files-of-one-thing-down) to its end. The next daily run ends green and does not bring the Thing back.
 - [ ] 12. **Look at the Worker** in the dashboard of Cloudflare, tab **Metrics** [14]. The CPU time stays below 10 ms, and the number of requests fits the files that were sent.
 - [ ] 13. **Write down** what you saw in [What was tested](#what-was-tested), also what was different, and take it out of the list of what was not.
-- [ ] 14. **Open the places**, once step 11 was done too. Take out the note at the top of this page and the first block of `.github/ISSUE_TEMPLATE/hosting.yml`, both in one pull request. A test
+- [ ] 14. **Open the places**, once step 11 was done too. Take out the note at the top of this page and the first block of `hosting.yml` and `hosting-moving.yml` in `.github/ISSUE_TEMPLATE/`, all in one pull request. A test
   checks that they go together. Then answer the requests that waited.
 
 ### The host name
@@ -432,7 +501,7 @@ On the same day, from outside against a deployed Worker with a name on its own d
 - The commands of steps 6 and 8 of the list with a made up key. The AWS CLI 2.44.8 put the bucket into the path and signed the body, and the answer was `InvalidAccessKeyId`.
 - The two `shasum` lines of step 5, with a Parquet file of the public store and the hash in its File Item.
 
-**Not tested.** The browser check with a board, how source.coop answers many sign ins and a session that has ended, a real board, the app, a write to source.coop with a service account key, an answer after the free
+**Not tested.** A trip of a board that moves, a real board that gets `ObjectNotAccepted`, the browser check with a board, how source.coop answers many sign ins and a session that has ended, a real board, the app, a write to source.coop with a service account key, an answer after the free
 plan is used up, and the commands that delete files. [The first real upload](#the-first-real-upload) has a list for that.
 
 The upload with a wrong MD5 in that list went in with the AWS CLI 2.44.8 against the Worker in the local runtime.

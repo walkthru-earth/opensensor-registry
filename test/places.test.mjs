@@ -6,10 +6,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { build } from '../scripts/build.mjs';
-import { checkThing } from '../scripts/lib/collection.mjs';
+import { checkThing, checkThings } from '../scripts/lib/collection.mjs';
 import { developmentCatalog, developmentRole, developmentStore, entriesIn } from '../scripts/lib/development.mjs';
 import { parseEntry, readEntry } from '../scripts/lib/entry.mjs';
-import { readSettings } from '../scripts/lib/hosting.mjs';
+import { HOSTED_DEV_FILE, HOSTED_FILE, MOVING_DEV_FILE, MOVING_FILE, listsOf, readSettings } from '../scripts/lib/hosting.mjs';
 import { PLACES, addressError, isArchive, readPlaces, storeError } from '../scripts/lib/places.mjs';
 import { ROOT, loadSpec } from '../scripts/lib/spec.mjs';
 import { addressOf } from '../scripts/store-catalog.mjs';
@@ -244,4 +244,27 @@ test('the build of development lists the Things of its folder and leaves out one
   assert.deepEqual(index.things.map(({ id }) => id), [THING]);
   // Without the side it is the public list, and none of them may be in it.
   assert.deepEqual((await run(optionsFor(pages))).things, []);
+});
+
+test('a hosted Thing that moves is marked without the yes of its owner, and a yes counts on its own side only', async () => {
+  const id = '7c1e4b9a-3d52-4f86-a0b7-e9d2c5f81a46';
+  const moving = JSON.parse(readFileSync(join(spec.folder, 'examples', `thing=${id}`, 'collection.json'), 'utf8'));
+  assert.equal(moving['opensensor:mobility'], 'moving');
+  const check = async (url, lists, more = {}) => {
+    const [found] = await checkThings([{ name: `${id}.yaml`, id, errors: [], ...parseEntry(`collection: ${url}\ncontact: octocat\n`) }], spec, { ...optionsFor({ [url]: moving }), lists, ...more });
+    return [found.status, found.errors, found.misplaced];
+  };
+  const own = `https://sensors.example/net/thing=${id}/collection.json`;
+  const yes = { [id]: '2026-10-01T00:00:00Z' };
+  const [status, errors, misplaced] = await check(own, { hosted: { [id]: 1 }, moving: {} });
+  assert.deepEqual([status, errors.length, misplaced], ['invalid', 1, undefined]);
+  assert.match(errors[0], /no yes of its owner/);
+  assert.deepEqual(await check(own, { hosted: { [id]: 1 }, moving: yes }), ['valid', [], undefined]);
+  // One in the store of its owner needs none, and the real lists have no such Thing.
+  assert.deepEqual(await check(own, { hosted: {}, moving: {} }), ['valid', [], undefined]);
+  assert.deepEqual(await check(own), ['valid', [], undefined]);
+  // Without lists of its own a run reads those of its side.
+  assert.notDeepEqual([HOSTED_FILE, MOVING_FILE], [HOSTED_DEV_FILE, MOVING_DEV_FILE]);
+  const read = (file) => JSON.parse(readFileSync(file, 'utf8'));
+  assert.deepEqual([listsOf(), listsOf('development')], [{ hosted: read(HOSTED_FILE), moving: read(MOVING_FILE) }, { hosted: read(HOSTED_DEV_FILE), moving: read(MOVING_DEV_FILE) }]);
 });
