@@ -52,8 +52,10 @@ A warning never starts the 30 days after which a Thing leaves the Catalog. The c
 store gives `unreachable` only when the Collection could not be read, or when a document of the
 board could not be read and none of the newest File Items was read together with its Parquet
 file. When one was, the store counts as not checked in full and the Thing is not marked, since
-some stores answer 403 for a file that its owner deleted. The table in
-`scripts/lib/store.mjs` sets this.
+some stores answer 403 for a file that its owner deleted. So when only the new data files cannot be
+read, the Thing shows as `unreachable` only at the third daily run after that began. The first two still
+find older files that can be read, and until then only a warning and an old `store_checked` show it.
+The table in `scripts/lib/store.mjs` sets this.
 
 ### Limits and what a check costs
 
@@ -78,8 +80,9 @@ some stores answer 403 for a file that its owner deleted. The table in
   Catalog is there.
 - The 200 are two full days of 96 files and 8 more, for further files of a window such as `_02`. A board
   sends its oldest file first, so the files that came since the last run are also the newest by name.
-  They are all checked when no more than 200 came. That holds for a run that starts late or is
-  skipped once, and for a board that was offline for about a day.
+  They are all checked when no more than 200 came. That holds up to about 50 hours between two runs, so
+  for a run that starts late, and for one that is skipped when the next one is not much later than
+  usual. It also holds for a board that was offline for about a day.
 - These files are not seen. When more than 200 come between two runs, such as after some days offline,
   the oldest of them are not checked. Neither is a file that comes behind 200 newer ones, such as from an
   old card or a copy that somebody uploads by hand. An older file is not checked again when it changes.

@@ -53,8 +53,8 @@ export const writerOf = (path, thumbnail) => {
 // that hangs is still there after graceMs and is killed. A listing of more than listNames names in one month is given up,
 // and the links of the Catalogs then lead to the newest files.
 // maxFiles is two full days of 96 files, one for each 15 minutes, and 8 more for further files of a window. A board sends its
-// oldest file first, so what came since the last run is the newest by name too. 200 of them are enough for a run that
-// starts late or is skipped once, and for a board that was offline for about a day.
+// oldest file first, so what came since the last run is the newest by name too. 200 of them are enough for up
+// to about 50 hours between two runs, so for one skipped run, and for a board that was offline for about a day.
 // A store that needs 1.6 seconds for each answer has all 200 files read within totalMs with this concurrency. A test counts it.
 // maxMonths has to reach the newest maxFiles files. They are of about two days, so they lie in at most two months. The third
 // is for a month that has only a few, such as after a board was off. Each month costs about 4 reads more, also when its
