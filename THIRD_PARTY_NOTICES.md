@@ -48,5 +48,5 @@ in `intake/public/brand/`, with their licences.
 
 | Files | Project | Source | License |
 | --- | --- | --- | --- |
-| `brand/quicksand.woff2` | Quicksand, Copyright 2019 The Quicksand Project Authors, with Reserved Font Name "Quicksand", Fontsource 6.0.0, Latin | <https://cdn.jsdelivr.net/fontsource/fonts/quicksand:vf@6.0.0/latin-wght-normal.woff2> | [OFL-1.1](brand/quicksand.LICENSE.txt) |
+| `brand/quicksand.woff2` | Quicksand, Copyright 2019 The Quicksand Project Authors, with Reserved Font Name "Quicksand", Fontsource 6.0.1, Latin | <https://cdn.jsdelivr.net/fontsource/fonts/quicksand:vf@6.0.1/latin-wght-normal.woff2> | [OFL-1.1](brand/quicksand.LICENSE.txt) |
 | `brand/cairo.woff2` | [Cairo](https://github.com/Gue3bara/Cairo), Copyright 2009 The Cairo Project Authors, Fontsource 6.0.0, Arabic | `files/cairo-arabic-wght-normal.woff2` in <https://registry.npmjs.org/@fontsource-variable/cairo/-/cairo-6.0.0.tgz> | [OFL-1.1](brand/cairo.LICENSE.txt) |
