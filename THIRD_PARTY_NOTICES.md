@@ -17,9 +17,9 @@ when one differs. [docs/cms.md](docs/cms.md) has the hash of the original packag
 
 | Files | Project | Source | License |
 | --- | --- | --- | --- |
-| `sveltia-cms.js`, `chunks/`, `locales/` | [Sveltia CMS](https://github.com/sveltia/sveltia-cms) 5.22.0, Copyright (c) 2026 Kohei Yoshino | <https://registry.npmjs.org/@sveltia/cms/-/cms-5.22.0.tgz> | [MIT](admin/sveltia-cms.LICENSE.txt) |
-| `fonts/source-sans-3-*.woff2` | Source Sans 3, Copyright 2010-2022 Adobe, with Reserved Font Name 'Source', Fontsource 5.3.2, Latin | <https://cdn.jsdelivr.net/fontsource/fonts/source-sans-3:vf@5.3.2/latin-wght-normal.woff2> and `latin-wght-italic.woff2` there | [OFL-1.1](admin/fonts/source-sans-3.LICENSE.txt) |
-| `fonts/noto-mono.woff2` | Noto Mono, Fontsource 5.3.1, Latin | <https://cdn.jsdelivr.net/fontsource/fonts/noto-mono@5.3.1/latin-400-normal.woff2> | [OFL-1.1](admin/fonts/noto-mono.LICENSE.txt) |
+| `sveltia-cms.js`, `chunks/`, `locales/` | [Sveltia CMS](https://github.com/sveltia/sveltia-cms) 5.28.1, Copyright (c) 2026 Kohei Yoshino | <https://registry.npmjs.org/@sveltia/cms/-/cms-5.28.1.tgz> | [MIT](admin/sveltia-cms.LICENSE.txt) |
+| `fonts/source-sans-3-*.woff2` | Source Sans 3, Copyright 2010-2022 Adobe, with Reserved Font Name 'Source', Fontsource 6.0.1, Latin | <https://cdn.jsdelivr.net/fontsource/fonts/source-sans-3:vf@6.0.1/latin-wght-normal.woff2> and `latin-wght-italic.woff2` there | [OFL-1.1](admin/fonts/source-sans-3.LICENSE.txt) |
+| `fonts/noto-sans-mono.woff2` | Noto Sans Mono, Copyright 2022 The Noto Project Authors, Fontsource 6.0.1, Latin | <https://cdn.jsdelivr.net/fontsource/fonts/noto-sans-mono@6.0.1/latin-400-normal.woff2> | [OFL-1.1](admin/fonts/noto-sans-mono.LICENSE.txt) |
 | `fonts/material-symbols-outlined.woff2` | Material Symbols Outlined, Copyright 2026 Google LLC, Fontsource 5.3.13, Latin | <https://cdn.jsdelivr.net/fontsource/fonts/material-symbols-outlined:vf@5.3.13/latin-wght-normal.woff2> | [Apache-2.0](admin/fonts/material-symbols-outlined.LICENSE.txt) |
 
 `sveltia-cms.js` was changed in four font addresses only, which now point at
@@ -27,7 +27,7 @@ when one differs. [docs/cms.md](docs/cms.md) has the hash of the original packag
 
 The script and the chunks of Sveltia CMS hold other projects in minified form. These were
 found in the files by name or by their own notice, with the version from the
-[lock file](https://github.com/sveltia/sveltia-cms/blob/v5.22.0/pnpm-lock.yaml) of that
+[lock file](https://github.com/sveltia/sveltia-cms/blob/v5.28.1/pnpm-lock.yaml) of that
 release.
 
 | In | Project | License |
@@ -39,7 +39,7 @@ release.
 | `chunks/assets/webp_enc*.wasm` | [libwebp](https://github.com/webmproject/libwebp) at `d2e245ea`, Copyright (c) 2010, Google Inc. | [BSD-3-Clause](LICENSES/BSD-3-Clause-libwebp.txt) |
 
 This list is not complete. The
-[package.json](https://github.com/sveltia/sveltia-cms/blob/v5.22.0/package.json) of that
+[package.json](https://github.com/sveltia/sveltia-cms/blob/v5.28.1/package.json) of that
 release names every direct dependency, among them Svelte, Lexical, Leaflet, Immutable,
 marked and yaml.
 

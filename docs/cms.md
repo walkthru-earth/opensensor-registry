@@ -1,7 +1,7 @@
 # The add a Thing page
 
 The page in `admin/` lets an owner add a Thing without git. It is
-[Sveltia CMS](https://github.com/sveltia/sveltia-cms) 5.22.0, served from a copy
+[Sveltia CMS](https://github.com/sveltia/sveltia-cms) 5.28.1, served from a copy
 in `admin/`, so the page uses no CDN. It saves one file,
 `things/<thing-uuid>.yaml`, in the contributor's fork and opens a pull request.
 
@@ -222,21 +222,21 @@ test sign in under GitHub Settings, Applications.
 
 | File in `admin/` | What it is | Licence |
 | --- | --- | --- |
-| `sveltia-cms.js` | Sveltia CMS 5.22.0, with four font addresses changed | MIT, `sveltia-cms.LICENSE.txt` |
+| `sveltia-cms.js` | Sveltia CMS 5.28.1, with four font addresses changed | MIT, `sveltia-cms.LICENSE.txt` |
 | `chunks/` | Parts the CMS loads when needed, unchanged | Same package |
 | `locales/` | Translations of the CMS, unchanged. Only Arabic now | Same package |
-| `fonts/` | Source Sans 3, Noto Mono, Material Symbols Outlined, Latin only | SIL OFL 1.1, and Apache 2.0 for Material Symbols, one file beside each |
+| `fonts/` | Source Sans 3, Noto Sans Mono, Material Symbols Outlined, Latin only | SIL OFL 1.1, and Apache 2.0 for Material Symbols, one file beside each |
 | `SHA256SUMS` | SHA-256 of every file here except `index.html`, `config.yml`, `locales.js`, `form.js`, the `guest` files and itself | |
 
-- Package `https://registry.npmjs.org/@sveltia/cms/-/cms-5.22.0.tgz`
-  SHA-256 `e0938b284c4940ecbbed0de2628c8b24de606f6e50bf86e4e30375a17cc5cc03`
-- Script as published `https://unpkg.com/@sveltia/cms@5.22.0/dist/sveltia-cms.js`
-  SHA-256 `6b602630f823708baf08c167015612edffd4bf2b5571c4d0b896859bd1db6051`
-- Script in this repository, SHA-256 `a55f589076d967035c6dfa87f330851f6fdb1dccc53e05e512ec8c1b519faaab`
+- Package `https://registry.npmjs.org/@sveltia/cms/-/cms-5.28.1.tgz`
+  SHA-256 `8f9ccff596d8b5762f88a6ceac953e885aea0cfef8c50b7906fd32951ae05bea`
+- Script as published `https://unpkg.com/@sveltia/cms@5.28.1/dist/sveltia-cms.js`
+  SHA-256 `2703b8ba09a4402bf498856e87138f59f875c4776fea429d864b95a52a8d3b77`
+- Script in this repository, SHA-256 `a183af15b614adc905d27fd612888b15afed1e72a39f77560e90cc46211a2400`
 - Fonts, from `https://cdn.jsdelivr.net/fontsource/fonts/`
-  - `source-sans-3:vf@5.3.2/latin-wght-normal.woff2` to `source-sans-3-normal.woff2`
-  - `source-sans-3:vf@5.3.2/latin-wght-italic.woff2` to `source-sans-3-italic.woff2`
-  - `noto-mono@5.3.1/latin-400-normal.woff2` to `noto-mono.woff2`
+  - `source-sans-3:vf@6.0.1/latin-wght-normal.woff2` to `source-sans-3-normal.woff2`
+  - `source-sans-3:vf@6.0.1/latin-wght-italic.woff2` to `source-sans-3-italic.woff2`
+  - `noto-sans-mono@6.0.1/latin-400-normal.woff2` to `noto-sans-mono.woff2`
   - `material-symbols-outlined:vf@5.3.13/latin-wght-normal.woff2` to `material-symbols-outlined.woff2`
 
 The published script loads its fonts from jsDelivr and has no setting for that
@@ -251,7 +251,7 @@ The font licences.
   `https://github.com/adobe-fonts/source-sans` at tag `3.052R`, the release of
   the version named inside the font files.
   `https://raw.githubusercontent.com/adobe-fonts/source-sans/3.052R/LICENSE.md`
-- **Noto Mono.** The licence file of the Fontsource package.
+- **Noto Sans Mono.** The licence file of the Fontsource package.
 - **Material Symbols Outlined.** Apache 2.0.
   Copyright 2026 Google LLC.  All Rights Reserved.
   That line is from the name table inside the font file. The licence file is
@@ -291,7 +291,7 @@ the CMS then adds `-1` to its name. The check of the pull request refuses each f
 ### Languages
 
 The CMS has US English inside and takes every other language from
-`https://unpkg.com/@sveltia/cms@5.22.0/locales/<name>.json`. It has no setting for that
+`https://unpkg.com/@sveltia/cms@5.28.1/locales/<name>.json`. It has no setting for that
 address [8], and our policy blocks the host. `admin/locales.js` is our own small script. It
 runs before the CMS and sends exactly those addresses of this version to `admin/locales/`.
 Every other request passes unchanged. The CMS sets `lang` and `dir` of the page itself.
@@ -314,7 +314,7 @@ headless check below with it. The `lang` of that block is the tag of `intake/pub
 is not there, so add it first, see [languages.md](languages.md#add-a-language). `locales.js` needs no change.
 
 ```sh
-V=5.22.0 L=fr bash -euo pipefail <<'LANGUAGE'
+V=5.28.1 L=fr bash -euo pipefail <<'LANGUAGE'
 T=$(mktemp -d)
 N=https://registry.npmjs.org/@sveltia/cms
 curl -sSfL -o "$T/cms.tgz" "$N/-/cms-$V.tgz"
@@ -333,13 +333,13 @@ that the CMS has not translated shows in English.
 ### Update the CMS
 
 Run both blocks from the repository root with `bash`, `curl`, `python3`,
-`openssl`, `uv` and Google Chrome. Read the release notes first. Set `V` to the
+`openssl`, `shasum`, `uv` and Google Chrome. On Fedora `shasum` is in the package `perl-Digest-SHA`. Read the release notes first. Set `V` to the
 new version.
 
 **1. Fetch, verify, copy, change the fonts, write the hashes.**
 
 ```sh
-V=5.22.0 bash -euo pipefail <<'UPDATE'
+V=5.28.1 bash -euo pipefail <<'UPDATE'
 T=$(mktemp -d)
 N=https://registry.npmjs.org/@sveltia/cms
 curl -sSfL -o "$T/cms.tgz" "$N/-/cms-$V.tgz"
@@ -472,7 +472,7 @@ CHECK
 ```
 
 Pass means no outside request, no failed font, no page error and `rtl` for Arabic only. The
-blocked list for 5.22.0 is the version check on `unpkg.com` and, on the real page,
+blocked list for 5.28.1 is the version check on `unpkg.com` and, on the real page,
 `www.githubstatus.com`. German has no file here, so it shows English. A new entry there is
 a new call to judge. The form fields and file format are not checked here, so
 also follow the manual test above after a release.
@@ -558,7 +558,7 @@ test compares them.
 
 | Check | Result |
 | --- | --- |
-| `admin/config.yml` against the config schema in `@sveltia/cms` 5.22.0 | No errors |
+| `admin/config.yml` and `admin/guest.yml` against the config schema in `@sveltia/cms` 5.28.1 | No errors |
 | The URL, contact and notes patterns against good and bad samples | As expected |
 | `admin/index.html` on a local server in a headless browser | Sign in screen shows. Every request went to the local server. The only console errors are the blocked calls |
 | Same, with a German browser | English screen, no outside request |
@@ -577,6 +577,8 @@ test compares them.
 | The form before `form.js`, 2026-12-27, the owner with a real GitHub sign in on the live page in a desktop browser | The draft was saved, and Send for Review opened pull request 42 from a branch `cms/things/<uuid>` of this repository, first as a draft and then ready for review. Its one file held only the collection, contact and notes. The checks started by themselves. `Entries` refused it, since the example has no data file. It was closed without merging |
 | The form with `form.js` and a real sign in, the way through a fork, saving again after 8 hours, and the hosts used after sign in | **Not tested** |
 | Sign in popup and renewal with a made up token, 2026-12-26, in Chrome, with the code of [10] on a local server in the place of the sign in Worker | The popup hands its message back. The `POST` to `/auth` passes the policy and shows the error of the stand in. Without the origin in `connect-src` the browser blocks it |
+| Version 5.28.1 on Linux, 2026-12-31, headless Chrome, the `test-repo` backend with a made up username, in English at 1280 px and in Arabic and dark mode at 390 px, each beside 5.22.0 | The same results and the same look. The form fills in the username, refuses a Thing that is in the list and saves a new one with its UUID as the name. The form without an account refuses a bad address, opens the Worker address with the values, and Back shows them again. The headless check above passes too |
+| Version 5.28.1 with a real GitHub sign in, in Safari, in Firefox and on macOS | **Not tested** |
 | A renewal that GitHub accepts, and the sign in Worker with a real account | **Not tested** |
 
 ## Sources
@@ -588,7 +590,7 @@ test compares them.
 5. https://github.com/sveltia/sveltia-cms-auth/blob/9b51c2d61a35fac2e432cda4414ea4d9159f06ea/README.md
 6. https://github.blog/changelog/2026-12-04-require-expiring-user-tokens-for-new-github-apps-and-oauth-apps-ga-ga/
 7. https://github.blog/changelog/2026-08-14-multiple-redirect-uris-and-token-refresh-for-oauth-apps/
-8. Source inside the npm package `@sveltia/cms` 5.22.0 (`dist/sveltia-cms.js.map`), files `services/config/parser/backend.js`, `services/backends/git/github/index.js`, `services/backends/git/shared/auth.js`, `api.js`, `init.js` and `services/user/account.svelte.js`
+8. Source inside the npm package `@sveltia/cms` 5.28.1 (`dist/sveltia-cms.js.map`), files `services/config/parser/backend.js`, `services/backends/git/github/index.js`, `services/backends/git/shared/auth.js`, `api.js`, `init.js` and `services/user/account.svelte.js`
 9. https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/authorizing-oauth-apps
 10. https://github.com/sveltia/sveltia-cms-auth/blob/9b51c2d61a35fac2e432cda4414ea4d9159f06ea/src/index.js
 11. https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens

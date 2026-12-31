@@ -1,4 +1,4 @@
-# yaml-language-server: $schema=https://unpkg.com/@sveltia/cms@5.22.0/schema/sveltia-cms.json
+# yaml-language-server: $schema=https://unpkg.com/@sveltia/cms@5.28.1/schema/sveltia-cms.json
 # OpenSensor.Space registry, the Sveltia CMS form. See docs/cms.md before changing it.
 
 backend:

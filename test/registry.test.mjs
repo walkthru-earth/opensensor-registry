@@ -1343,7 +1343,7 @@ test('the logo, icons and font are on the site and come from it', { skip: !exist
   for (const name of ['walkthru-earth', 'source-cooperative-light', 'source-cooperative-dark']) {
     assert.doesNotMatch(read(`brand/${name}.svg`).toString().replace('xmlns="http://www.w3.org/2000/svg"', ''), /<script|href|url\(|:\/\/| on[a-z]+=/i, name);
   }
-  // The names the CMS 5.22.0 knows. It ignores any other, and the form would lose its look with no error here.
+  // The names the CMS 5.28.1 knows. It ignores any other, and the form would lose its look with no error here.
   assert.deepEqual([Object.keys(config.logo), Object.keys(config.theme), Object.keys(config.theme.colors), Object.keys(config.theme.fonts)],
     [['src'], ['colors', 'fonts', 'border_radius'], ['accent', 'neutral'], ['body']]);
 });

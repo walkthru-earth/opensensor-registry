@@ -1,0 +1,2 @@
+var e={serviceId:`firecrawl`,serviceLabel:`Firecrawl`,apiLabel:`Firecrawl`,developerURL:`https://www.firecrawl.dev/`,apiKeyURL:`https://www.firecrawl.dev/app/api-keys`,apiKeyPattern:/^fc-[\w-]{16,}$/,apiKeyRequired:!0};export{e as t};
+//# sourceMappingURL=firecrawl-_GzcOqlK.js.map
