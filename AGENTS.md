@@ -132,6 +132,7 @@ Rules that hold in every repo.
 - `ObjectNotAccepted` with 400 is final, since a board passes over the file and does not offer it again by itself. The spec has it in "Refused files". `passedOver` in `files.ts` names the faults, which are
   the date, the mobility, the size and a footer of a data file that is damaged or of another Thing, and the size alone of a File Item. A Collection, a guide and a probe never get it, nor does a fault of a key, a license, an address,
   the number of requests or a transfer. Tests check it.
+  A file that is refused for its date or size is read first, up to `DROPPED_BYTES`, since a board reads no answer before it has sent all. That limit stays above the largest file of the firmware.
 - A moving file goes in only when the owner said yes and its window starts at or after the time in `gateway/moving.json` of the same side. That time is the start of a quarter of an hour, so no
   window is partly before it. A line that cannot be read is a 503 and never a refusal. A data file that does not say if the Thing moves is refused. That file holds UUIDs and times and
   never who asked or how. It is written by `scripts/host-thing.mjs --moving` only, a time is always later than each one before and never earlier than the commit that brings it to main, and each Thing in it is in the list of keys of its side.

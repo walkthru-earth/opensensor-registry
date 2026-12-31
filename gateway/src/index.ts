@@ -4,7 +4,7 @@
 // A board stops until a person acts on 401, 403 and most other answers from 400 to 499. It waits and tries again on 408, 429, 5xx
 // and the codes RequestTimeTooSkewed and XAmzContentSHA256Mismatch. So a fault that is not the board's own is always 503.
 // ObjectNotAccepted is about one file, and a board that knows it goes on with the next one.
-import { answerOf, encoded, isAhead, kindOf, mayMoveBy, startOf, type Fault } from './files.ts';
+import { DROPPED_BYTES, answerOf, encoded, isAhead, kindOf, mayMoveBy, startOf, type Fault } from './files.ts';
 import { checkOf, secretOf, versionOf, type Settings } from './keys.ts';
 import { OUTSIDE, type Outside } from './outside.ts';
 import { isSignedWith, sha256, type Signed } from './sigv4.ts';
@@ -52,6 +52,16 @@ const read = async (request: Request, length: number) => {
   return at === length ? body : undefined;
 };
 
+// Reads a refused file to its end and keeps nothing of it, see DROPPED_BYTES. A body that is longer, or says so, is not read on.
+const drop = async (request: Request) => {
+  if (request.bodyUsed || Number(request.headers.get('content-length')) > DROPPED_BYTES) return;
+  let bytes = 0;
+  for await (const chunk of request.body ?? []) {
+    bytes += chunk.length;
+    if (bytes > DROPPED_BYTES) return;
+  }
+};
+
 const take = async (request: Request, env: Env, { fetcher, clock, memory, hosted: things, moving }: Outside) => {
   // A setting that is missing or wrong is our fault, so it is looked at before anything a board could get wrong. SETTINGS_CHECK
   // covers the master secret, the host name and the place.
@@ -96,7 +106,8 @@ const take = async (request: Request, env: Env, { fetcher, clock, memory, hosted
   }
 
   // What it holds.
-  const wrong = (fault: Fault) => {
+  const wrong = async (fault: Fault) => {
+    await drop(request);
     const { status, code } = answerOf(fault, kind);
     return refuse(status, code, FAULTS[fault]);
   };
