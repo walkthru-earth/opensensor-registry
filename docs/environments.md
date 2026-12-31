@@ -240,6 +240,7 @@ It moves production from `dev/` to `things/`. Do the steps in this order, on one
 A Parquet file and a File Item have only relative links, so a move does not change a byte of them. The Collection, its two guides and the Catalogs name the address and are written again.
 
 1. **The copy of the network Catalog at the root** is written once, while the folder with the archived root files is still in the production product. Its first write compares the two and stops without them.
+   [Turn it on](network-copy.md#turn-it-on) has the two commands, and the next run of the daily workflow writes it.
    *Check.* `https://data.source.coop/walkthru-earth/opensensor-space/catalog.json` has the id `opensensor-network`.
 2. **Upload off** on each board that writes to `dev/`, in the app. New files wait on the card.
    *Check.* The app shows upload off. *Way back.* Upload on.
@@ -264,7 +265,13 @@ A Parquet file and a File Item have only relative links, so a move does not chan
    `gateway/hosted.json` keeps its key, and only `up.prefix` changes. Any other one needs [a line and a key](hosting.md#for-a-maintainer) first, with `--known` for a Thing that has an entry, and one more deploy.
    *Check.* `https://data.source.coop/walkthru-earth/opensensor-space/things/thing=<uuid>/collection.json` opens, its `partition:glob` names `things/`, and the app shows no file that waits. A board has 20 files
    a minute, so a card with 1,000 pairs of files needs at least 100 minutes.
-   *Way back.* The old target with its old key. A board never gives a key back, so have the old one at hand before you change it, or make a new one. The board finds its old record on the card and sends only what is new. After way B the old Thing id does not come back.
+   *Way back*, in this order, since the gateway takes one folder only and a board that it refuses stops until a person acts.
+   1. Upload off on every board that has the new target already.
+   2. The way back of step 4.
+   3. On each board the old target with its old key, then upload on. A board never gives a key back, so have the old one at hand before you change it, or make a new one.
+   4. The way back of step 6, when that one was done.
+
+   The board finds its old record on the card and sends only what is new. After way B the old Thing id does not come back.
 6. **One pull request for the entries.** Way A changes the address in each entry. Way B adds the new entries and takes the old ones out. The merge starts the daily workflow.
    *Check.* The run is green, the network page and `https://data.source.coop/walkthru-earth/opensensor-space/things/catalog.json` have the Things. *Way back.* Take the pull request back.
 7. **Look at [who may write](#who-may-write) again**, once every Thing in our product has a line in `gateway/hosted.json` and sends its files through the gateway. Then take away what is not in the table.
@@ -274,8 +281,34 @@ A Parquet file and a File Item have only relative links, so a move does not chan
    - All but `dev/` go only when [the comparison](#the-archive) finds nothing missing and the second copy outside of the store is checked too.
    - `dev/` has no copy in the archive. In way A the boards send what is on their cards to `things/`, and in way B nothing of it. So first keep a copy outside of the store of each file that is not in `things/`, or say yes to its loss.
 
-   Then take `dev` out of the production folders in `places.json`, and delete the folders one by one by the steps in [hosting.md](hosting.md#take-the-files-of-one-thing-down).
-   *Check.* The root shows the three files and `things/` only. **There is no sure way back.** source.coop can keep an old version for up to 90 days.
+   **The keys in `gateway/hosted.json` and the entries in `things/` stay.** The Things live on in the new folder, so do not follow the steps for the removal of a Thing. Those end its key and take it off the list.
+
+   1. Take `dev` out of the production folders in `places.json` with a pull request. *Check.* The tests are green. They fail while an entry still names `dev/`.
+   2. Sign in, in an empty folder outside of the repository. This gives a session to this terminal only.
+
+      ```sh
+      source-coop auth login
+      eval "$(source-coop creds --format env)"
+      export AWS_REGION=us-west-2 AWS_ENDPOINT_URL=https://data.source.coop
+      ```
+   3. Look at one folder. This deletes nothing.
+
+      ```sh
+      FOLDER=dev
+      aws s3 rm "s3://walkthru-earth/opensensor-space/${FOLDER:?}/" --recursive --dryrun > "would-go-$FOLDER.txt"
+      wc -l "would-go-$FOLDER.txt"
+      grep -vcF "s3://walkthru-earth/opensensor-space/$FOLDER/" "would-go-$FOLDER.txt"
+      ```
+
+      *Check.* The first number is the one that has the yes, and the second one is 0. If not, stop.
+   4. Delete that folder. When the session ends before it is done, sign in and run it again.
+
+      ```sh
+      aws s3 rm "s3://walkthru-earth/opensensor-space/${FOLDER:?}/" --recursive
+      ```
+   5. Do 3 and 4 again for the next folder.
+
+   *Check.* `aws s3 ls s3://walkthru-earth/opensensor-space/` shows the three files and `things/` only, and a next file of each board arrives there. **There is no sure way back.** source.coop can keep an old version for up to 90 days.
 
 ## Sources
 
