@@ -6,7 +6,7 @@ import { handle as upload } from '../../gateway/src/index.ts';
 import { OVERWRITE, THING as HOSTED, boardPut } from '../../gateway/test/support.ts';
 import { SIDES, deskConfig } from '../../scripts/lib/desk.mjs';
 import { readLanguages } from '../../scripts/lib/languages.mjs';
-import { NOTICE } from '../src/notice.ts';
+import { NOTICE, TRIPS_NOTICE } from '../src/notice.ts';
 import { EMPTY, HOST, KEY, RECEIPT, THING, TURNSTILE, hashOf, start } from './support.ts';
 
 const log: string[] = [];
@@ -16,7 +16,7 @@ const short = ({ status, body }: { status: number; body: object }) => ({ status,
 
 test('a person says yes on the page, the app gets the key once, and the board can use it', async () => {
   const desk = await start();
-  assert.deepEqual(short(await desk.send('/v1/state')), { status: 200, body: { state: 'open' } });
+  assert.deepEqual(short(await desk.send('/v1/state')), { status: 200, body: { state: 'open', moving: 'closed' } });
   assert.deepEqual(short(await desk.pass()), { status: 200, body: {} });
   const answer = await desk.key();
   assert.deepEqual([answer.status, Object.keys(answer.body), answer.headers['cache-control']], [200, ['secret'], 'no-store']);
@@ -35,7 +35,7 @@ test('many requests of the app at once get one key', async () => {
 
 test('the desk is closed by its switch, and the page and the app hear it', async () => {
   const desk = await start({}, 0);
-  assert.deepEqual(short(await desk.send('/v1/state')), { status: 200, body: { state: 'closed' } });
+  assert.deepEqual(short(await desk.send('/v1/state')), { status: 200, body: { state: 'closed', moving: 'closed' } });
   assert.deepEqual(short(await desk.pass()), { status: 503, body: { error: 'closed' } });
   assert.deepEqual(short(await desk.key()), REFUSED);
 });
@@ -169,11 +169,11 @@ test('only a person on the page of this desk gives a yes', async () => {
 
 test('a wrong request, a wrong way and too many requests end before anything is asked', async () => {
   const desk = await start();
-  for (const [path, method] of [['/', 'GET'], ['/v1/key', 'GET'], ['/v1/state', 'POST'], ['/v1/pass', 'PUT'], ['/v1/key?thing=x', 'POST'], ['/key', 'POST'], ['/v1/look', 'POST'], ['/v1/key/', 'POST']]) assert.equal((await desk.send(path, method === 'GET' ? undefined : '{}', { method })).status, 404, `${method} ${path}`);
+  for (const [path, method] of [['/v1/moving', 'GET'], ['/v1/moving-pass', 'GET'], ['/v1/moving?thing=x', 'POST'], ['/moving', 'POST'], ['toString', 'GET'], ['/', 'GET'], ['/v1/key', 'GET'], ['/v1/state', 'POST'], ['/v1/pass', 'PUT'], ['/v1/key?thing=x', 'POST'], ['/key', 'POST'], ['/v1/look', 'POST'], ['/v1/key/', 'POST']]) assert.equal((await desk.send(path, method === 'GET' ? undefined : '{}', { method })).status, 404, `${method} ${path}`);
   assert.equal(desk.limit.keys.length, 0);
-  for (const body of ['', 'x', '[]', 'null', '{}', { thing: THING }, { thing: THING, receipt: hashOf(RECEIPT) }, { thing: THING, receipt: RECEIPT, known: false }, { thing: 'x', receipt: RECEIPT }, 'x'.repeat(9000)]) assert.deepEqual(short(await desk.send('/v1/key', body, { method: 'POST' })), { status: 400, body: { error: 'input' } });
+  for (const body of ['', 'x', '[]', 'null', '{}', { thing: THING }, { thing: THING, receipt: hashOf(RECEIPT) }, { thing: THING, receipt: RECEIPT, known: false }, { thing: 'x', receipt: RECEIPT }, 'x'.repeat(9000)]) for (const path of ['/v1/key', '/v1/moving']) assert.deepEqual(short(await desk.send(path, body, { method: 'POST' })), { status: 400, body: { error: 'input' } });
   desk.limit.success = false;
-  for (const answer of [await desk.pass(), await desk.key(), await desk.send('/v1/state')]) assert.deepEqual(short(answer), { status: 429, body: { error: 'slow' } });
+  for (const answer of [await desk.pass(), await desk.key(), await desk.send('/v1/state'), await desk.trips(), await desk.moving()]) assert.deepEqual(short(answer), { status: 429, body: { error: 'slow' } });
   assert.deepEqual([desk.asked, desk.inner, new Set(desk.limit.keys)], [[], [], new Set(['192.0.2.7'])]);
   desk.env.LIMITER = undefined as never;
   assert.equal((await desk.key()).status, 503);
@@ -207,14 +207,80 @@ test('the key, the receipt and the secret of Turnstile are in no log, no address
 
 test('a desk never gets a key from the gateway of the other side', async () => {
   const desk = await start({ GATEWAY: 'upload-dev.example.org' });
-  for (const answer of [await desk.send('/v1/state'), await desk.pass(), await desk.key()]) assert.deepEqual(short(answer), { status: 503, body: { error: 'again' } });
+  for (const answer of [await desk.send('/v1/state'), await desk.pass(), await desk.key(), await desk.trips(), await desk.moving()]) assert.deepEqual(short(answer), { status: 503, body: { error: 'again' } });
 });
 
-test('a new text of the notice gets a new number', () => {
+// The desk with its page for trips open, after a look at the time of the next quarter of an hour.
+const startTrips = async () => {
+  const desk = await start();
+  desk.sqlite.exec('UPDATE gateway SET is_trips_open = 1');
+  const text = (ms: number) => new Date(ms).toISOString().replace('.000Z', 'Z');
+  return { ...desk, next: () => text((Math.floor(desk.source.clock.now / 900_000) + 1) * 900_000) };
+};
+
+test('a person says yes to trips, and the app of the phone that got the place hears from when on, with no key', async () => {
+  const desk = await startTrips();
+  assert.deepEqual(short(await desk.send('/v1/state')), { status: 200, body: { state: 'open', moving: 'open' } });
+  await desk.pass();
+  await desk.key();
+  // The yes for a fixed sensor is none for trips.
+  await desk.pass();
+  assert.deepEqual(short(await desk.moving()), REFUSED);
+  assert.deepEqual(short(await desk.trips()), { status: 200, body: {} });
+  desk.asked.length = 0;
+  const given = await desk.moving();
+  assert.deepEqual([short(given), given.headers['cache-control']], [{ status: 200, body: { from: desk.next() } }, 'no-store']);
+  assert.match(given.body.from, /^\d{4}-\d\d-\d\dT\d\d:(?:00|15|30|45):00Z$/);
+  desk.source.clock.now += 3_600_000;
+  assert.deepEqual((await desk.moving()).body, given.body);
+  // With another receipt or for another Thing nobody hears more than the one refusal, and no list is asked.
+  for (const change of [{ receipt: RECEIPT.replace('0', '1') }, { thing: HOSTED }, { thing: `${THING.slice(0, -1)}6` }]) assert.deepEqual(short(await desk.moving(change)), REFUSED);
+  assert.deepEqual(desk.asked, []);
+  assert.ok(!desk.inner.join().includes(RECEIPT));
+});
+
+test('a new sensor that moves gets its key by the page for trips, and hears the time after it', async () => {
+  const desk = await startTrips();
+  await desk.trips();
+  assert.deepEqual(short(await desk.moving()), REFUSED);
+  const answer = await desk.key();
+  assert.deepEqual([answer.status, Object.keys(answer.body), (await desk.moving()).body], [200, ['secret'], { from: desk.next() }]);
+  // One that is public already gets neither.
+  const other = await startTrips();
+  other.state.entry = () => new Response('collection: x');
+  await other.trips();
+  assert.deepEqual([short(await other.key()), short(await other.moving())], [REFUSED, REFUSED]);
+});
+
+test('the page for trips takes a yes of its own only, by the same checks', async () => {
+  const desk = await startTrips();
+  for (const headers of [{}, { origin: 'https://evil.example' }] as Record<string, string>[]) assert.deepEqual(short(await desk.trips({}, headers)), { status: 403, body: { error: 'origin' } });
+  for (const change of [{ proof: RECEIPT }, { end: 'x' }, { thing: THING }, { notice: TRIPS_NOTICE + 1 }, { notice: undefined }]) assert.deepEqual(short(await desk.trips(change)), { status: 400, body: { error: 'input' } });
+  desk.state.person = { success: false };
+  assert.deepEqual(short(await desk.trips()), { status: 403, body: { error: 'challenge' } });
+  assert.deepEqual(desk.inner, []);
+  const closed = await start();
+  assert.deepEqual(short(await closed.trips()), { status: 503, body: { error: 'closed' } });
+  // A gateway from before knows neither the page nor its path, and must never take this yes for one of a fixed sensor.
+  const old = await start();
+  const now = old.env.DESK;
+  old.env.DESK = { fetch: async (request) => {
+    const { pathname } = new URL(request.url);
+    if (pathname === '/state') return Response.json({ state: 'open' });
+    return pathname.startsWith('/moving') ? Response.json({}, { status: 503 }) : now.fetch(request);
+  } };
+  assert.deepEqual([(await old.send('/v1/state')).body, (await old.trips()).body, (await old.moving()).body], [{ state: 'open', moving: 'closed' }, { error: 'again' }, { error: 'again' }]);
+  assert.equal(old.sqlite.prepare('SELECT count(*) AS n FROM passes').get()?.n, 0);
+});
+
+test('a new text of a notice gets a new number', () => {
   const [english] = readLanguages();
-  const text = Object.entries(english.desk).filter(([name]) => name.startsWith('notice_') || name === 'send').map(([, value]) => value).join('\n');
-  // When this fails, raise NOTICE in src/notice.ts and add a line. Never change an old one, since it says what people said yes to.
-  const NOTICES: Record<number, string> = { 1: 'f1f2f1d0ee8f6c17' };
-  assert.equal(createHash('sha256').update(text).digest('hex').slice(0, 16), NOTICES[NOTICE]);
-  assert.equal(Math.max(...Object.keys(NOTICES).map(Number)), NOTICE);
+  // When this fails, raise the number in src/notice.ts and add a line. Never change an old one, since it says what people said yes to. Before the first
+  // yes of a real person the line may change.
+  const NOTICES: [string, number, Record<number, string>][] = [['desk', NOTICE, { 1: 'f1f2f1d0ee8f6c17' }], ['moving', TRIPS_NOTICE, { 1: 'f8ac8418db44fc0a' }]];
+  for (const [group, number, texts] of NOTICES) {
+    const text = Object.entries(english[group]).filter(([name]) => name.startsWith('notice_') || name === 'send').map(([, value]) => value).join('\n');
+    assert.equal(createHash('sha256').update(text).digest('hex').slice(0, 16), texts[number], group);
+    assert.equal(Math.max(...Object.keys(texts).map(Number)), number);
+  }
 });

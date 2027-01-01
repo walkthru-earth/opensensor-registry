@@ -22,12 +22,16 @@ const FILES = {
   ...Object.fromEntries(['apple-touch-icon.png', 'cairo.LICENSE.txt', 'cairo.woff2', 'favicon.png', 'logo.webp', 'quicksand.LICENSE.txt', 'quicksand.woff2', 'walkthru-earth.svg'].map((name) => [`brand/${name}`, `brand/${name}`])),
 };
 
-// Writes the settings and the page of one side, and gives the path of the settings.
+// The side with the page for trips. Production gets it only by a change here, and not before what docs/desk.md#before-production says is done.
+const WITH_TRIPS = ['development'];
+
+// Writes the settings and the pages of one side, and gives the path of the settings.
 export const prepareDesk = (side, folder = join(here, '.run', side), settings = deskConfig(side), { sitekey } = PLACES[side].desk) => {
   rmSync(folder, { recursive: true, force: true });
-  const notice = Number(/^export const NOTICE = (\d+);$/m.exec(readFileSync(join(here, 'src/notice.ts'), 'utf8'))[1]);
+  const code = readFileSync(join(here, 'src/notice.ts'), 'utf8');
+  const [notice, tripsNotice] = ['NOTICE', 'TRIPS_NOTICE'].map((name) => Number(new RegExp(`^export const ${name} = (\\d+);$`, 'm').exec(code)[1]));
   for (const [path, from] of Object.entries(FILES)) cpSync(join(ROOT, from), join(folder, 'site', path));
-  for (const [path, html] of Object.entries(renderDesk(readLanguages(), { sitekey, notice }))) {
+  for (const [path, html] of Object.entries(renderDesk(readLanguages(), { sitekey, notice, tripsNotice: WITH_TRIPS.includes(side) ? tripsNotice : undefined }))) {
     mkdirSync(dirname(join(folder, 'site', path)), { recursive: true });
     writeFileSync(join(folder, 'site', path), html);
   }

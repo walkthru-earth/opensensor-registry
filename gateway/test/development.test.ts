@@ -186,6 +186,13 @@ if (args[0] === 'd1') {
       console.log(JSON.stringify([{ results: [] }, { results: [] }, { results: [{ missing: cloud.fails === 'used' ? 1 : 0 }] }]));
       process.exit(0);
     }
+    if (command.includes('SET is_trips_open')) {
+      const trips = Number(/is_trips_open = (\\d)/.exec(command)[1]);
+      cloud.trips = { ...cloud.trips, [args[2]]: trips };
+      keep();
+      console.log(JSON.stringify([{ results: [] }, { results: [{ host: cloud.databases[args[2]], is_open: 1, places: 25, is_trips_open: trips, is_paused: 0 }] }]));
+      process.exit(0);
+    }
     if (command.includes('SET is_paused')) {
       if (cloud.answer === 'old') process.exit(1);
       const paused = Number(/is_paused = (\\d)/.exec(command)[1]);
@@ -252,7 +259,7 @@ test('the switch of the desk moves for its own side alone, with one question and
   // The number of a day, for each side alone.
   for (const [script, task] of [['dev.mjs', '40'], ['database.mjs', '0']]) assert.equal(startWith(development.gateway, ['places', task], script).status, 0);
   assert.deepEqual(JSON.parse(readFileSync(cloud, 'utf8')).places, { [MINE]: 40, [THEIRS]: 0 });
-  for (const args of [['places'], ['places', '1001'], ['places', '-1'], ['places', '1; DROP'], ['places', '01'], ['open', '1'], ['close', 'x'], ['places', '1', '2'], ['hold'], ['free', 'x'], ['full'], ['full', `${ENTRY}'`], ['end', `${ENTRY}'`], ['end', 'C89980F8-6bf1-4f99-b7ac-3ba7d46b85b0'], ['end', ENTRY, 'x'], ['toString', ENTRY], ['moving'], ['moving', `${ENTRY}'`], ['moving', ENTRY, '2026-01-01T00:00:00Z'], ['moving-end', 'x'], ['pause', 'x'], ['moving-back', ENTRY], ['moving-back', ENTRY, 'soon'], ['moving-back', ENTRY, '2026-01-01T00:01:00Z'], ['moving-back', ENTRY, '2026-02-31T00:00:00Z'], ['moving-back', ENTRY, '2026-01-02T00:00:00Z', '2026-01-01T00:00:00Z'], ['moving-back', ENTRY, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', 'x'], ['moving-back', `${ENTRY}'`, '2026-01-01T00:00:00Z']]) for (const script of ['dev.mjs', 'database.mjs']) {
+  for (const args of [['places'], ['places', '1001'], ['places', '-1'], ['places', '1; DROP'], ['places', '01'], ['open', '1'], ['close', 'x'], ['places', '1', '2'], ['hold'], ['free', 'x'], ['full'], ['full', `${ENTRY}'`], ['end', `${ENTRY}'`], ['end', 'C89980F8-6bf1-4f99-b7ac-3ba7d46b85b0'], ['end', ENTRY, 'x'], ['toString', ENTRY], ['moving'], ['moving', `${ENTRY}'`], ['moving', ENTRY, '2026-01-01T00:00:00Z'], ['moving-end', 'x'], ['pause', 'x'], ['trips-open', 'x'], ['trips-close', ENTRY], ['moving-back', ENTRY], ['moving-back', ENTRY, 'soon'], ['moving-back', ENTRY, '2026-01-01T00:01:00Z'], ['moving-back', ENTRY, '2026-02-31T00:00:00Z'], ['moving-back', ENTRY, '2026-01-02T00:00:00Z', '2026-01-01T00:00:00Z'], ['moving-back', ENTRY, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', 'x'], ['moving-back', `${ENTRY}'`, '2026-01-01T00:00:00Z']]) for (const script of ['dev.mjs', 'database.mjs']) {
     const { status, stderr, calls: asked } = startWith(development.gateway, args, script);
     assert.deepEqual([status === 0, /usage/.test(stderr), asked], [false, true, []], `${script} ${args.join(' ')}`);
   }
@@ -461,6 +468,17 @@ test('a deploy makes its database once, and stops at one of the other side befor
   // Production opens only from main as it is on GitHub, since the public forms and the entries are the ones there.
   assert.equal(scripts['desk:open'], 'node ready.mjs && node database.mjs open');
   for (const task of ['close', 'places', 'hold', 'free', 'end', 'full', 'moving', 'moving-end', 'moving-back', 'pause', 'resume']) assert.deepEqual([scripts[`desk:${task}`], scripts[`desk:${task}:dev`]], [`node database.mjs ${task}`, `node dev.mjs ${task}`]);
+  // The page for trips is for development only, and no command of production opens it.
+  for (const task of ['trips-open', 'trips-close']) {
+    assert.deepEqual([scripts[`desk:${task}`], scripts[`desk:${task}:dev`]], [undefined, `node dev.mjs ${task}`]);
+    at({ [MINE]: development.gateway.host });
+    const refused = startWith(development.gateway, [task], 'database.mjs');
+    assert.deepEqual([refused.status, refused.calls, JSON.parse(readFileSync(cloud, 'utf8')).trips], [1, [], undefined]);
+    assert.match(refused.stderr, /development only until the owner says so/);
+    const { status, stdout } = startWith(development.gateway, [task]);
+    assert.deepEqual([status, JSON.parse(readFileSync(cloud, 'utf8')).trips], [0, { [MINE]: task === 'trips-open' ? 1 : 0 }]);
+    assert.match(stdout, task === 'trips-open' ? /^The page for trips of .* is open, as long as the desk is\nThe desk of .* is open/ : /^The page for trips of .* is closed\n/);
+  }
 });
 
 test('each command names the Worker of development, whatever the environment says', () => {

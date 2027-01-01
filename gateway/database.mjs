@@ -7,6 +7,7 @@
 //   node database.mjs hold <uuid> npm run desk:hold -- <uuid>, and free, end and full the same way, docs/hosting.md#hold-free-and-end-a-thing
 //   node database.mjs moving <uuid>      npm run desk:moving -- <uuid>, writes the yes of a Thing that moves down
 //   node database.mjs moving-end <uuid>  npm run desk:moving-end -- <uuid>, docs/hosting.md#the-yes-of-a-thing-in-the-database
+//   node dev.mjs trips-open      npm run desk:trips-open:dev, lets the page for trips take a yes, docs/desk.md#a-sensor-that-moves, and trips-close ends it. Development only
 //   node database.mjs pause       npm run desk:pause, lets each Thing of the database wait and closes the desk, and resume ends the wait
 //   node database.mjs moving-back <uuid> <waits> [<moves>]  npm run desk:moving-back, docs/hosting.md#when-the-database-goes-back-in-time
 // dev.mjs does the same for development, with the settings of that side.
@@ -64,6 +65,8 @@ const TASKS = {
   open: { field: 'is_open', value: 1 }, close: { field: 'is_open', value: 0 },
   // A switch that went back in time can be open, so the pause closes it in the same change.
   pause: { field: 'is_paused', value: 1, also: ', is_open = 0' }, resume: { field: 'is_paused', value: 0 },
+  // Production has neither of them until the owner says so.
+  'trips-open': { field: 'is_trips_open', value: 1, isDev: true }, 'trips-close': { field: 'is_trips_open', value: 0, isDev: true },
 };
 // What each one writes, for which lines, and whether a line is so. full is what the daily report does after a good check.
 const isState = (state) => ({ stopped }) => stopped === state;
@@ -78,7 +81,7 @@ const STATES = {
   moving: { set: `waits = coalesce(waits, ${QUARTER}), moves = ${QUARTER}, moves_notice = NULL`, from: "moves IS NULL AND stopped IS NOT 'ended'", isYes: true, isDone: ({ stopped, moves }) => Number.isSafeInteger(moves) && stopped !== 'ended' },
   'moving-end': { set: 'moves = NULL, moves_notice = NULL', from: 'moves IS NOT NULL', isYes: true, isDone: ({ moves }) => moves === null },
 };
-export const USAGE = 'open, close, pause, resume, places <0 to 1000>, hold <uuid>, free <uuid>, end <uuid>, full <uuid>, moving <uuid>, moving-end <uuid> or moving-back <uuid> <waits> [<moves>]';
+export const USAGE = 'open, close, pause, resume, trips-open, trips-close, places <0 to 1000>, hold <uuid>, free <uuid>, end <uuid>, full <uuid>, moving <uuid>, moving-end <uuid> or moving-back <uuid> <waits> [<moves>]';
 // A time as the docs write it down, in seconds. Only the start of a quarter of an hour is one.
 const secondsOf = (text) => {
   const ms = /^\d{4}-\d{2}-\d{2}T\d{2}:(?:00|15|30|45):00Z$/.test(text ?? '') ? Date.parse(text) : Number.NaN;
@@ -183,8 +186,9 @@ export const openDoubts = (wrangler, { name, host, kind = 'production' }, where,
 const remindOfPause = ({ is_paused: isPaused }, host) => { if (isPaused === 1) complain(`warning, the Things in the database of ${host} all wait until desk:resume, docs/hosting.md#when-the-database-goes-back-in-time`); };
 
 // The desk opens only when what stays ended is in the database, as after a deploy.
-export const setDesk = ({ field, value, also = '', ...one }, { used, hosted, others, ...given }) => {
+export const setDesk = ({ field, value, also = '', isDev = false, ...one }, { used, hosted, others, ...given }) => {
   if (one.id) return setState(one, { hosted, others, ...given });
+  if (isDev && given.kind !== 'development') throw new Error('nothing was changed. The page for trips is for development only until the owner says so, docs/desk.md#a-sensor-that-moves');
   const { where = ['--remote'], ...side } = given;
   const { name, host } = side;
   if (used) {
@@ -193,11 +197,13 @@ export const setDesk = ({ field, value, also = '', ...one }, { used, hosted, oth
     if (isMissing(startWrangler(side), name, where, partsOf(used).map(({ missing }) => missing))) throw new Error(`${stays} The database ${name} does not have each Thing that stays ended. Deploy the gateway first, and then open it again`);
   }
   const isPause = field === 'is_paused';
-  // The desk opens only after a deploy, so that one can ask for it too.
-  const asksPause = isPause || used !== undefined;
-  const { line } = change(side, where, `UPDATE gateway SET ${field} = ${value}${also} WHERE host = '${host}'; SELECT host, is_open, places${asksPause ? ', is_paused' : ''} FROM gateway`, asksPause && OLD_GATEWAY);
+  const isTrips = field === 'is_trips_open';
+  // The desk opens only after a deploy, so that one can ask for it too. The same for its page for trips.
+  const asksPause = isPause || isTrips || used !== undefined;
+  const { line } = change(side, where, `UPDATE gateway SET ${field} = ${value}${also} WHERE host = '${host}'; SELECT host, is_open, places${asksPause ? ', is_paused' : ''}${isTrips ? ', is_trips_open' : ''} FROM gateway`, asksPause && OLD_GATEWAY);
   if (line[field] !== value) throw new Error('nothing was changed');
   if (isPause) say(`The Things in the database of ${host} ${value ? 'all wait now and lose nothing, until desk:resume' : 'go on as their lines say'}`);
+  if (isTrips) say(`The page for trips of ${host} is ${value ? 'open, as long as the desk is' : 'closed'}`);
   say(`The desk of ${host} is ${line.is_open ? 'open' : 'closed'}, for ${line.places} Things a day`);
   if (!isPause) remindOfPause(line, host);
 };
@@ -227,13 +233,13 @@ const keepWaits = (wrangler, { name }, where, listed) => {
 };
 
 // The line of one Thing for a new key, for host-thing.mjs. look gives it or undefined. give changes its version and nothing that it may do, but an
-// ended one goes on. That one loses its yes, since the end was a word against it, and trips from the time between would go in at once. Its wait stays. It is in use from then on, so the desk gives it to no other phone.
+// ended one goes on. That one loses its yes, since the end was a word against it, and trips from the time between would go in at once. Its wait stays. It is in use from then on and for good, so the desk gives it to no other phone.
 export const placeIn = ({ where = ['--remote'], ...side }) => {
   const look = (id) => `SELECT gateway.host, gateway.is_paused, things.id, things.version, things.stopped, things.waits, things.moves FROM gateway LEFT JOIN things ON things.id = '${id}'`;
   const found = ({ line }, id) => (line.id === id ? line : undefined);
   return {
     look: (id) => found(change(side, where, look(id), OLD_GATEWAY), id),
-    give: (id, old, version) => found(change(side, where, `${look(id)}; UPDATE things SET version = ${version}, moves = CASE stopped WHEN 'ended' THEN NULL ELSE moves END, moves_notice = CASE stopped WHEN 'ended' THEN NULL ELSE moves_notice END, stopped = CASE stopped WHEN 'ended' THEN NULL ELSE stopped END, tried = 1 WHERE id = '${id}' AND version = ${old} AND EXISTS (SELECT 1 FROM gateway WHERE host = '${side.host}'); ${look(id)}`, OLD_GATEWAY), id),
+    give: (id, old, version) => found(change(side, where, `${look(id)}; UPDATE things SET version = ${version}, moves = CASE stopped WHEN 'ended' THEN NULL ELSE moves END, moves_notice = CASE stopped WHEN 'ended' THEN NULL ELSE moves_notice END, stopped = CASE stopped WHEN 'ended' THEN NULL ELSE stopped END, tried = 1, tried_at = NULL WHERE id = '${id}' AND version = ${old} AND EXISTS (SELECT 1 FROM gateway WHERE host = '${side.host}'); ${look(id)}`, OLD_GATEWAY), id),
   };
 };
 
