@@ -522,6 +522,77 @@ test('a key that ended gets another one by the same phone only before the first 
   }
 });
 
+// The one rule in docs/desk.md#when-the-app-offers-the-page-again. The app comes back a day later, five times at most, and that has to be enough for each
+// refusal that is only for now.
+test('a refusal that is only for now ends within five visits that are a day apart', async () => {
+  type Desk = Awaited<ReturnType<typeof startTrips>>;
+  const set = (text: string) => ({ sqlite }: Desk) => sqlite.exec(text);
+  // What is in the way at the first visit, what happens before the second one, and the visit that gives the key.
+  const ways: Record<string, [(desk: Desk) => unknown, (desk: Desk) => unknown, number]> = {
+    'the places of the day were given after the yes': [({ sqlite, source }) => {
+      sqlite.exec('UPDATE gateway SET places = 1');
+      sqlite.prepare('INSERT INTO things (id, version, yes, made) VALUES (?, 1, ?, ?)').run('11111111-2222-4333-8444-555555555555', THEIRS, Math.floor(source.clock.now / 1000));
+    }, () => {}, 2],
+    'the desk closed after the yes': [set('UPDATE gateway SET is_open = 0'), set('UPDATE gateway SET is_open = 1'), 2],
+    'the hour of the yes was over': [({ later }) => later(PASS), () => {}, 2],
+    'a maintainer held the place': [set("UPDATE things SET stopped = 'hold'"), set('UPDATE things SET stopped = NULL'), 2],
+    'another phone got the place and did not use it': [async ({ trips, key }) => { await trips(THEIRS); assert.equal(typeof (await key(THEIRS))[1].secret, 'string'); }, () => {}, 2],
+    'a first file had to wait': [({ sqlite, source }) => sqlite.exec(`UPDATE things SET tried = 1, tried_at = ${Math.floor(source.clock.now / 1000)}`), () => {}, 5],
+  };
+  for (const page of ['trips', 'pass'] as const) for (const [what, [stop, free, visit]] of Object.entries(ways)) {
+    const desk = await startTrips();
+    await desk[page]();
+    assert.equal(typeof (await desk.key())[1].secret, 'string');
+    desk.later(UNUSED);
+    const began = desk.source.clock.now;
+    await desk[page]();
+    await stop(desk);
+    assert.deepEqual(await desk.key(), NOTHING, `${what}, ${page}, 1`);
+    await free(desk);
+    for (let n = 2; n <= visit; n += 1) {
+      desk.source.clock.now = began + (n - 1) * UNUSED * 1000;
+      await desk[page]();
+      assert.equal(typeof (await desk.key())[1].secret, n === visit ? 'string' : 'undefined', `${what}, ${page}, ${n}`);
+    }
+  }
+});
+
+test('in the hour of a visit the same link gives the next key when the first one got lost', async () => {
+  for (const page of ['trips', 'pass'] as const) {
+    const desk = await startTrips();
+    for (let n = 0; n < 3; n += 1) {
+      await desk[page]();
+      assert.equal(typeof (await desk.key())[1].secret, 'string');
+      // To ask again without the page gives no second key.
+      assert.deepEqual(await desk.key(), NOTHING);
+      desk.later(60);
+    }
+  }
+});
+
+test('after a test alone there is a key only when the place is gone too, and then the time is a later one', async () => {
+  const desk = await startTrips();
+  const { trips, key, move, put, later, sqlite, begin } = desk;
+  await trips();
+  const first = (await key())[1].secret;
+  const from = (await move())[1].moves;
+  assert.equal((await put(OVERWRITE, first)).status, 200);
+  later(2 * UNUSED);
+  await trips();
+  assert.deepEqual([await key(), await move()], [NOTHING, [200, { moves: from }]]);
+  sqlite.exec('DROP TRIGGER things_stay; DELETE FROM things');
+  await trips();
+  assert.equal(typeof (await key())[1].secret, 'string');
+  assert.deepEqual(await move(), [200, { moves: begin() }]);
+  assert.ok(begin() > Number(from));
+  // While the place is there, the next key keeps the time.
+  const same = (await move())[1].moves;
+  later(UNUSED);
+  await trips();
+  assert.equal(typeof (await key())[1].secret, 'string');
+  assert.deepEqual(await move(), [200, { moves: same }]);
+});
+
 test('a yes for a fixed sensor is never one for trips', async () => {
   const { trips, pass, key, move, yes, ask } = await startTrips();
   await trips();
