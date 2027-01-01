@@ -19,6 +19,7 @@ This page has every step for the owner, with the check after it and the way back
 | [Desk](desk.md), closed until its owner opens it | `opensensor-desk` at `place.opensensor.space` | `opensensor-desk-dev` at `place-dev.opensensor.space` |
 
 - **An account at source.coop reaches a whole product**, never one folder of it [1]. So each side has its own accounts, and no account has access to both products.
+- **The product of development has to stay, and stay open to read.** Before it gives a place the desk of production looks there too, [for a Thing that has one on that side](desk.md#what-holds). When the product is deleted or closed, production gives no new places and answers 503. Boards that have a place notice nothing. An empty product is right.
 - **Unlisted is not private.** The product is not in the search, and anyone with the address can read it [2]. Put nothing there that may not be public.
 - The tests of this repository use no store at all.
 - Both sides use this repository and the same accounts at GitHub and Cloudflare. The free plan of Cloudflare counts the requests of all Workers together, see [hosting.md](hosting.md#limits).

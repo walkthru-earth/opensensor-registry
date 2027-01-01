@@ -13,6 +13,8 @@ export const TURNSTILE = 'canary-turnstile-secret';
 export const THING = '11111111-2222-4333-8444-555555555555';
 export const RECEIPT = 'canary-receipt-of-the-tests-0123456789-abcd';
 export const hashOf = (text: string) => createHash('sha256').update(text).digest('hex');
+// A listing with nothing in it, as source.coop answers it.
+export const EMPTY = '<ListBucketResult><IsTruncated>false</IsTruncated><KeyCount>0</KeyCount></ListBucketResult>';
 export const KEY = /[A-Za-z0-9_-]{43}/;
 
 export const start = async (more: Partial<Env> = {}, isOpen = 1) => {
@@ -28,7 +30,7 @@ export const start = async (more: Partial<Env> = {}, isOpen = 1) => {
     index: () => new Response(JSON.stringify({ things: [{ id: '8d5b4f8e-0f6b-4b3e-9c55-2b8d0e7c1a10' }] })),
     hosted: () => new Response('{\n  "8d5b4f8e-0f6b-4b3e-9c55-2b8d0e7c1a10": 1\n}\n'),
     entry: () => new Response('404: Not Found', { status: 404 }),
-    store: (_: URL) => new Response('<ListBucketResult><KeyCount>0</KeyCount></ListBucketResult>'),
+    store: (_: URL) => new Response(EMPTY),
     // For a desk with other addresses than the ones below.
     world: (_: string): Response | undefined => undefined,
   };
