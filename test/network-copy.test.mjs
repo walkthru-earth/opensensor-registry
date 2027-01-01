@@ -178,7 +178,7 @@ test('the command reads three files with no key, and only those three are upload
   const { savePlan, loadSpec: loadStoreSpec, addressOf, openS3 } = await import('../scripts/store-catalog.mjs');
   const store = await loadStoreSpec(spec.folder);
   const { copy, guides } = made([thing(1), thing(2)]);
-  const address = addressOf(url, {});
+  const address = addressOf(url, { copy: true });
   const { writes } = await planCopy(await openS3(store, address), copy, guides, index);
   await savePlan(store, out, address, writes);
   assert.ok(asked.length === 6 && asked.every((line) => line.startsWith('GET ') && line.endsWith(' no key')), asked.join('\n'));
