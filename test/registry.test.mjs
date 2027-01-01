@@ -1244,6 +1244,10 @@ test('no backup and no key is in the repository, and git ignores one that is put
   const git = (...args) => spawnSync('git', args, { cwd: ROOT, encoding: 'utf8' });
   const { status, stdout } = git('ls-files', '-z');
   assert.equal(status, 0);
+  // A guide names a file of the tables only by its real name.
+  for (const guide of ['AGENTS.md', 'README.md', ...readdirSync(new URL('../docs/', import.meta.url)).filter((name) => name.endsWith('.md')).map((name) => `docs/${name}`)]) {
+    for (const [name] of readFileSync(new URL(`../${guide}`, import.meta.url), 'utf8').matchAll(/\b\d{4}_[a-z]+\.sql\b/g)) assert.ok(existsSync(new URL(`../gateway/migrations/${name}`, import.meta.url)), `${guide} names ${name}`);
+  }
   const names = ['intake/intake-backup.sql', 'intake/x.sql', 'backup.sqlite', 'key.pem', 'intake/key.pem', 'app.private-key.pem', 'intake/x.key', 'intake/x.p8', 'intake/.dev.vars', 'intake/.dev.vars.production', '.env', 'intake/.env.local', 'gateway/migrations/backup.sql', 'gateway/things.sql'];
   const secret = /(\.(sql|sqlite3?|db|dump|pem|key|p8|p12|pfx)|(^|\/)\.(env|dev\.vars)(\.[^/]*)?)$/;
   for (const name of names) {
@@ -1256,7 +1260,9 @@ test('no backup and no key is in the repository, and git ignores one that is put
   for (const path of tables) {
     const text = readFileSync(join(ROOT, path), 'utf8').replace(/^--.*$/gm, '')
       // What a trigger takes away of its own Thing is no data.
-      .replace(/^BEGIN\n  DELETE FROM \w+ WHERE yes = NEW\.yes;\nEND;$/gm, '');
+      .replace(/^BEGIN\n  DELETE FROM \w+ WHERE yes = NEW\.yes;\nEND;$/gm, '')
+      // A trigger can be made again under its name in the same file. It holds no data either.
+      .replace(/^DROP TRIGGER (\w+);\n(?=CREATE TRIGGER \1 )/gm, '');
     assert.ok(text.length < 5000 && !/\bINTO\b|^\s*(?:UPDATE|DELETE|DROP|REPLACE)\b/im.test(text), path);
     assert.doesNotMatch(text, /[0-9a-f]{8}-[0-9a-f]{4}-/);
   }

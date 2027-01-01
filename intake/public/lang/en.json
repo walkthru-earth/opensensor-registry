@@ -105,5 +105,27 @@
     "error_slow": "Too many requests from your network. Wait a minute, then try again.",
     "error_other": "It did not work. Please try again later.",
     "error_no_answer": "No answer. Please try it again, that is safe."
+  },
+  "moving": {
+    "page_title": "Publish the trips of your sensor, OpenSensor.Space",
+    "title": "Publish the trips of your sensor",
+    "intro": "Your sensor will send where it goes and what it measures to a public place on the internet by itself. Read this first, together with everyone who carries the sensor or travels with it. Then press the button.",
+    "notice_title": "Your trips will be public, and you cannot take them back",
+    "notice_trips": "Everyone can see where your sensor was, every 10 seconds, as an area of about 0.74 square kilometres, with the time and the measurements.",
+    "notice_life": "This can show where you live and work, when you leave and when nobody is home, also without your name. No part of a trip is left out, and that includes the area around your home. Turn the sensor off where nobody should see it.",
+    "notice_same": "All trips have the same id, so everyone can put your days together. If your sensor stood in one place before, its measurements from there have that id too. That place and its map picture stay public, and trips that start or end there show it again. If that is your home, a new id avoids this. It needs a factory reset of the sensor with a cable and a computer.",
+    "notice_late": "Each file goes up 24 to 48 hours after it was made, or later. So nobody sees a trip live, as long as the clock of the sensor is right. From now on this counts for all files of the sensor, and it stays so when the sensor stops moving.",
+    "notice_network": "The upload times show when the sensor had internet.",
+    "notice_start": "Only trips from after your yes are taken, and the app says from when on. Trips from before that are never taken. Measurements on the card from a time when the sensor stood in one place go up too. Take those off the card that nobody should see.",
+    "notice_names": "Everyone can also read what you typed into the app about the sensor, such as its name, a description, a link, serial numbers and your organisation. All of it stands next to your trips. Choose names that do not say who you are, if you want that.",
+    "notice_people": "Everyone who carries the sensor, travels with it or lives with you should know all this and agree.",
+    "notice_end": "You can stop at any time. Turn the upload off in the app, and nothing more goes up. Setting the sensor to Fixed is not enough, since trips that wait on the card still go up then. What is public stays public. To take your yes back, or for a removal, write to {email} and give the id of your sensor. A removal can take up to 30 days, and old versions can stay for up to 90 days after that. Copies that others made stay with them.",
+    "notice_licence": "The trips and the measurements are published under {licence}. Anyone may use them for any purpose, also for business, and must name the source.",
+    "notice_list": "Your sensor may also be shown in the public list of sensors, as one that moves.",
+    "notice_host": "Source Cooperative hosts the files. Walkthru.Earth runs this place and does removals.",
+    "notice_yes": "Press the button only when the sensor is yours, all these people agree and you want all of this.",
+    "send": "Yes, publish my trips",
+    "say_done": "Done here. Now go back to the app within one hour. It says from when on your trips count, or it tells you that it did not work.",
+    "error_closed": "Trips cannot be published right now. Nothing was published by this page, and your sensor goes on as before."
   }
 }

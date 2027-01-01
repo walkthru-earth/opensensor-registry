@@ -144,6 +144,10 @@ test('a board that sends data files of trips all day changes the database so man
   // The next day in UTC starts at one.
   source.clock.now += 86_400_000;
   assert.deepEqual([await send(names[1], 'moving'), line().moved_files, line().moved_day], ['412 PreconditionFailed', 1, today + 1]);
+  // A server whose clock is still on the day before does not start the count again.
+  source.clock.now -= 86_400_000;
+  assert.deepEqual([await send(names[0], 'moving'), line().moved_files, line().moved_day], [LATER, 1, today + 1]);
+  source.clock.now += 86_400_000;
   // Files at the same moment cannot pass the limit together. One that the store took and that was not written down comes again.
   set(`moved_files = ${TRIPS - 2}`);
   const answers = await Promise.all(Array.from({ length: 8 }, (_, n) => send(at(25, `${14 + Math.floor(n / 4)}${['00', '15', '30', '45'][n % 4]}`), 'moving')));
@@ -186,7 +190,7 @@ test('the first file that waits says that the key is in use, once and only with 
   // Nothing but this one field, and nothing again after it.
   const before = line();
   for (const name of [PARQUET, ITEM, PARQUET]) assert.equal(await send(name), WAIT);
-  assert.deepEqual([line(), writes()], [{ ...before, tried: 1 }, 1]);
+  assert.deepEqual([line(), writes()], [{ ...before, tried: 1, tried_at: Math.floor(source.clock.now / 1000) }, 1]);
   // One that sent a file before, or is full, needs no such word.
   for (const fields of [{ bytes: 5 }, { valid: 1 }]) {
     const other = await start({ ...YES, ...fields });

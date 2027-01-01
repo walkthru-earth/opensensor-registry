@@ -39,8 +39,8 @@ const COUNT_NEW = `UPDATE things SET files = files + ?3, bytes = bytes + ?4, pai
   AND (new_day < ?8 OR (new_day = ?8 AND new_changes < ?9 + CASE pair WHEN ?7 THEN ?10 ELSE 0 END))
   AND (((?3 = 0 OR files + ?3 <= ?5) AND bytes + ?4 <= ?6) OR (pair = ?7 AND bytes + ?4 <= 2 * ?6)) RETURNING files`;
 const COUNT_DAY = 'UPDATE things SET day_bytes = CASE day WHEN ?2 THEN day_bytes ELSE 0 END + ?3, day = ?2 WHERE id = ?1 RETURNING day';
-// Once for each key, so that the desk does not give the place to another phone while the first files wait.
-const MARK_TRIED = 'UPDATE things SET tried = 1 WHERE id = ?1 AND version = ?2 RETURNING tried';
+// Once for each key, so that the desk does not give the place to another phone while the first files wait. It has its time, since it counts for some days only, see TRIED in desk.ts.
+const MARK_TRIED = 'UPDATE things SET tried = 1, tried_at = ?3 WHERE id = ?1 AND version = ?2 RETURNING tried';
 // The count and its limit are one question, so many files at once cannot pass it together.
 const MARK_MOVED = `UPDATE things SET moved = ?2, moved_files = CASE moved_day WHEN ?3 THEN moved_files ELSE 0 END + 1, moved_day = ?3
   WHERE id = ?1 AND (moved_day < ?3 OR (moved_day = ?3 AND moved_files < ?4)) RETURNING moved`;
@@ -75,7 +75,7 @@ export const placeOf = async (database: Database | undefined, host: string, thin
 };
 
 // A file that has to wait counts as the use of its key. It throws as placeOf does.
-export const markTried = async (database: Database, { version, isUnused }: Place, thing: string) => { if (isUnused) await ask(database, MARK_TRIED, thing, version); };
+export const markTried = async (database: Database, { version, isUnused }: Place, thing: string, now: number) => { if (isUnused) await ask(database, MARK_TRIED, thing, version, Math.floor(now / 1000)); };
 
 const dayOf = (now: number) => Math.floor(now / DAY_MS);
 // Whether one more data file of a trip may go in today. It asks nothing, so a board above its limit changes nothing in the database. The last one may always come

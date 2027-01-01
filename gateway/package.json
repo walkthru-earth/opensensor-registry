@@ -33,6 +33,8 @@
     "desk:moving-back:dev": "node dev.mjs moving-back",
     "desk:pause:dev": "node dev.mjs pause",
     "desk:resume:dev": "node dev.mjs resume",
+    "desk:trips-open:dev": "node dev.mjs trips-open",
+    "desk:trips-close:dev": "node dev.mjs trips-close",
     "delete:dev": "node dev.mjs delete",
     "secret:dev": "node dev.mjs secret"
   },

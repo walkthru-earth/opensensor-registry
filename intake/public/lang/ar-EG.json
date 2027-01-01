@@ -295,7 +295,7 @@
     },
     "thing_end": {
       "en": "The id of your sensor ends in {end}. The app shows the same.",
-      "text": "كود الحساس بتاعك آخره {end}. التطبيق بيبين نفس الكود."
+      "text": "معرّف الحساس بتاعك آخره {end}. التطبيق بيبين نفس المعرّف."
     },
     "no_script": {
       "en": "This page needs JavaScript.",
@@ -319,7 +319,7 @@
     },
     "notice_end": {
       "en": "Turning the upload off later takes nothing away. For a removal write to {email} and give the id of your sensor. It can take up to 30 days, and old versions can stay for up to 90 days after that. Copies that others made stay with them.",
-      "text": "لو قفلت الرفع بعد كده، مفيش حاجة هتتشال. لو عايز إزالة، ابعت لـ {email} واكتب كود الحساس بتاعك. ده ممكن ياخد لحد 30 يوم، والنسخ القديمة ممكن تفضل لحد 90 يوم بعدها. والنسخ اللي ناس تانية أخدتها هتفضل عندهم."
+      "text": "لو قفلت الرفع بعد كده، مفيش حاجة هتتشال. لو عايز إزالة، ابعت لـ {email} واكتب معرّف الحساس بتاعك. ده ممكن ياخد لحد 30 يوم، والنسخ القديمة ممكن تفضل لحد 90 يوم بعدها. والنسخ اللي ناس تانية أخدتها هتفضل عندهم."
     },
     "notice_licence": {
       "en": "The measurements are published under {licence}. Anyone may use them, also for business, and must name the source.",
@@ -392,6 +392,88 @@
     "error_no_answer": {
       "en": "No answer. Please try it again, that is safe.",
       "text": "مفيش رد. جرب تاني من فضلك، مفيش مشكلة في كده."
+    }
+  },
+  "moving": {
+    "page_title": {
+      "en": "Publish the trips of your sensor, OpenSensor.Space",
+      "text": "انشر مشاوير الحساس بتاعك، OpenSensor.Space"
+    },
+    "title": {
+      "en": "Publish the trips of your sensor",
+      "text": "انشر مشاوير الحساس بتاعك"
+    },
+    "intro": {
+      "en": "Your sensor will send where it goes and what it measures to a public place on the internet by itself. Read this first, together with everyone who carries the sensor or travels with it. Then press the button.",
+      "text": "الحساس بتاعك هيبعت لوحده هو بيروح فين وبيقيس إيه لمكان عام على الإنترنت. اقرا الكلام ده الأول، مع كل اللي بيشيلوا الحساس أو بيتنقلوا معاه. وبعدين دوس على الزرار."
+    },
+    "notice_title": {
+      "en": "Your trips will be public, and you cannot take them back",
+      "text": "مشاويرك هتبقى علنية، ومش هتقدر ترجع فيها"
+    },
+    "notice_trips": {
+      "en": "Everyone can see where your sensor was, every 10 seconds, as an area of about 0.74 square kilometres, with the time and the measurements.",
+      "text": "أي حد يقدر يشوف الحساس بتاعك كان فين، كل 10 ثواني، كمنطقة مساحتها حوالي 0.74 كيلومتر مربع، ومعاها الوقت والقياسات."
+    },
+    "notice_life": {
+      "en": "This can show where you live and work, when you leave and when nobody is home, also without your name. No part of a trip is left out, and that includes the area around your home. Turn the sensor off where nobody should see it.",
+      "text": "ده ممكن يبين إنت ساكن فين وبتشتغل فين، وبتخرج إمتى، وإمتى مفيش حد في البيت، حتى من غير اسمك. مفيش أي جزء من أي مشوار بيتشال، وده يشمل المنطقة اللي حوالين بيتك. اقفل الحساس في أي مكان المفروض محدش يشوفه."
+    },
+    "notice_same": {
+      "en": "All trips have the same id, so everyone can put your days together. If your sensor stood in one place before, its measurements from there have that id too. That place and its map picture stay public, and trips that start or end there show it again. If that is your home, a new id avoids this. It needs a factory reset of the sensor with a cable and a computer.",
+      "text": "كل المشاوير ليها نفس المعرّف، فأي حد يقدر يجمع أيامك مع بعض. لو الحساس بتاعك كان ثابت في مكان واحد قبل كده، قياساته من هناك ليها نفس المعرّف كمان. المكان ده وصورة الخريطة بتاعته هيفضلوا علنيين، والمشاوير اللي بتبدأ أو بتخلص هناك هتبينه تاني. لو ده بيتك، معرّف جديد بيمنع ده. والمعرّف الجديد محتاج إعادة ضبط المصنع للحساس بكابل وكمبيوتر."
+    },
+    "notice_late": {
+      "en": "Each file goes up 24 to 48 hours after it was made, or later. So nobody sees a trip live, as long as the clock of the sensor is right. From now on this counts for all files of the sensor, and it stays so when the sensor stops moving.",
+      "text": "كل ملف بيترفع بعد ما يتعمل بمدة من 24 لحد 48 ساعة، أو بعد كده. فمحدش بيشوف المشوار وهو بيحصل، طول ما ساعة الحساس مظبوطة. من دلوقتي ده هيمشي على كل ملفات الحساس، وهيفضل كده حتى لما الحساس يبطل يتحرك."
+    },
+    "notice_network": {
+      "en": "The upload times show when the sensor had internet.",
+      "text": "مواعيد الرفع بتبين إمتى الحساس كان عنده إنترنت."
+    },
+    "notice_start": {
+      "en": "Only trips from after your yes are taken, and the app says from when on. Trips from before that are never taken. Measurements on the card from a time when the sensor stood in one place go up too. Take those off the card that nobody should see.",
+      "text": "المشاوير اللي بتتقبل هي اللي بعد موافقتك بس، والتطبيق بيقول من إمتى. المشاوير اللي قبل كده مش بتتقبل أبدا. القياسات اللي على الكارت من وقت ما كان الحساس ثابت في مكان واحد بتترفع كمان. شيل من على الكارت القياسات اللي المفروض محدش يشوفها."
+    },
+    "notice_names": {
+      "en": "Everyone can also read what you typed into the app about the sensor, such as its name, a description, a link, serial numbers and your organisation. All of it stands next to your trips. Choose names that do not say who you are, if you want that.",
+      "text": "أي حد يقدر يقرا كمان اللي كتبته عن الحساس في التطبيق، زي اسمه ووصف ولينك وأرقام تسلسلية واسم مؤسستك. كل ده بيظهر جنب مشاويرك. اختار أسماء متقولش إنت مين، لو عايز كده."
+    },
+    "notice_people": {
+      "en": "Everyone who carries the sensor, travels with it or lives with you should know all this and agree.",
+      "text": "كل اللي بيشيلوا الحساس أو بيتنقلوا معاه أو عايشين معاك لازم يكونوا عارفين كل ده وموافقين."
+    },
+    "notice_end": {
+      "en": "You can stop at any time. Turn the upload off in the app, and nothing more goes up. Setting the sensor to Fixed is not enough, since trips that wait on the card still go up then. What is public stays public. To take your yes back, or for a removal, write to {email} and give the id of your sensor. A removal can take up to 30 days, and old versions can stay for up to 90 days after that. Copies that others made stay with them.",
+      "text": "تقدر توقف في أي وقت. اقفل الرفع في التطبيق، ومفيش حاجة تانية هتترفع. إنك تضبط الحساس على «ثابت» مش كفاية، لأن المشاوير اللي مستنية على الكارت هتترفع برضه ساعتها. اللي بقى علني هيفضل علني. لو عايز تسحب موافقتك، أو عايز إزالة، ابعت لـ {email} واكتب معرّف الحساس بتاعك. الإزالة ممكن تاخد لحد 30 يوم، والنسخ القديمة ممكن تفضل لحد 90 يوم بعدها. والنسخ اللي ناس تانية أخدتها هتفضل عندهم."
+    },
+    "notice_licence": {
+      "en": "The trips and the measurements are published under {licence}. Anyone may use them for any purpose, also for business, and must name the source.",
+      "text": "المشاوير والقياسات بتتنشر برخصة {licence}. أي حد من حقه يستخدمها لأي غرض، وكمان في شغل تجاري، ولازم يذكر المصدر."
+    },
+    "notice_list": {
+      "en": "Your sensor may also be shown in the public list of sensors, as one that moves.",
+      "text": "الحساس بتاعك ممكن يظهر كمان في القايمة العامة للحساسات، على إنه حساس متحرك."
+    },
+    "notice_host": {
+      "en": "Source Cooperative hosts the files. Walkthru.Earth runs this place and does removals.",
+      "text": "الملفات مستضافة عند Source Cooperative. و Walkthru.Earth هي اللي بتدير المكان ده وبتعمل الإزالة."
+    },
+    "notice_yes": {
+      "en": "Press the button only when the sensor is yours, all these people agree and you want all of this.",
+      "text": "دوس على الزرار بس لو الحساس بتاعك، وكل الناس دي موافقة، وإنت عايز كل ده."
+    },
+    "send": {
+      "en": "Yes, publish my trips",
+      "text": "أيوه، انشر مشاويري"
+    },
+    "say_done": {
+      "en": "Done here. Now go back to the app within one hour. It says from when on your trips count, or it tells you that it did not work.",
+      "text": "خلصنا هنا. ارجع للتطبيق دلوقتي في خلال ساعة. هو هيقول لك مشاويرك هتتحسب من إمتى، أو هيقول لك إن الموضوع منفعش."
+    },
+    "error_closed": {
+      "en": "Trips cannot be published right now. Nothing was published by this page, and your sensor goes on as before.",
+      "text": "نشر المشاوير مش متاح دلوقتي. الصفحة دي منشرتش حاجة، والحساس بتاعك شغال زي ما هو."
     }
   }
 }

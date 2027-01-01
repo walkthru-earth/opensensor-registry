@@ -152,6 +152,13 @@ test('a new Thing changes the database so many times in a day and no more, and a
   source.state.minutes = 48 * 60;
   source.clock.now = ms;
   assert.deepEqual([await send(at(40), { date: amzDate(ms) }), count()], [GOOD, [DAY + 1, 1]]);
+  // A server whose clock is still on the day before does not start the count again, and its files wait.
+  source.clock.now = ms - 1000;
+  for (const changes of [1, NEW_DAY + NEW_PAIR]) {
+    set(`new_changes = ${changes}`);
+    assert.deepEqual([await send(at(42), { date: amzDate(ms - 1000) }), count()], [WAIT, [DAY + 1, changes]]);
+  }
+  source.clock.now = ms;
   set(`new_changes = ${NEW_DAY + NEW_PAIR}, valid = 1`);
   asked.length = 0;
   assert.deepEqual([await send(at(41), { date: amzDate(ms) }), count()], [GOOD, [DAY + 1, NEW_DAY + NEW_PAIR]]);
@@ -278,5 +285,5 @@ test('both gateways have the same allowances, and the docs name them', () => {
   assert.deepEqual(numbers(readSettings()), ['2000', '64', '512']);
   assert.deepEqual(numbers(readDevSettings()), numbers(readSettings()));
   const docs = readFileSync(new URL('../../docs/hosting.md', import.meta.url), 'utf8');
-  for (const text of ['2,000 files or 64 MiB', '512 MiB in a day', `one file in ${COUNTED}`, `${NEW_DAY.toLocaleString('en')} files of a new Thing`]) assert.ok(docs.includes(text), text);
+  for (const text of ['2,000 files or 64 MiB', '512 MiB in a day', `one file in ${COUNTED}`, `and ${NEW_DAY.toLocaleString('en')} files in a day, in UTC, with each try`, `${NEW_DAY.toLocaleString('en')} files of a new Thing`]) assert.ok(docs.includes(text), text);
 });

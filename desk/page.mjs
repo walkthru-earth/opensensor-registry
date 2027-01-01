@@ -1,4 +1,5 @@
-// The page of the desk, one for each language, from the texts of docs/languages.md. desk.mjs writes it at each start of wrangler.
+// The two pages of the desk in each language, from the texts of docs/languages.md. One is for a sensor that stays in one place, and one for the trips of a
+// sensor that moves. desk.mjs writes them at each start of wrangler, and gives a number for the second one only for the side that has it.
 import { partsOf, withTexts } from '../scripts/lib/languages.mjs';
 import { escapeHtml } from '../scripts/lib/text.mjs';
 
@@ -13,23 +14,30 @@ const SLOTS = {
   end: '<code dir="ltr" id="end"></code>',
 };
 export const MESSAGE = /^(?:say|error)_/;
+// The page for trips takes each text that it does not have from the group of the other one. api, state and action are its path, its field and its name for Turnstile in src/index.ts.
+const PAGES = {
+  desk: { folder: '', api: '/v1/pass', state: 'state', action: 'desk', points: ['data', 'card', 'home', 'end', 'licence', 'list', 'host', 'fixed', 'yes'] },
+  moving: { folder: 'moving/', api: '/v1/moving-pass', state: 'moving', action: 'desk-trips', points: ['trips', 'life', 'same', 'late', 'network', 'start', 'names', 'people', 'end', 'licence', 'list', 'host', 'yes'] },
+};
 
-const renderPage = (language, languages, { sitekey, notice }) => {
+const renderPage = (group, language, languages, { sitekey, notice }) => {
+  const { folder, api, state, action, points } = PAGES[group];
   const { tag, dir, missing } = language;
   // English in a page of another language says so.
   const marks = (at) => (missing.includes(at) ? ' lang="en" dir="ltr"' : '');
   const textOf = (at) => at.split('.').reduce((found, name) => found[name], language);
   // No text is ever HTML. Only our own elements go in, at the placeholders.
   const say = (at) => partsOf(escapeHtml(textOf(at))).map((part, i) => (i % 2 === 0 ? part : SLOTS[part])).join('');
+  const own = (key) => `${Object.hasOwn(language[group], key) ? group : 'desk'}.${key}`;
   const block = (name, at, more = '') => `<${name}${more}${marks(at)}>${say(at)}</${name}>`;
-  const options = languages.map((l) => `<option value="${pathOf(l)}" lang="${l.tag}" dir="${l.dir}"${l === language ? ' selected' : ''}>${escapeHtml(l.name)}</option>`);
+  const options = languages.map((l) => `<option value="${pathOf(l)}${folder}" lang="${l.tag}" dir="${l.dir}"${l === language ? ' selected' : ''}>${escapeHtml(l.name)}</option>`);
   return `<!doctype html>
 <html lang="${tag}" dir="${dir}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
-${block('title', 'desk.page_title')}
+${block('title', own('page_title'))}
 <link rel="icon" type="image/png" sizes="48x48" href="/brand/favicon.png">
 <link rel="apple-touch-icon" href="/brand/apple-touch-icon.png">
 <link rel="stylesheet" href="/form.css">
@@ -40,21 +48,21 @@ ${block('title', 'desk.page_title')}
 <header><img src="/brand/logo.webp" alt="" width="56" height="56"> ${block('span', 'shared.header')}
 <p id="languages" hidden>${block('label', 'shared.language', ' for="language"')} <select id="language" autocomplete="off">${options.join('')}</select></p></header>
 <main>
-${block('h1', 'desk.title')}
+${block('h1', own('title'))}
 <noscript>${block('p', 'desk.no_script', ' class="note"')}</noscript>
-<form id="desk" data-notice="${notice}" novalidate hidden>
-${block('p', 'desk.intro')}
+<form id="desk" data-notice="${notice}" data-api="${api}" data-state="${state}" data-action="${action}" novalidate hidden>
+${block('p', own('intro'))}
 ${block('p', 'desk.thing_end')}
 <section class="note" aria-labelledby="notice-title">
-${block('h2', 'desk.notice_title', ' id="notice-title"')}
-${['data', 'card', 'home', 'end', 'licence', 'list', 'host', 'fixed', 'yes'].map((name) => block('p', `desk.notice_${name}`)).join('\n')}
+${block('h2', own('notice_title'), ' id="notice-title"')}
+${points.map((name) => block('p', `${group}.notice_${name}`)).join('\n')}
 </section>
 <div id="challenge" data-sitekey="${escapeHtml(sitekey)}"></div>
-<p>${block('button', 'desk.send', ' type="submit" id="send"')}</p>
+<p>${block('button', own('send'), ' type="submit" id="send"')}</p>
 </form>
 <div id="message" role="status" aria-live="polite" tabindex="-1"></div>
 <div hidden>
-${Object.keys(language.desk).filter((key) => MESSAGE.test(key)).map((key) => block('p', `desk.${key}`, ` id="${key}"`)).join('\n')}
+${Object.keys(language.desk).filter((key) => MESSAGE.test(key)).map((key) => block('p', own(key), ` id="${key}"`)).join('\n')}
 </div>
 </main>
 ${block('footer', 'shared.made_by')}
@@ -64,7 +72,7 @@ ${block('footer', 'shared.made_by')}
 };
 
 // By its path in the folder of the page. English is at the top.
-export const renderDesk = (languages, options) => {
-  const own = withTexts(languages, 'desk');
-  return Object.fromEntries(own.map((language) => [`${pathOf(language).slice(1)}index.html`, renderPage(language, own, options)]));
-};
+export const renderDesk = (languages, { sitekey, notice, tripsNotice }) => Object.fromEntries(Object.entries({ desk: notice, ...(tripsNotice ? { moving: tripsNotice } : {}) }).flatMap(([group, number]) => {
+  const own = withTexts(languages, group);
+  return own.map((language) => [`${pathOf(language).slice(1)}${PAGES[group].folder}index.html`, renderPage(group, language, own, { sitekey, notice: number })]);
+}));

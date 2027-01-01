@@ -1,7 +1,7 @@
 # Languages
 
-The texts of the network page, the page for guests and the page of [the desk](desk.md) are in `intake/public/lang/`, one file for
-each language. A new language is one new file and no code. All three come in each of them, see
+The texts of the network page, the page for guests and the pages of [the desk](desk.md) are in `intake/public/lang/`, one file for
+each language. A new language is one new file and no code. All of them come in each language, see
 [how the page for guests chooses](#how-the-page-for-guests-chooses).
 
 | File | What |
@@ -27,7 +27,7 @@ each language. A new language is one new file and no code. All three come in eac
      }
    }
    ```
-3. Add more texts from `en.json`, in the groups `shared`, `network`, `guest` and `desk`. Copy the
+3. Add more texts from `en.json`, in the groups `shared`, `network`, `guest`, `desk` and `moving`. The last one is the page of the desk for trips, which takes each text that it does not have from `desk`. Copy the
    English into `en` with no change and write yours in `text`.
 4. Leave out what you do not know. That text is then in English. Half a language is fine.
 
@@ -46,6 +46,7 @@ Then open an issue or a pull request, see [Who does what](#who-does-what).
 - A Thing is the device, a sensor is a part of it. Use one word for each and keep to it.
 - Egyptian Arabic uses the words of the e-paper screens, الجهاز for a Thing, الحساس for a
   sensor, السجل for the registry and الشبكة for the network.
+- On the pages of the desk the id of a sensor is المعرّف, the word of the app. A person compares the two screens there.
 
 | Placeholder | What the page puts there |
 | --- | --- |
@@ -84,11 +85,11 @@ The search for an address finds `//`, a scheme such as `mailto:`, `www.`, each f
 name with a dot that the English does not have. It cannot find all, such as an address in words, a word with
 a letter that looks like another one, or an insult. So **a person still reads each file**.
 
-**Texts with a promise.** The groups `guest` and `desk` say what is public, the licence and how to ask for a removal. Such a text must say
+**Texts with a promise.** The groups `guest`, `desk` and `moving` say what is public, the licence and how to ask for a removal. Such a text must say
 exactly what the English says, with nothing softened, added or left out.
 
 **The Egyptian Arabic.** An AI wrote these texts and our own Arabic texts in `admin/`. The owner gave the task of approving them to an AI agent, the manager
-agent of this repository, which read them beside the English. No native speaker has reviewed them. Corrections are
+agent of this repository, which read them beside the English. No native speaker has reviewed them. Nobody but that AI read the group `moving` yet, and a native reader and a lawyer read it [before production](desk.md#before-production). Corrections are
 welcome, in an issue or a pull request.
 
 ## Who does what

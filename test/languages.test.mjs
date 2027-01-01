@@ -104,7 +104,7 @@ const source = JSON.parse(readFileSync(join(LANGUAGES, 'en.json'), 'utf8'));
 // A made up translation of the texts that keep() picks, into a language nobody adds. A Mac takes TLH.json and tlh.json for one file.
 const klingon = (keep = () => true) => {
   const pairs = (group) => Object.fromEntries(Object.entries(source[group]).filter(([key]) => keep(`${group}.${key}`)).map(([key, text]) => [key, { en: text, text: `New ${text}` }]));
-  return { tag: 'tlh', name: 'Klingon', dir: 'ltr', shared: pairs('shared'), network: pairs('network'), guest: pairs('guest'), desk: pairs('desk') };
+  return { tag: 'tlh', name: 'Klingon', dir: 'ltr', shared: pairs('shared'), network: pairs('network'), guest: pairs('guest'), desk: pairs('desk'), moving: pairs('moving') };
 };
 
 test('one new file with half of the texts is a new language, with English for the rest', () => {

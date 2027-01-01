@@ -1,4 +1,4 @@
-// The page where a person says yes, docs/desk.md. The app opens it with proof, end and lang behind #. proof is a SHA-256 over the UUID
+// The two pages where a person says yes, docs/desk.md. The app opens it with proof, end and lang behind #. proof is a SHA-256 over the UUID
 // and a text that only the app has, so nobody can read the UUID here, and end has its last four characters. The page talks only to its own Worker, never sees a key and keeps nothing. Each language is a page of its own.
 const at = (id) => document.getElementById(id);
 const given = new URLSearchParams(location.hash.slice(1));
@@ -46,7 +46,7 @@ const start = () => {
   let token = '';
   let widget;
   // So that nobody reads all this while the desk is closed. Without an answer the button says it later.
-  fetch('/v1/state').then((answer) => answer.json()).then(({ state }) => {
+  fetch('/v1/state').then((answer) => answer.json()).then(({ [at('desk').dataset.state]: state }) => {
     if (state !== 'closed' && state !== 'full') return;
     at('desk').hidden = true;
     show(`error_${state}`);
@@ -55,7 +55,7 @@ const start = () => {
     if (!window.turnstile) return show('say_no_challenge');
     widget = window.turnstile.render('#challenge', {
       // Turnstile shows English for a language it does not know.
-      sitekey: at('challenge').dataset.sitekey, action: 'desk', size: 'flexible', 'response-field': false, language: document.documentElement.lang.toLowerCase(),
+      sitekey: at('challenge').dataset.sitekey, action: at('desk').dataset.action, size: 'flexible', 'response-field': false, language: document.documentElement.lang.toLowerCase(),
       callback: (value) => { token = value; },
       'expired-callback': () => { token = ''; },
       'error-callback': () => { token = ''; },
@@ -67,7 +67,7 @@ const start = () => {
     at('send').disabled = true;
     show('say_wait');
     try {
-      const response = await fetch('/v1/pass', {
+      const response = await fetch(at('desk').dataset.api, {
         method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ proof, end, notice: Number(at('desk').dataset.notice), token }),
       });
       const { error } = await response.json();

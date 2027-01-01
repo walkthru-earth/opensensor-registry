@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { after, test } from 'node:test';
-import { PASS, PASSES, UNUSED, handleDesk } from '../src/desk.ts';
+import { PASS, PASSES, TRIED, UNUSED, handleDesk } from '../src/desk.ts';
 import { linesOf, openDoubts } from '../database.mjs';
 import { handleDeskOfDevelopment } from '../src/development.ts';
 import worker, { handle, type Env } from '../src/index.ts';
@@ -12,7 +12,7 @@ import type { Database } from '../src/list.ts';
 import { nextVersion } from '../../scripts/lib/hosting.mjs';
 import { PLACES } from '../../scripts/lib/places.mjs';
 import { answering, startDatabase } from './database.ts';
-import { CREATE, FOLDER, HOST, MASTER, NOW, OTHER, OVERWRITE, THING, VERSION, amzDate, boardPut, startSource as startOne, type Change } from './support.ts';
+import { CREATE, FOLDER, HOST, MASTER, NOW, OTHER, OVERWRITE, THING, VERSION, amzDate, boardPut, parquet, startSource as startOne, type Change } from './support.ts';
 
 const hash = (text: string) => createHash('sha256').update(text).digest('hex');
 const [MINE, THEIRS] = [hash('canary-yes-1'), hash('canary-yes-2')];
@@ -46,13 +46,13 @@ const start = async ({ isOpen = 1, ...more }: Partial<Env> & { isOpen?: number }
 test('the desk is closed until the owner opens it, and nothing comes in', async () => {
   const closed = await start({ isOpen: 0 });
   assert.deepEqual(startDatabase(HOST).sqlite.prepare('SELECT is_open FROM gateway').get()?.is_open, 0);
-  assert.deepEqual(await closed.ask('/state'), [200, { state: 'closed' }]);
+  assert.deepEqual(await closed.ask('/state'), [200, { state: 'closed', moving: 'closed' }]);
   assert.deepEqual(await closed.pass(), [200, { state: 'closed' }]);
   assert.equal(closed.sqlite.prepare('SELECT count(*) AS n FROM passes').get()?.n, 0);
 
   // The switch counts at once, also for a person who was on the page before it.
   const open = await start();
-  assert.deepEqual(await open.ask('/state'), [200, { state: 'open' }]);
+  assert.deepEqual(await open.ask('/state'), [200, { state: 'open', moving: 'closed' }]);
   assert.deepEqual(await open.pass(), [200, { state: 'open' }]);
   open.sqlite.exec('UPDATE gateway SET is_open = 0');
   assert.deepEqual(await open.key(), NOTHING);
@@ -71,7 +71,7 @@ test('the key comes once, and the board can use it', async () => {
   const [status, { secret, ...more }] = await key();
   const version = Number(new Date(NOW).toISOString().replace(/\D/g, '').slice(0, 14));
   assert.deepEqual([status, secret, more], [200, await secretOf(MASTER, OTHER, version), {}]);
-  assert.deepEqual(line(), { id: OTHER, version, stopped: null, valid: 0, pair: null, files: 0, bytes: 0, day: 0, day_bytes: 0, yes: MINE, notice: 1, made: Math.floor(NOW / 1000), checked: 0, faults: 0, waits: null, moves: null, moves_notice: null, tried: 0, moved: null, moved_day: 0, moved_files: 0, new_day: 0, new_changes: 0 });
+  assert.deepEqual(line(), { id: OTHER, version, stopped: null, valid: 0, pair: null, files: 0, bytes: 0, day: 0, day_bytes: 0, yes: MINE, notice: 1, made: Math.floor(NOW / 1000), checked: 0, faults: 0, waits: null, moves: null, moves_notice: null, tried: 0, tried_at: null, moved: null, moved_day: 0, moved_files: 0, new_day: 0, new_changes: 0 });
   for (const yes of [MINE, MINE, THEIRS]) assert.deepEqual(await key(yes), NOTHING);
   // The key is in no line of the database.
   for (const table of ['things', 'passes', 'gateway']) assert.ok(!JSON.stringify(sqlite.prepare(`SELECT * FROM ${table}`).all()).includes(secret));
@@ -244,7 +244,7 @@ test('the guide names each field that is kept of a Thing', () => {
   assert.deepEqual(named.sort(), fields.sort());
 });
 
-test('a place whose first files have to wait is in use, and a yes for moving stays with its phone', async () => {
+test('a place whose first files have to wait is in use, and its wait stays with each new key', async () => {
   const { source, pass, key, later, line, put, sqlite } = await start();
   source.state.minutes = 7 * 24 * 60;
   const time = Math.floor(source.clock.now / 900_000) * 900;
@@ -252,10 +252,10 @@ test('a place whose first files have to wait is in use, and a yes for moving sta
   const given = async (phone = MINE) => { await pass(phone); return (await key(phone))[1].secret; };
   await given();
   sqlite.exec(`UPDATE things SET waits = ${time}, moves = ${time}, moves_notice = 7`);
-  // The same phone asks again after a lost answer, and keeps it.
+  // The same phone asks again by the page for a fixed sensor. The last page counts, so only the wait stays.
   later(2);
   const secret = await given();
-  assert.deepEqual([typeof secret, ...yes()], ['string', time, 7, time]);
+  assert.deepEqual([typeof secret, ...yes()], ['string', null, null, time]);
   // No board came, so another phone gets the place after a day. It said yes to no trip, and its files wait all the same.
   later(UNUSED + 1);
   const other = await given(THEIRS);
@@ -264,9 +264,234 @@ test('a place whose first files have to wait is in use, and a yes for moving sta
   const file = fileOfToday(source.clock.now);
   assert.equal((await put(file, secret)).status, 403);
   assert.equal((await put(file, other, { date: amzDate(source.clock.now) })).status, 429);
-  assert.deepEqual([line()?.bytes, line()?.tried], [0, 1]);
-  later(3 * UNUSED);
+  assert.deepEqual([line()?.bytes, line()?.tried, line()?.tried_at], [0, 1, Math.floor(source.clock.now / 1000)]);
+  // A later file that waits does not count again, so nobody keeps a place by asking for ever.
+  const kept = line();
+  // A file may come after two days at the latest, and there is a day more for a board that was away.
+  assert.ok(TRIED >= 3 * UNUSED);
+  later(TRIED - 1);
+  assert.equal((await put(fileOfToday(source.clock.now), other, { date: amzDate(source.clock.now) })).status, 429);
+  assert.deepEqual(line(), kept);
   for (const phone of [MINE, THEIRS]) { await pass(phone); assert.deepEqual(await key(phone), NOTHING); }
+  // Nothing went in until now, so it counts as one that no board used. The next key starts from the beginning.
+  later(1);
+  assert.equal(typeof await given(MINE), 'string');
+  assert.deepEqual([line()?.yes, line()?.tried, line()?.tried_at, line()?.waits], [MINE, 0, null, time]);
+  // One with a key of a maintainer has no time, so it stays for good.
+  sqlite.exec('UPDATE things SET tried = 1');
+  later(10 * TRIED);
+  for (const phone of [MINE, THEIRS]) { await pass(phone); assert.deepEqual(await key(phone), NOTHING); }
+});
+
+// The page for trips of a sensor that moves.
+const startTrips = async () => {
+  const desk = await start();
+  desk.source.state.minutes = 30 * 24 * 60;
+  desk.sqlite.exec('UPDATE gateway SET is_trips_open = 1');
+  const { ask, source, line } = desk;
+  return {
+    ...desk,
+    trips: (yes = MINE, notice = 7) => ask('/moving-pass', { yes, notice }),
+    move: (yes = MINE, thing = OTHER) => ask('/moving', { thing, yes }),
+    begin: () => (Math.floor(source.clock.now / 900_000) + 1) * 900,
+    yes: () => { const { waits, moves, moves_notice: number, notice } = line() ?? {}; return [waits, moves, number, notice]; },
+    passes: () => desk.sqlite.prepare('SELECT count(*) AS n FROM passes').get()?.n,
+  };
+};
+
+test('the page for trips has a switch of its own, and needs that of the desk too', async () => {
+  const { env, ask, trips, pass, key, move, sqlite, passes } = await startTrips();
+  const set = (text: string) => sqlite.exec(`UPDATE gateway SET ${text}`);
+  const states = async () => (await ask('/state'))[1];
+  assert.equal(startDatabase(HOST).sqlite.prepare('SELECT is_trips_open FROM gateway').get()?.is_trips_open, 0);
+  assert.deepEqual(await states(), { state: 'open', moving: 'open' });
+  for (const [change, state, moving] of [['is_trips_open = 0', 'open', 'closed'], ['is_trips_open = 1, is_open = 0', 'closed', 'closed'], ['is_open = 1, places = 0', 'full', 'full'], ['is_trips_open = 0', 'full', 'closed']]) {
+    set(change);
+    assert.deepEqual([await states(), await trips(), passes()], [{ state, moving }, [200, { state: moving }], 0], change);
+  }
+  // One that closes while the yes comes in.
+  set('places = 25, is_trips_open = 1');
+  const good = env.THINGS as Database;
+  env.THINGS = { prepare: (query) => { if (query.startsWith('INSERT INTO passes')) set('is_trips_open = 0'); return good.prepare(query); } };
+  assert.deepEqual([await trips(), passes()], [[200, { state: 'full' }], 0]);
+  env.THINGS = good;
+  // A switch that closes after the yes counts too, for the key and for the trips.
+  set('places = 25, is_trips_open = 1');
+  await pass();
+  await key();
+  for (const change of ['is_trips_open = 0', 'is_trips_open = 1, is_open = 0']) {
+    set('is_open = 1, is_trips_open = 1');
+    await trips();
+    await trips(THEIRS);
+    set(change);
+    assert.deepEqual([await move(), await key(THEIRS, '11111111-2222-4333-8444-555555555555')], [NOTHING, NOTHING], change);
+  }
+  for (const wrong of [2, -1, 'NULL']) assert.throws(() => set(`is_trips_open = ${wrong}`));
+});
+
+test('a Thing with a place gets its yes for trips once, by the phone that got the place, and hears the same time again', async () => {
+  const { ask, source, trips, pass, key, move, begin, yes, later, line, put, passes, sqlite, asked } = await startTrips();
+  await pass();
+  const [, { secret }] = await key();
+  assert.equal((await put(OVERWRITE, secret)).status, 200);
+  later(40 * UNUSED);
+  // With no pass, with one for a fixed sensor, with one of another phone, and after an hour.
+  assert.deepEqual(await move(), NOTHING);
+  await pass();
+  assert.deepEqual(await move(), NOTHING);
+  await trips(THEIRS);
+  for (const phone of [MINE, THEIRS]) assert.deepEqual(await move(phone), NOTHING);
+  await trips();
+  later(PASS);
+  assert.deepEqual(await move(), NOTHING);
+  // The last page counts.
+  await trips();
+  await pass();
+  assert.deepEqual([await move(), yes()], [NOTHING, [null, null, null, 1]]);
+
+  await trips();
+  const before = line();
+  const time = begin();
+  const answers = await Promise.all(Array.from({ length: 6 }, () => move()));
+  assert.deepEqual([new Set(answers.map((answer) => JSON.stringify(answer))), yes()], [new Set([JSON.stringify([200, { moves: time }])]), [time, time, 7, 1]]);
+  assert.ok(time * 1000 > source.clock.now && time * 1000 <= source.clock.now + 900_000);
+  // Nothing else of the line moves, and the pass is gone.
+  assert.deepEqual(line(), { ...before, waits: time, moves: time, moves_notice: 7 });
+  later(3 * UNUSED);
+  assert.deepEqual([await move(), await move(THEIRS)], [[200, { moves: time }], NOTHING]);
+  // A new yes changes nothing while the first one runs, and no key comes of it.
+  await trips(MINE, 8);
+  assert.deepEqual([await move(), yes(), await key()], [[200, { moves: time }], [time, time, 7, 1], NOTHING]);
+  // A maintainer ends the yes. The pass that is left ends with it, so the app cannot start it again by itself.
+  sqlite.exec('UPDATE things SET moves = NULL, moves_notice = NULL');
+  assert.deepEqual([await move(), yes(), (await ask('/look', { yes: MINE }))[1]], [NOTHING, [time, null, null, 1], { pass: false }]);
+  later(900);
+  await trips(MINE, 8);
+  assert.deepEqual([await move(), yes()], [[200, { moves: begin() }], [time, begin(), 8, 1]]);
+  // One on hold or ended hears nothing, and no line comes of a question.
+  for (const state of ["'hold'", "'ended'"]) {
+    sqlite.exec(`UPDATE things SET stopped = ${state}`);
+    await trips();
+    assert.deepEqual(await move(), NOTHING);
+    sqlite.exec('UPDATE things SET moves = NULL');
+    await trips();
+    assert.deepEqual([await move(), yes()[1]], [NOTHING, null]);
+  }
+  await trips();
+  asked.length = 0;
+  const other = '11111111-2222-4333-8444-555555555555';
+  assert.deepEqual([await move(MINE, other), line(other)], [NOTHING, undefined]);
+  // The same questions for one that is not there, of somebody else, and in hosted.json.
+  const questions = [asked.join()];
+  for (const [phone, thing] of [[THEIRS, OTHER], [MINE, THING]]) { asked.length = 0; assert.deepEqual(await move(phone, thing), NOTHING); questions.push(asked.join()); }
+  assert.equal(new Set(questions).size, 1);
+  assert.ok(Number(passes()) > 0);
+});
+
+test('a Thing in hosted.json gets no yes here, also when it has a line', async () => {
+  const { source, trips, pass, key, move, yes } = await startTrips();
+  await pass();
+  await key();
+  await trips();
+  const { hosted } = source.outside;
+  source.outside.hosted = { ...hosted, [OTHER]: VERSION };
+  assert.deepEqual([await move(), yes()], [NOTHING, [null, null, null, 1]]);
+  source.outside.hosted = hosted;
+  const given = await move();
+  source.outside.hosted = { ...hosted, [OTHER]: VERSION };
+  assert.deepEqual([typeof given[1].moves, await move()], ['number', NOTHING]);
+});
+
+test('a new Thing that moves gets its key and its yes by one page, and the key waits from the start', async () => {
+  const { source, trips, pass, key, move, begin, yes, later, line, put } = await startTrips();
+  await trips();
+  const time = begin();
+  const [, { secret: first, ...more }] = await key();
+  assert.deepEqual([typeof first, more, yes(), await move()], ['string', {}, [time, time, 7, null], [200, { moves: time }]]);
+  // The answer got lost. The same phone keeps the time by the page for trips.
+  later(1000);
+  await trips(MINE, 8);
+  const second = (await key())[1].secret;
+  assert.deepEqual([typeof second, yes()], ['string', [time, time, 7, null]]);
+  later(1000);
+  await pass();
+  const third = (await key())[1].secret;
+  // The last page was the one for a fixed sensor, so its key has no yes for trips any more. The wait stays.
+  assert.deepEqual([typeof third, yes(), await move()], ['string', [time, null, null, 1], NOTHING]);
+  // By the page for trips it has one again, which begins later.
+  later(1000);
+  await trips(MINE, 8);
+  assert.deepEqual([typeof (await key())[1].secret, yes(), await move()], ['string', [time, begin(), 8, 1], [200, { moves: begin() }]]);
+  const file = fileOfToday(source.clock.now + UNUSED * 1000);
+  // Another phone after a day, with a yes of its own. It begins later, and the wait is the first one.
+  later(UNUSED + 1);
+  await trips(THEIRS, 9);
+  const other = (await key(THEIRS))[1].secret;
+  assert.deepEqual([typeof other, yes(), await move(THEIRS), await move()], ['string', [time, begin(), 9, null], [200, { moves: begin() }], NOTHING]);
+  assert.equal((await put(file, other, { date: amzDate(source.clock.now) })).status, 429);
+  assert.equal(line()?.tried, 1);
+});
+
+// A data file of a trip, signed with this key and sent when its wait is over.
+const tripOf = (ms: number) => ({ name: fileOfToday(ms).replace('data_0000', 'data_1200'), body: parquet('', `{"thing":{"id":"${OTHER}","mobility":"moving"}}`) });
+
+test('a key by a yes for a fixed sensor takes no trip, also after one for trips', async () => {
+  for (const isFixedLast of [false, true]) {
+    const { source, trips, pass, key, later, put, line } = await startTrips();
+    await trips();
+    await key();
+    later(1);
+    if (isFixedLast) await pass(); else await trips();
+    const [, { secret }] = await key();
+    const { name, body } = tripOf(source.clock.now + UNUSED * 1000);
+    later(4 * UNUSED);
+    const answer = await put(name, secret, { date: amzDate(source.clock.now), body });
+    assert.deepEqual([answer.status, /<Code>([^<]*)/.exec(await answer.text())?.[1]], isFixedLast ? [400, 'ObjectNotAccepted'] : [200, undefined]);
+    assert.equal(typeof line()?.waits, 'number');
+  }
+});
+
+test('after a new key from a maintainer no phone gets a yes for trips or hears a time', async () => {
+  const { source, sqlite, trips, pass, key, move, begin, yes, line, later, put, asked } = await startTrips();
+  await pass();
+  const [, { secret: first }] = await key();
+  assert.equal((await put(OVERWRITE, first)).status, 200);
+  // What give of placeIn in database.mjs writes, which gateway/local/moving.test.ts checks with the local D1.
+  const version = Number(line()?.version) + 1;
+  const give = () => sqlite.exec(`UPDATE things SET version = ${version}, tried = 1, tried_at = NULL`);
+  // One that waits from before counts no more either.
+  await trips();
+  give();
+  const before = line();
+  assert.deepEqual([await move(), line()], [NOTHING, before]);
+  await trips();
+  asked.length = 0;
+  assert.deepEqual([await move(), await key(), line()], [NOTHING, NOTHING, before]);
+  // A maintainer writes a yes down. The board can use it, and the phone from before does not hear of it.
+  const time = begin();
+  sqlite.exec(`UPDATE things SET waits = ${time}, moves = ${time}`);
+  assert.deepEqual([await move(), await move(THEIRS), yes()], [NOTHING, NOTHING, [time, time, null, 1]]);
+  const { name, body } = tripOf(source.clock.now + UNUSED * 1000);
+  later(4 * UNUSED);
+  assert.equal((await put(name, await secretOf(MASTER, OTHER, version), { date: amzDate(source.clock.now), body })).status, 200);
+  // A first file that had to wait is no such key, so that phone still gets its yes.
+  const own = await startTrips();
+  await own.pass();
+  await own.key();
+  own.sqlite.exec(`UPDATE things SET tried = 1, tried_at = ${Math.floor(NOW / 1000)}`);
+  await own.trips();
+  assert.deepEqual([await own.move(), await own.move()], [[200, { moves: own.begin() }], [200, { moves: own.begin() }]]);
+});
+
+test('a yes for a fixed sensor is never one for trips', async () => {
+  const { trips, pass, key, move, yes, ask } = await startTrips();
+  await trips();
+  await pass();
+  assert.equal(typeof (await key())[1].secret, 'string');
+  assert.deepEqual([yes(), await move()], [[null, null, null, 1], NOTHING]);
+  // Each of the two needs its own path and a number.
+  for (const body of [{ yes: MINE }, { yes: MINE, notice: '1' }, { notice: 1 }, { yes: 'x', notice: 1 }]) assert.equal((await ask('/moving-pass', body))[0], 503);
+  for (const body of [{ yes: MINE }, { yes: MINE, thing: 'x' }, { thing: OTHER }]) assert.equal((await ask('/moving', body))[0], 503);
 });
 
 test('a Thing that has a place gets no key, with the same answer and the same questions', async () => {
@@ -301,7 +526,7 @@ test('a pass ends after an hour, and a day has room for so many', async () => {
   assert.equal(sqlite.prepare('SELECT count(*) AS n FROM passes').get()?.n, 4);
   const keys = await Promise.all([1, 2, 3, 4].map((n) => key(yes(n), id(n))));
   assert.equal(keys.filter(([, { secret }]) => secret).length, 2);
-  assert.deepEqual(await ask('/state'), [200, { state: 'full' }]);
+  assert.deepEqual(await ask('/state'), [200, { state: 'full', moving: 'closed' }]);
   assert.deepEqual(await pass(yes(5)), [200, { state: 'full' }]);
   // The owner raises the number, and it counts at once.
   sqlite.exec('UPDATE gateway SET places = 3');
@@ -309,14 +534,14 @@ test('a pass ends after an hour, and a day has room for so many', async () => {
   assert.equal(more.filter(([, { secret }]) => secret).length, 1);
   for (const wrong of [-1, 1001, 1.5, 'NULL']) assert.throws(() => sqlite.exec(`UPDATE gateway SET places = ${wrong}`));
   source.clock.now = Date.UTC(2026, 9, 28);
-  assert.deepEqual(await ask('/state'), [200, { state: 'open' }]);
-  const add = sqlite.prepare('INSERT OR REPLACE INTO passes VALUES (?, 1, ?)');
+  assert.deepEqual(await ask('/state'), [200, { state: 'open', moving: 'closed' }]);
+  const add = sqlite.prepare('INSERT OR REPLACE INTO passes (yes, notice, at) VALUES (?, 1, ?)');
   sqlite.exec('DELETE FROM passes');
   for (let n = 1; n < PASSES; n += 1) add.run(yes(n), source.clock.now / 1000);
   assert.deepEqual([await pass(), await pass(THEIRS)], [[200, { state: 'open' }], [200, { state: 'full' }]]);
   // They are counted for a yes alone, since that reads a row for each one.
   asked.length = 0;
-  assert.deepEqual(await ask('/state'), [200, { state: 'open' }]);
+  assert.deepEqual(await ask('/state'), [200, { state: 'open', moving: 'closed' }]);
   assert.doesNotMatch(asked.join(), /passes/);
 });
 
@@ -389,7 +614,7 @@ test('the desk of development gives no key to a Thing of production, and none of
   const ask = async (given: Env, thing: string) => {
     const { sqlite, database } = startDatabase(HOST);
     sqlite.exec('UPDATE gateway SET is_open = 1');
-    sqlite.prepare('INSERT INTO passes VALUES (?, 1, ?)').run(MINE, Math.floor(NOW / 1000));
+    sqlite.prepare('INSERT INTO passes (yes, notice, at) VALUES (?, 1, ?)').run(MINE, Math.floor(NOW / 1000));
     const answer = await handleDeskOfDevelopment(new Request('https://desk.internal/key', { method: 'POST', body: JSON.stringify({ gateway: HOST, thing, yes: MINE, known: false }) }),
       { ...given, THINGS: database as Database }, { ...source.outside, hosted: {} }, { [THING]: 1 });
     return [answer.status, Object.keys(await answer.json() as object)];
