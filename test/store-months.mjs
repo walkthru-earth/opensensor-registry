@@ -24,11 +24,12 @@ export const monthsBack = (count) => Array.from({ length: count }, (_, n) => {
   const date = new Date(Date.UTC(2026, 11 - n, 1));
   return [`year=${date.getUTCFullYear()}/month=${pad(date.getUTCMonth() + 1)}`, date.getUTCFullYear(), date.getUTCMonth()];
 });
-// The path of file n of a month, without its ending. All are on day 20, one for each 15 minutes from midnight on.
-export const fileOf = (folder, n) => `${folder}/day=20/data_${pad(Math.floor(n / 4))}${pad((n % 4) * 15)}`;
+// The path of file n of a month, without its ending. One for each 15 minutes from midnight of day 20 on, 96 in a day.
+export const fileOf = (folder, n) => `${folder}/day=${20 + Math.floor(n / 96)}/data_${pad(Math.floor(n / 4) % 24)}${pad((n % 4) * 15)}`;
 
-// source is the folder of the Thing in the fixtures. count is a list with the number of files of each month, the newest first.
-export const writeMonths = (at, source, { portolan }, counts) => {
+// source is the folder of the Thing in the fixtures. counts is a list with the number of files of each month, the newest first.
+// The rows of the files that late names, by their path, are 15 minutes later than their name says. All else of them fits.
+export const writeMonths = (at, source, { portolan }, counts, late = []) => {
   const read = (path) => readFileSync(join(source, path));
   const write = (path, value) => {
     mkdirSync(dirname(join(at, path)), { recursive: true });
@@ -42,7 +43,7 @@ export const writeMonths = (at, source, { portolan }, counts) => {
   for (const [m, [folder, year, month]] of monthsBack(counts.length).entries()) {
     for (let n = 0; n < counts[m]; n += 1) {
       const path = fileOf(folder, n);
-      const slot = Date.UTC(year, month, 20, 0, n * 15);
+      const slot = Date.UTC(year, month, 20, 0, (n + (late.includes(path) ? 1 : 0)) * 15);
       const moved = (time) => new Date(Date.parse(time) + slot - SLOT).toISOString().replace('Z', `${time.slice(23, 26)}Z`);
       const own = (0xab00000000000000n + BigInt(m * 1000 + n)).toString(16) + boot.slice(16);
       const bytes = Buffer.from(data);
@@ -51,7 +52,7 @@ export const writeMonths = (at, source, { portolan }, counts) => {
       swap(bytes, long(`0x${boot.slice(0, 16)}`), long(`0x${own.slice(0, 16)}`));
       const name = path.split('/').at(-1);
       const item = JSON.parse(text.replaceAll(start, moved(start)).replaceAll(end, moved(end)).replaceAll(boot, own)
-        .replaceAll('2026-12-23_data_0315', `${year}-${pad(month + 1)}-20_${name}`).replaceAll('data_0315', name));
+        .replaceAll('2026-12-23_data_0315', `${year}-${pad(month + 1)}-${path.slice(-12, -10)}_${name}`).replaceAll('data_0315', name));
       write(`${path}.parquet`, bytes);
       write(`${path}.json`, item);
       items.push({ path: `${path}.json`, item });
