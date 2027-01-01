@@ -123,7 +123,7 @@ sees it, in a thread with 10 seconds and a limit on memory.
 | With `--minutes`, its folder has more than 200,000 files or 4 GiB | Its new files are not linked, exit code 4. [What to do](hosting.md#a-thing-with-too-much-data) |
 
 With `--minutes`, which the daily run has, **no text of a document or a name of an unknown file is in the log**, since that log is public. It names the
-Thing and the reason in our own words. To see all that is wrong run the plan without `--minutes` on your computer. It is a dry run that reads the public store with no sign in, and it prints the texts too, so do not copy them into an issue.
+Thing and the reason in our own words, in a line that begins with `note`. The line `warning` after it then always says that it is not a Collection, so look at the `note`. To see all that is wrong run the plan without `--minutes` on your computer. It is a dry run that reads the public store with no sign in, and it prints the texts too, so do not copy them into an issue.
 
 ```sh
 npm run store-catalog -- https://data.source.coop/walkthru-earth/opensensor-space/dev
