@@ -140,7 +140,7 @@ In the shared store that the daily workflow serves the root `catalog.json` and `
 eight characters of its UUID, until a maintainer has merged its entry. It is the name in [the public list](hosting.md#the-public-list).
 From the next run after the merge its own title is there. When the entry is taken out again, the neutral name is back.
 
-- An entry counts when it is in `things/` of the checkout, can be read and has the address of the Thing in this store. So pull `main` before `--upload` by hand.
+- An entry counts when it is in `things/` of the checkout, can be read and has the address of the Thing in a folder of production in [places.json](../places.json). So pull `main` before `--upload` by hand.
 - It is so with and without `--minutes`. The stores of other owners, a local folder and [development](environments.md) show each title as it is.
 - Only these two files have it. The Collection, its guides and the Catalogs of the years and months in the folder of the Thing have its own title.
 

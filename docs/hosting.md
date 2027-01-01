@@ -373,7 +373,7 @@ before you go on, and keep the `/` at the end of each address.
    npm run store-catalog -- https://data.source.coop/walkthru-earth/opensensor-space/dev --drop <uuid>
    npm run store-catalog -- https://data.source.coop/walkthru-earth/opensensor-space/dev --drop <uuid> --upload
    ```
-6. **Check.** Both `aws s3 ls "$STORE/thing=<uuid>/"` and the same for `_probe` show nothing. The addresses of `collection.json` and of one data file
+6. **Check.** Start the daily workflow by hand after step 5 and wait until it has ended, its job `store` too. It writes the three files at the root of the product again. Then both `aws s3 ls "$STORE/thing=<uuid>/"` and the same for `_probe` show nothing. The addresses of `collection.json` and of one data file
    answer 404. The root `catalog.json` does not have the UUID. The three files at the root of the product above it,
    `catalog.json`, `README.md` and `AGENTS.md`, do not have it either. When this was the last Thing they still do, see [network-copy.md](network-copy.md#when-it-is-written).
    **When only the files of one place go and not the whole folder**, delete `thumbnail.png` of the Thing too. The `bbox` of its Collection still has the old place, so no new picture is drawn and the old one would stay.

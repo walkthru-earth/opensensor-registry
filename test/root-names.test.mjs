@@ -118,7 +118,17 @@ test('the root of somebody else is left alone, also with a Thing that is not acc
   assert.deepEqual(JSON.parse(readFileSync(join(at, 'catalog.json'), 'utf8')), theirs);
 });
 
-test('only an entry that can be read and that names this store accepts a Thing', () => {
+test('with --join a child that is no Thing keeps its name, also with a folder that looks like one', async () => {
+  const at = newStore();
+  const theirs = { rel: 'child', href: './thing=weather/collection.json', type: 'application/json', title: 'Weather archive' };
+  writeFileSync(join(at, 'catalog.json'), JSON.stringify({ ...host, type: 'Catalog', stac_version: '1.1.0', links: [theirs] }));
+  await run(at, [OLD], { join: true });
+  const { links } = JSON.parse(readFileSync(join(at, 'catalog.json'), 'utf8'));
+  assert.deepEqual(links[0], theirs);
+  assert.deepEqual(links.slice(1).map((l) => l.title), [NEUTRAL, example(OLD).title]);
+});
+
+test('only an entry that can be read and that names a folder of production accepts a Thing', () => {
   const things = newFolder();
   const ids = Array.from({ length: 5 }, (_, n) => `00000000-0000-4000-8000-00000000000${n}`);
   const entry = (id, store = STORE) => `collection: ${store}/thing=${id}/collection.json\nguest: true\n`;

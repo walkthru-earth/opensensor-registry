@@ -56,8 +56,8 @@ first failed run. For that time it is `stale`, with its last known title and pla
 Time that ends with a run that had no time for the Thing does not count, and `unread_ms`
 holds it. Days with no run at all do count, once a later run reads the Thing.
 Then it leaves `catalog.json` until it passes again, and stays in `index.json` with
-its errors. This holds for `invalid` and `unreachable` alike. A Thing whose data was deleted from the shared store leaves both files
-at once, see [When the data is deleted](hosting.md#when-the-data-is-deleted). An owner gets time to
+its errors. This holds for `invalid` and `unreachable` alike. When a run is sure that the data of a Thing in the shared store
+was deleted, the Thing leaves both files at once, see [When the data is deleted](hosting.md#when-the-data-is-deleted). An owner gets time to
 fix a small mistake, and a Collection that stays wrong does not mislead readers for
 good. A new Thing that never passed is not linked.
 
