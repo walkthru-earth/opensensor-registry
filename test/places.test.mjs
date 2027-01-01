@@ -13,7 +13,7 @@ import { HOSTED_DEV_FILE, HOSTED_FILE, MOVING_DEV_FILE, MOVING_FILE, listsOf, re
 import { PLACES, addressError, isArchive, readPlaces, storeError } from '../scripts/lib/places.mjs';
 import { ROOT, loadSpec } from '../scripts/lib/spec.mjs';
 import { addressOf } from '../scripts/store-catalog.mjs';
-import { upload } from '../scripts/store-upload.mjs';
+import { COPY_FILE, upload } from '../scripts/store-upload.mjs';
 import { checkOnce } from './quick.mjs';
 import YAML from 'yaml';
 
@@ -140,10 +140,10 @@ test('no script lists, plans or writes the archive', () => {
 test('the plan and the upload take the product of development only when they are told so, and then no other one', () => {
   const never = () => assert.fail('nothing may be written');
   for (const store of [`${base}/${development.product}/dev`, `${base}/${development.product}`, `s3://${account}/${development.product}/dev`, `${base}/${development.product.toUpperCase()}/dev`]) {
-    for (const mode of [false, true]) assert.throws(() => addressOf(store, { upload: mode }), /the product of development/, store);
-    assert.equal(addressOf(store, { development: true }).bucket, account);
+    for (const mode of [false, true]) assert.throws(() => addressOf(store, { upload: mode }), /the product of development.*add --development/, store);
     assert.throws(() => upload(join(scratch, 'no-plan'), store, never), /the product of development/);
   }
+  for (const store of [`${base}/${development.product}/dev`, `s3://${account}/${development.product}/dev/`, `s3://us-west-2.opendata.source.coop/${account}/${development.product}/dev`]) assert.match(addressOf(store, { development: true }).prefix, /\/dev$/);
   for (const store of [`${base}/${production.product}/dev`, 'https://store.example/bucket/net']) {
     assert.throws(() => addressOf(store, { development: true }), /only/);
     assert.throws(() => upload(join(scratch, 'no-plan'), store, never, undefined, true), /only/);
@@ -155,6 +155,53 @@ test('the plan and the upload take the product of development only when they are
   for (const { status, stderr } of [run('store-catalog.mjs', wrong), run('network-copy.mjs', `${base}/${development.product}`), run('store-upload.mjs', join(scratch, 'no-plan'), wrong)]) {
     assert.notEqual(status, 0);
     assert.match(stderr, /the product of development/);
+  }
+});
+
+test('a plan and an upload take only the folders for Things in our account, and the copy only the root of production', () => {
+  const never = () => assert.fail('nothing may be written');
+  const { product, folders } = production;
+  for (const folder of folders) assert.equal(addressOf(`${base}/${product}/${folder}/`, {}).prefix, `${product}/${folder}`);
+  for (const path of [product, `${product}/poc`, `${product}/${folders[0]}/sub`, `${product}/${folders[0].toUpperCase()}`, `${product}x/${folders[0]}`, `${product}//${folders[0]}`, `${product}/poc/../${folders[0]}`, 'else']) {
+    for (const store of [`${base}/${path}`, `s3://${account}/${path}`, `s3://us-west-2.opendata.source.coop/${account}/${path}`]) {
+      for (const mode of [false, true]) assert.throws(() => addressOf(store, { upload: mode }), /not a place of production/, store);
+    }
+    assert.throws(() => upload(join(scratch, 'no-plan'), `${base}/${path}`, never), /not a place of production/, path);
+  }
+  assert.equal(addressOf(`${base}/${product}`, { copy: true }).prefix, product);
+  for (const folder of folders) {
+    assert.throws(() => addressOf(`${base}/${product}/${folder}`, { copy: true }), /The copy goes to the root/);
+    assert.throws(() => upload(join(scratch, 'no-plan'), `${base}/${product}/${folder}`, never, COPY_FILE), /The copy goes to the root/);
+  }
+});
+
+test('a folder of production with the name of the product of development is not development', () => {
+  for (const path of [`${production.product}/${development.product}`, `${production.product}/dev/${development.product}/dev`, `${development.product}/dev/sub`, `${development.product}/other`, development.product]) {
+    assert.throws(() => addressOf(`${base}/${path}`, { development: true }), /a folder of the product of development only/, path);
+  }
+  assert.throws(() => addressOf(`s3://someone/${account}/${development.product}/dev`, { development: true }), /only/);
+  for (const folder of development.folders) assert.equal(addressOf(`${base}/${development.product}/${folder}`, { development: true }).prefix, `${development.product}/${folder}`);
+});
+
+test('a folder of another owner may have the name of our account', () => {
+  for (const url of [`https://data.source.coop/someone/${account}/net`, `https://data.source.coop/someone/${account}/${development.product}/dev`, `https://s3.us-west-2.amazonaws.com/us-west-2.opendata.source.coop/someone/${account}/net`]) {
+    assert.equal(addressError(THING, at(url)), undefined, url);
+  }
+  // But no way around it back into our account.
+  for (const path of [`someone%2F..%2F${account}`, `someone/%2e%2e/${account}`, `someone%2F..%2F..%2F${account}`]) {
+    assert.match(addressError(THING, at(`https://data.source.coop/${path}/${development.product}/dev`)) ?? '', /not a place of production/, path);
+  }
+  const schemes = { a: { platform: 'https://data.source.coop', bucket: 'someone' } };
+  for (const path of [`${account}/net`, `${account}/${development.product}/dev`, `${account}/archive`]) assert.equal(storeError({ 'partition:glob': `s3://someone/${path}/*.parquet`, 'storage:schemes': schemes }), undefined, path);
+  for (const path of [`${account}/net`, `net/${account}/${production.product}`]) assert.equal(addressOf(`s3://someone/${path}`, {}).prefix, path);
+});
+
+test('the copy of the network Catalog names no option that its script does not have', () => {
+  for (const path of [`${development.product}`, `${development.product}/dev`, `${production.product}/dev`]) {
+    const { status, stderr } = spawnSync(process.execPath, [join(ROOT, 'scripts/network-copy.mjs'), `${base}/${path}`], { encoding: 'utf8' });
+    assert.notEqual(status, 0);
+    assert.match(stderr, /The copy goes to the root of the product of production/, path);
+    assert.doesNotMatch(stderr, /--development/, path);
   }
 });
 

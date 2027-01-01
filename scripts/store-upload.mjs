@@ -49,7 +49,7 @@ export const plannedFiles = (folder, names = HOST_FILE) => {
 };
 
 export const upload = (folder, store, aws = (args) => execFileSync('aws', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }), names = HOST_FILE, development = false) => {
-  const { bucket, prefix, endpoint, region } = addressOf(store, { upload: true, development });
+  const { bucket, prefix, endpoint, region } = addressOf(store, { upload: true, development, copy: names === COPY_FILE });
   if (!endpoint || (!endpoint.startsWith('https://') && !mayUseHttp(new URL(endpoint).hostname))) throw new Error('the store is not an https address');
   const documents = plannedFiles(folder, names);
   for (const { path, replaces } of documents) {
