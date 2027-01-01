@@ -189,10 +189,11 @@ test('the tables keep a version that only rises, and each line for good', () => 
   assert.throws(() => sqlite.exec(`INSERT INTO gateway (one, host) VALUES (2, 'x')`));
 });
 
-test('only two files ask the database, and a file of a board changes nothing but counts', () => {
+test('only three files ask the database, and a file of a board changes nothing but counts', () => {
   const folder = new URL('../src/', import.meta.url);
   const code = Object.fromEntries(readdirSync(folder).map((name) => [name, readFileSync(new URL(name, folder), 'utf8')]));
-  assert.deepEqual(Object.keys(code).filter((name) => /\.prepare\(|\bSELECT\b/.test(code[name])), ['desk.ts', 'list.ts']);
+  assert.deepEqual(Object.keys(code).filter((name) => /\.prepare\(|\bSELECT\b/.test(code[name])), ['desk.ts', 'list.ts', 'report.ts']);
+  assert.equal(code['report.ts'].match(/\.prepare\(/), null, 'by the function of list.ts');
   // desk.ts asks by the function of list.ts, and only its own export leads there.
   assert.doesNotMatch(code['desk.ts'], /\.(?:prepare|exec|batch|run)\(|\b(?:DROP|ALTER|REPLACE)\b/);
   assert.deepEqual([...code['desk.ts'].matchAll(/\b(?:INSERT INTO|DELETE FROM|UPDATE) (?!SET)(\w+)/g)].map(([text]) => text), ['DELETE FROM passes', 'INSERT INTO passes', 'UPDATE things', 'INSERT INTO things']);

@@ -9,10 +9,11 @@ import { handleDesk } from './desk.ts';
 import { checkOf, secretOf, versionOf, type Settings } from './keys.ts';
 import { mayStore, placeOf, type Allowance, type Database } from './list.ts';
 import { OUTSIDE, type Outside } from './outside.ts';
+import { REPORT_PATH, handleReport, type ReportEnv } from './report.ts';
 import { isSignedWith, sha256, type Signed } from './sigv4.ts';
 import { put, type SourceEnv } from './source.ts';
 
-export type Env = SourceEnv & Settings & Allowance & {
+export type Env = SourceEnv & Settings & Allowance & ReportEnv & {
   SETTINGS_CHECK: string; MASTER_SECRET: string;
   LIMITER: { limit(options: { key: string }): Promise<{ success: boolean }> };
   // Without it the list is hosted.json alone.
@@ -169,6 +170,8 @@ const take = async (request: Request, env: Env, { fetcher, clock, memory, hosted
 };
 
 export const handle = async (request: Request, env: Env, outside = OUTSIDE) => {
+  // No board sends this, so an upload never meets any of it.
+  if (request.method === 'POST' && request.url === `https://${env.HOSTNAME}${REPORT_PATH}`) return handleReport(request, env, outside);
   try {
     return await take(request, env, outside);
   } catch {

@@ -9,6 +9,7 @@ import { join } from 'node:path';
 import { after } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { needsOf, prepareDatabase, setDesk, taskOf } from '../../gateway/database.mjs';
+import { KEYS_URL, WORKFLOW, startGitHub } from '../../gateway/test/token.ts';
 import { checkOf } from '../../gateway/src/keys.ts';
 import { deskConfig } from '../../scripts/lib/desk.mjs';
 import { devConfig, readDatabase, readSettings } from '../../scripts/lib/hosting.mjs';
@@ -47,8 +48,10 @@ export const check = async (side: 'production' | 'development') => {
     return readFileSync(join(folder, to, isDev && to === 'a' ? 'dev.js' : 'index.js'), 'utf8');
   };
   const asked: string[] = [];
+  const github = startGitHub();
   const outboundService = async (request: Request) => {
     asked.push(request.url);
+    if (request.url === KEYS_URL) return new Answer(await (await github.fetcher(request.url)).text());
     if (request.url.startsWith('https://challenges.cloudflare.com/')) return Answer.json({ success: true, hostname: settings.vars.HOSTNAME, action: 'desk' });
     if (settings.vars.LISTS.includes(request.url)) return new Answer('{"things":[]}');
     if (request.url.startsWith(settings.vars.ENTRIES)) return new Answer('', { status: 404 });
@@ -59,7 +62,7 @@ export const check = async (side: 'production' | 'development') => {
     resourcePersistencePath: join(folder, 'data/v3'),
     workers: [
       { ...shared, name: settings.name, script: bundle(deskFile, 'b'), bindings: { ...settings.vars, TURNSTILE_SECRET: 'canary-turnstile' }, serviceBindings: { DESK: { name: settings.services[0].service, entrypoint: 'Desk' } }, ratelimits: { LIMITER: { namespace_id: '1', simple: settings.ratelimits[0].simple } } },
-      { ...shared, name, script: bundle(config, 'a'), bindings: { ...vars, MASTER_SECRET: MASTER, SOURCE_KEY: 'canary-source', SETTINGS_CHECK: await checkOf(MASTER, vars) }, d1Databases: { THINGS: 'THINGS' }, ratelimits: { LIMITER: { namespace_id: '2', simple: { limit: 20, period: 60 } } } },
+      { ...shared, name, script: bundle(config, 'a'), bindings: { ...vars, MASTER_SECRET: MASTER, SOURCE_KEY: 'canary-source', SETTINGS_CHECK: await checkOf(MASTER, vars) }, d1Databases: { THINGS: 'THINGS' }, ratelimits: { LIMITER: { namespace_id: '2', simple: { limit: 20, period: 60 } }, REPORTS: { namespace_id: '3', simple: { limit: 5, period: 60 } } } },
     ],
   }));
   after(() => both.dispose());
@@ -81,6 +84,14 @@ export const check = async (side: 'production' | 'development') => {
   // The host name of the gateway has no way to the inner side.
   const gate = await both.getWorker(name);
   for (const path of ['/state', '/key']) assert.ok((await gate.fetch(`https://${host}${path}`, { method: 'POST', body: JSON.stringify({ gateway: host }) })).status >= 400);
+  // The daily report in the real runtime, with its own check of a signature. It has a limit of its own.
+  const claims = { aud: `https://${host}`, workflow_ref: isDev ? WORKFLOW.replace('daily.yml', 'dev.yml').replace('main', 'a-branch') : WORKFLOW };
+  const report = async (token: string, things = [[THING, 'good']]) => (await gate.fetch(`https://${host}/v1/report`, { method: 'POST', headers: { authorization: `Bearer ${token}` }, body: JSON.stringify({ at: Math.floor(Date.now() / 1000) - 5, things }) })).status;
+  const token = github.token(Date.now(), { claims });
+  github.add('stranger');
+  assert.deepEqual([await report(github.token(Date.now(), { claims, by: 'stranger' })), await report(token), await report(token), await report(github.token(Date.now(), { claims: { ...claims, aud: 'https://upload.example.org' } }))], [401, 200, 409, 401]);
+  assert.deepEqual([await report('x'), await report('x')], [401, 429]);
+  assert.equal(asked.filter((url) => url === KEYS_URL).length, 1);
   setDesk(taskOf('close')!, data);
   assert.deepEqual(await send('/v1/state'), [200, { state: 'closed' }, 'no-store']);
 };

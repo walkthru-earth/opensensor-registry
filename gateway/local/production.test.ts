@@ -3,6 +3,7 @@ import { after, test } from 'node:test';
 import { handle } from '../src/index.ts';
 import { secretOf } from '../src/keys.ts';
 import { HOST, MASTER, OTHER, OVERWRITE, THING, VERSION, boardPut, startSource } from '../test/support.ts';
+import { REPORTER, startGitHub } from '../test/token.ts';
 import { open } from './support.ts';
 
 const [ENTRY, GONE] = ['11111111-2222-4333-8444-555555555555', '11111111-2222-4333-8444-666666666666'];
@@ -62,7 +63,19 @@ test('the step of a deploy makes the tables of production, and the Worker finds 
   turn('hold', OTHER, HOST, { hosted: {}, others: {} });
   assert.deepEqual(await send(OTHER), [503, 'ServiceUnavailable']);
   turn('free', OTHER, HOST, { hosted: {}, others: {} });
-  await set('valid = 1');
+  // The daily report, with the real questions. A day with faults counts once, and a good one makes the Thing full.
+  const github = startGitHub();
+  const now = Math.floor(source.clock.now / 1000);
+  const report = async (result: string, later: number) => {
+    const body = JSON.stringify({ at: now + later - 60, things: [[OTHER, result], [THING, result], ['11111111-2222-4333-8444-999999999999', result]] });
+    const env = { ...source.env, ...REPORTER, THINGS: list, REPORTS: { limit: async () => ({ success: true }) } };
+    const answer = await handle(new Request(`https://${HOST}/v1/report`, { method: 'POST', body, headers: { authorization: `Bearer ${github.token(1000 * (now + later))}` } }), env, { ...source.outside, github: {}, fetcher: github.fetcher, clock: () => 1000 * (now + later) });
+    return [answer.status, ...(await list.prepare('SELECT valid, faults FROM things WHERE id = ?1').bind(OTHER).raw())[0]];
+  };
+  const DAY = 86_400;
+  const before = await lines();
+  assert.deepEqual([await report('faults', 0), await report('faults', 600), await report('faults', 600), await report('faults', DAY), await report('good', 2 * DAY)], [[200, 0, 1], [200, 0, 1], [409, 0, 1], [200, 0, 2], [200, 1, 0]]);
+  assert.deepEqual(await lines(), before, 'no line came and no state moved');
   source.outside.random = () => 0;
   assert.deepEqual(await send(OTHER), [200, undefined]);
   assert.deepEqual(await counts(), { files: 0, bytes: 64 * 1024 * 1024, counted: 1 });
