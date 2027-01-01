@@ -56,6 +56,8 @@ export const upload = (folder, store, aws = (args) => execFileSync('aws', args, 
   const { bucket, prefix, endpoint, region } = addressOf(store, { upload: true, development, copy: names === COPY_FILE });
   if (!endpoint || (!endpoint.startsWith('https://') && !mayUseHttp(new URL(endpoint).hostname))) throw new Error('the store is not an https address');
   const documents = plannedFiles(folder, names);
+  // A Catalog links what was written before it, so a refused write stops the rest. No map preview needs another one.
+  const refused = [];
   for (const { path, replaces } of documents) {
     try {
       aws(['s3api', 'put-object', '--endpoint-url', endpoint, '--region', region ?? 'us-east-1', '--bucket', bucket,
@@ -63,10 +65,14 @@ export const upload = (folder, store, aws = (args) => execFileSync('aws', args, 
         '--content-type', contentTypeOf(path), '--cache-control', 'no-cache',
         ...(replaces ? ['--if-match', replaces] : ['--if-none-match', '*'])]);
     } catch (e) {
-      throw new Error(`${path} was not uploaded, ${String(e.stderr || e.message).trim().slice(0, 500)}`);
+      const why = `${path} was not uploaded, ${String(e.stderr || e.message).trim().slice(0, 500)}`;
+      if (names !== PREVIEW_FILE) throw new Error(why);
+      refused.push(why);
+      continue;
     }
     say(`uploaded ${path}`);
   }
+  if (refused.length > 0) throw new Error(`${refused.length} of ${documents.length} files, ${refused.join('. ').slice(0, 2000)}`);
   return documents.length;
 };
 

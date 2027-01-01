@@ -7,6 +7,7 @@
 // it. It reads with no sign in and never writes into the store. store-upload.mjs does that, in the job that can sign in.
 //
 // Text of a store reaches the picture only as the id of an H3 cell that lies in the bbox of the Collection.
+import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -16,15 +17,19 @@ import { LIMITS, OutOfTime, Unreachable, fetchDocument } from './lib/fetch.mjs';
 import { MAX_BYTES, MAX_DOCUMENTS } from './lib/plan-guard.mjs';
 import { ROOT, loadSpec as loadPins } from './lib/spec.mjs';
 import { complain, say } from './lib/text.mjs';
-import { UsageError, addressOf, loadSpec, openS3, savePlan } from './store-catalog.mjs';
+import { UsageError, addressOf, loadSpec, savePlan } from './store-catalog.mjs';
 
 // The name in the Collection, and the File Items that one Thing may cost in a run. A search for one move needs less than 20.
 export const PREVIEW = 'thumbnail.png';
 export const MAX_ITEMS = 100;
 // So one Thing with a slow store cannot use up the time of the others.
 const THING_MS = 60_000;
-// The signature and the header of a PNG, with its size and colors. One of ours always begins with the same.
+// The signature and the header of a PNG, with its size and kind of colors. One of ours always begins with the same, and so does each other picture with
+// 256 x 256 pixels in RGB. So this keeps a photo and a file that is no PNG, and no more.
 const HEAD = 33;
+// One of ours has about 1 KiB. A larger file is not from here.
+const MAX_PICTURE = 256 * 1024;
+const ETAG = /^"[0-9a-f]{32}(-[0-9]{1,5})?"$/;
 const usage = 'usage: node scripts/previews.mjs <https://host/bucket/prefix> [--plan <folder>] [--out <folder>] [--minutes <number>]';
 
 const linked = (catalog, rel, pattern) => (Array.isArray(catalog?.links) ? catalog.links : [])
@@ -33,6 +38,10 @@ const THING = /^(?:\.\/)?(thing=[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\/co
 const YEAR = /^\.\/(year=[0-9]{4})\/catalog\.json$/;
 const MONTH = /^\.\/(month=(?:0[1-9]|1[0-2]))\/catalog\.json$/;
 const ITEM = /^\.\/(day=(?:0[1-9]|[12][0-9]|3[01])\/data_[0-9]{4}(?:_[0-9]{2})?\.json)$/;
+
+// Another order on each run, as in checkThings. So slow Things never keep the same others without a picture.
+export const inOrder = (things, seed) => things.map((thing) => [createHash('sha256').update(`${seed} ${thing}`).digest('hex'), thing])
+  .sort(([a], [b]) => (a < b ? -1 : 1)).map(([, thing]) => thing);
 
 export const thingsOf = (root) => [...new Set(linked(root, 'child', THING))].sort();
 
@@ -109,9 +118,10 @@ export const planPreviews = async (things, { read, picture, spec, deadline = Inf
       }
       const path = `${thing}/${PREVIEW}`;
       const body = drawingOf(cells, spec);
-      const now = await picture(path);
+      const now = await picture(path, until);
       if (now?.body.equals(body)) plan.unchanged += 1;
       else if (now && !now.body.subarray(0, HEAD).equals(body.subarray(0, HEAD))) plan.notes.push(`${path} is not from this script, so it stays`);
+      else if (now && !ETAG.test(now.etag)) plan.notes.push(`${path} stays, since the store gave no ETag for it`);
       else plan.writes.push({ path, body, etag: now?.etag });
     } catch (e) {
       plan.notes.push(`${thing} gets no new map preview, ${e.message}`);
@@ -126,6 +136,22 @@ export const readerOf = (address, plan, options = {}) => async (path, deadline) 
   if (existsSync(local)) return JSON.parse(readFileSync(local, 'utf8'));
   try {
     return JSON.parse(await fetchDocument(`${address}/${path}`, { limits: { ...LIMITS, bytes: MAX_BYTES }, tries: 2, deadline, ...options }));
+  } catch (e) {
+    if (e instanceof Unreachable && e.message === 'HTTP 404') return undefined;
+    throw e;
+  }
+};
+
+// The picture that is in the store now with its ETag, or undefined. It has the limits of each other read, and a smaller one on its size.
+export const pictureOf = (address, { fetcher = fetch, ...options } = {}) => async (path, deadline) => {
+  let etag;
+  const keep = async (...request) => {
+    const answer = await fetcher(...request);
+    etag = answer.headers.get('etag');
+    return answer;
+  };
+  try {
+    return { body: await fetchDocument(`${address}/${path}`, { limits: { ...LIMITS, bytes: MAX_PICTURE }, tries: 2, deadline, ...options, fetcher: keep }), etag };
   } catch (e) {
     if (e instanceof Unreachable && e.message === 'HTTP 404') return undefined;
     throw e;
@@ -148,11 +174,12 @@ const run = async (args) => {
   const store = addressOf(positionals[0], {});
   const pins = await loadPins();
   const host = await loadSpec(pins.folder);
-  const read = readerOf([store.endpoint, store.bucket, store.prefix].filter(Boolean).join('/'), resolve(ROOT, values.plan));
+  const address = [store.endpoint, store.bucket, store.prefix].filter(Boolean).join('/');
+  const read = readerOf(address, resolve(ROOT, values.plan));
   const root = await read('catalog.json', deadline);
   if (!root) throw new Error('the store has no root catalog.json');
-  const things = thingsOf(root);
-  const { writes, unchanged, notes } = await planPreviews(things, { read, picture: (await openS3(host, store)).read, spec: pins, deadline });
+  const things = inOrder(thingsOf(root), new Date().toISOString());
+  const { writes, unchanged, notes } = await planPreviews(things, { read, picture: pictureOf(address), spec: pins, deadline });
   for (const note of notes) say(`note ${note}`);
   const documents = await savePlan(host, resolve(ROOT, values.out), store, writes, async (folder, all) => { for (const write of all) await folder.write(write); });
   for (const { path, bytes, replaces } of documents) say(`would ${replaces ? 'replace' : 'create'} ${path}, ${bytes} bytes`);

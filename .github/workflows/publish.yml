@@ -117,7 +117,7 @@ jobs:
           retention-days: 1
 
       # The copy of the Catalog that was just built, with no sign in. It comes
-      # last, and no fault of these two steps ends the job, so the site and the
+      # after all of that, and no fault of these two steps ends the job, so the site and the
       # Catalogs of the store are published all the same. The root stays as it
       # is then, and the store job fails.
       - name: Plan the copy of the network Catalog
@@ -245,7 +245,7 @@ jobs:
       - name: Report a copy that was not planned
         if: ${{ !cancelled() && needs.build.outputs.copy == 'true' && needs.build.outputs.copied != 'success' }}
         run: |
-          echo "The root of the product was left as it is, see the last two steps of the job Build."
+          echo "The root of the product was left as it is, see the step Plan the copy of the network Catalog of the job Build."
           exit 1
       - name: Report a plan that is not whole
         if: ${{ !cancelled() && needs.build.outputs.plan != 'success' }}
