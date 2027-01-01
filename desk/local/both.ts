@@ -90,7 +90,10 @@ export const check = async (side: 'production' | 'development') => {
   const token = github.token(Date.now(), { claims });
   github.add('stranger');
   assert.deepEqual([await report(github.token(Date.now(), { claims, by: 'stranger' })), await report(token), await report(token), await report(github.token(Date.now(), { claims: { ...claims, aud: 'https://upload.example.org' } }))], [401, 200, 409, 401]);
-  assert.deepEqual([await report('x'), await report('x')], [401, 429]);
+  // The fifth one of a minute is the last that is heard. A minute can end in between, since the runtime counts by the clock, and then five more are.
+  const more: number[] = [];
+  while (more.at(-1) !== 429 && more.length < 10) more.push(await report('x'));
+  assert.deepEqual([...new Set(more)], [401, 429], more.join());
   assert.equal(asked.filter((url) => url === KEYS_URL).length, 1);
   setDesk(taskOf('close')!, data);
   assert.deepEqual(await send('/v1/state'), [200, { state: 'closed' }, 'no-store']);
