@@ -160,9 +160,9 @@ each rule id. This table says what a rule does here.
 | `OST-CRL-010` | A gap in the validator, not a fault of the store | A warning |
 | `OST-CRL-011` | A symbolic link or a special file, only in a local folder | A warning |
 | `OST-CRL-012` | Older months were left out, since the check asks for the newest three, or a year Catalog links a name that is no month | Not shown |
+| `OST-CRL-013` | A data file has no File Item yet, and its board can still be about to send it, [docs/checks.md](docs/checks.md#a-check-that-meets-an-upload) | A warning |
 | `OST-NAM-004` | Files that start more than one day after the check are not read. The clock of the board can be ahead | A warning |
 | `OST-PQT-015` | A file names another board template than the Collection, which is right after an update | Not shown |
-| `OST-PAR-002` | A data file has no File Item. Alone it can be an upload on its way, [docs/checks.md](docs/checks.md#a-check-that-meets-an-upload) | `invalid` when a second look finds the same, otherwise a warning |
 | Any other with severity error | The board wrote it wrongly | `invalid`, and a warning when it is not about a document of the board |
 | Any other with severity warning | | A warning |
 

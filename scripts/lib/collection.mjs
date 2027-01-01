@@ -13,7 +13,7 @@ import { withCell } from './facts.mjs';
 import { OutOfTime, Unreachable, fetchDocument } from './fetch.mjs';
 import { listsOf, movingError } from './hosting.mjs';
 import { addressError, storeError } from './places.mjs';
-import { checkStore, notChecked, placeOf, unlessOnItsWay } from './store.mjs';
+import { checkStore, notChecked, placeOf } from './store.mjs';
 
 // A check can take the square of the length of a list, so a document of 1 MiB could run for hours. The largest known
 // Collection has about 1500 values, and 50 in its longest list. A document that stays under these numbers and is still
@@ -102,7 +102,7 @@ export const checkCollection = async (id, url, doc, spec, limits) => {
 // A fault of the check itself is ours and never marks the Thing.
 const storeOf = async (store, url, spec, options, collection) => {
   try {
-    return unlessOnItsWay(await store(url, spec, { deadline: options?.deadline, thumbnail: collection.assets?.thumbnail?.href }), options);
+    return await store(url, spec, { deadline: options?.deadline, thumbnail: collection.assets?.thumbnail?.href });
   } catch (e) {
     return notChecked(e.message, true);
   }
@@ -188,13 +188,13 @@ export const checkThings = async (entries, spec, { budgetMs = BUDGET_MS, shuffle
     const queue = some.values();
     await Promise.all(Array.from({ length: PARALLEL }, async () => { for (const one of queue) await work(one); }));
   };
-  const look = (entry, seen) => check(entry, spec, { ...options, lists, deadline, seen });
+  const look = (entry) => check(entry, spec, { ...options, lists, deadline });
   await round(order, async ({ at, entry }) => { results[at] = await look(entry); });
   const sending = order.filter(({ at }) => results[at].store?.onItsWay);
   if (sending.length > 0 && Date.now() + againMs < deadline) {
     await new Promise((done) => { setTimeout(done, againMs); });
     await round(sending, async ({ at, entry }) => {
-      const second = await look(entry, results[at].store.onItsWay);
+      const second = await look(entry);
       const isAnswer = !['unread', 'unreachable'].includes(second.status) && second.store?.missed !== true && second.store?.reported !== false;
       if (isAnswer) results[at] = second;
     });

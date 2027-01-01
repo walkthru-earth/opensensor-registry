@@ -208,7 +208,7 @@ both use it.
   and output. Keep it so, since it reads hostile files.
 - That process has an empty working folder of its own, and the pinned checkouts are read only
   for it by convention.
-- A run that meets an upload marks nobody. `onItsWay` in `scripts/lib/store.mjs` says when a Thing was just sending, and `checkThings` looks at all of those again after one wait in common, for the build and for the daily report. A data file that stays alone is still an error. Tests check it.
+- A run that meets an upload marks nobody. The validator decides by the time of the upload how long the rest can still come, and no second version of that belongs here. `onItsWay` in `scripts/lib/store.mjs` names such a file, and `checkThings` looks at all of those again after one wait in common, for the build and for the daily report. An error is final, and a data file that stays alone is one. Tests check it.
 - A Thing is marked only for what its board wrote. `writerOf` tells that by the path of a
   finding. A fault on our side is a warning, never a mark.
 

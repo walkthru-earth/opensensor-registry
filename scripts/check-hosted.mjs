@@ -14,7 +14,7 @@ import { entryNames, readEntry } from './lib/entry.mjs';
 import { LIMITS, linesOf, nextOf, resultOf, thingsOf, turnsAfter, turnsOf, waitingOf } from './lib/hosted.mjs';
 import { HOSTED_DEV_FILE, HOSTED_FILE, readDevSettings, readHosted, readSettings } from './lib/hosting.mjs';
 import { ROOT, loadSpec } from './lib/spec.mjs';
-import { checkStore, selfTest, unlessOnItsWay } from './lib/store.mjs';
+import { checkStore, selfTest } from './lib/store.mjs';
 import { complain, printable, say } from './lib/text.mjs';
 
 const MAX_LAST = 8 * 1024 * 1024;
@@ -24,7 +24,7 @@ const MAX_LAST = 8 * 1024 * 1024;
 export const checkFolder = async (entry, spec, { look, ...options }) => {
   let how;
   const once = async (...args) => {
-    how = unlessOnItsWay(await look(...args), options);
+    how = await look(...args);
     return how;
   };
   const checked = await checkThing(entry, spec, { ...options, store: once });

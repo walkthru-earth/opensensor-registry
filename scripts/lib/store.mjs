@@ -27,6 +27,7 @@ export const POLICY = {
   'OST-CRL-010': 'warning', // The validator met a value it does not expect, which is a gap in the validator
   'OST-CRL-011': 'warning', // A symbolic link or a special file, only in a local folder
   'OST-CRL-012': 'info', // Older months were left out, as maxMonths asks, or a year Catalog links a name that is no month
+  'OST-CRL-013': 'warning', // A data file has no File Item yet, and its board can still be about to send it
   'OST-NAM-004': 'warning', // Files that start more than one day after the check are not read. The clock of a board can be ahead
   'OST-PQT-015': 'info', // A file names another board template than the Collection, which is right after an update
 };
@@ -74,7 +75,7 @@ const [MAX_LINES, MAX_TEXT] = [20, 400];
 // has led to the files without it. tried has the documents of the host whose own read failed. OST-CRL-008 can also name the
 // first of many links that nobody looked at, and there may be File Items among those, so that one counts. A File Item
 // counts too, since it can have come after the listing.
-export const NOT_READ = ['OST-CRL-001', 'OST-CRL-002', 'OST-CRL-008', 'OST-CRL-009', 'OST-CRL-010', 'OST-CRL-011'];
+export const NOT_READ = ['OST-CRL-001', 'OST-CRL-002', 'OST-CRL-008', 'OST-CRL-009', 'OST-CRL-010', 'OST-CRL-011', 'OST-CRL-013'];
 const BEHIND_MS = 2 * 86_400_000;
 const triedOf = (findings) => new Set(findings.filter(({ rule, path }) => rule === 'OST-CRL-001' && writerOf(path) === 'host').map(({ path }) => path));
 const missed = ({ rule, path, expected, actual, listed }, { thumbnail, listing, tried }) => {
@@ -94,12 +95,13 @@ const missed = ({ rule, path, expected, actual, listed }, { thumbnail, listing, 
 //                      not from the board
 //   OST-CRL-010        a check of what the board wrote stopped halfway, also one over all files, which has no path
 //   OST-CRL-011        only in a local folder, like 001
+//   OST-CRL-013        a File Item can still come, so nobody knows yet whether this pair is good
 // OST-CRL-009 says that there is no data, OST-LNK-001 on any other document that a Catalog of the host links what is
 // gone, and OST-LNK-005 that the host is behind. None of them is about something the board wrote wrongly.
 const keepsMark = ({ rule, path }, writer) => {
   if (rule === 'OST-CRL-002') return true;
   if (rule === 'OST-LNK-001') return path === 'collection.json';
-  return rule === 'OST-CRL-010' ? ['board', 'store'].includes(writer) : writer === 'board' && ['OST-CRL-001', 'OST-CRL-008', 'OST-CRL-011'].includes(rule);
+  return rule === 'OST-CRL-010' ? ['board', 'store'].includes(writer) : writer === 'board' && ['OST-CRL-001', 'OST-CRL-008', 'OST-CRL-011', 'OST-CRL-013'].includes(rule);
 };
 
 // Whether a check found no data file since a Catalog or the listing that leads to them could not be read, while it says
@@ -124,7 +126,7 @@ const NO_DATA = ['OST-CRL-001', 'OST-CRL-008', 'OST-PQT-001'];
 const pairsOf = (findings, counts) => {
   const stems = (end, rules) => new Set(findings.filter(({ rule, path }) => rules.includes(rule) && path.endsWith(`.${end}`) && writerOf(path) === 'board')
     .map(({ path }) => path.slice(0, -end.length - 1)));
-  const [noItem, noData, single] = [stems('json', NO_ITEM), stems('parquet', NO_DATA), stems('parquet', ['OST-PAR-002', 'OST-PAR-003'])];
+  const [noItem, noData, single] = [stems('json', NO_ITEM), stems('parquet', NO_DATA), stems('parquet', ['OST-PAR-002', 'OST-PAR-003', 'OST-CRL-013'])];
   const byData = counts.data_files - noItem.union(single).difference(noData).size;
   const byItems = counts.items - stems('json', ['OST-PAR-001']).union(noData).difference(noItem).size;
   return Math.max(byData, Math.min(byItems, counts.data_files - single.size));
@@ -190,32 +192,11 @@ const levelOf = ({ rule, severity, writer }, pairs) => {
 };
 
 // A board sends a data file, then its File Item and then the Collection. So a check that meets an upload finds the first without the second, or a
-// Collection that is behind. Both are right some seconds later. onItsWay names that file when nothing else is wrong, and checkThings looks again.
+// Collection that is behind. The validator knows by the time of the upload how long the rest can still come, and says until then that nothing is decided.
+// onItsWay names that file when nothing else is wrong, and checkThings looks again some seconds later. A rule that says fault is final.
 const onItsWayOf = (levels) => {
-  const broken = levels.filter(({ level }) => level === 'error');
-  const [only] = broken;
-  if (broken.length === 1 && only.rule === 'OST-PAR-002' && only.count === 1) return only.path;
-  return broken.length === 0 && levels.some(({ rule, path }) => rule === 'OST-CRL-008' && path === 'collection.json') ? 'collection.json' : null;
-};
-// The time in which a board tries again by itself, from the end of the window of a file. The validator gives a Collection the same time. It holds in both
-// directions, since a file whose name lies hours ahead is no new one either.
-const YOUNG_MS = 30 * 60_000;
-const WINDOW_MS = 15 * 60_000;
-const isYoung = (path, now) => {
-  const [, ...parts] = /^year=(\d{4})\/month=(\d{2})\/day=(\d{2})\/data_(\d{2})(\d{2})/.exec(path) ?? [];
-  const [year, month, day, hour, minute] = parts.map(Number);
-  return parts.length > 0 && Math.abs(now - Date.UTC(year, month - 1, day, hour, minute) - WINDOW_MS) < YOUNG_MS;
-};
-// A data file with no File Item marks its Thing only when the look before, in seen, found the same one and the board had its time. A board that
-// catches up sends one pair after the other, so another file in the second look is none that was left alone. Until then it is a warning. It sets no
-// mark, ends none and is no good check.
-export const unlessOnItsWay = (verdict, { seen, now = Date.now() } = {}) => {
-  const { onItsWay: path, status, errors, warnings, folder } = verdict;
-  if (!path || status !== 'invalid' || (path === seen && !isYoung(path, now))) return verdict;
-  return {
-    ...verdict, status: 'valid', errors: [], warnings: ['the board was sending its newest file', ...errors, ...warnings].slice(0, MAX_LINES),
-    complete: false, settled: false, ...(folder ? { folder: { ...folder, result: 'open' } } : {}),
-  };
+  if (levels.some(({ level }) => level === 'error')) return null;
+  return (levels.find(({ rule }) => rule === 'OST-CRL-013') ?? levels.find(({ rule, path }) => rule === 'OST-CRL-008' && path === 'collection.json'))?.path ?? null;
 };
 
 // complete says that the newest files were found and read, whatever is wrong with them. The others are for the mark of a

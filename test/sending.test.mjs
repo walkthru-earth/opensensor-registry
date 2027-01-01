@@ -1,5 +1,5 @@
 // A run that meets an upload. A board sends a data file, then its File Item and then the Collection, so a check can find the first alone. That
-// marks no Thing, and a data file that stays alone still does. The validator is the pinned one, and its own test files are the store.
+// marks no Thing, and a data file that stays alone after the time of its board still does. The validator is the pinned one, and its own test files are the store.
 import assert from 'node:assert/strict';
 import { cpSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -11,7 +11,7 @@ import { loadHistory } from '../scripts/lib/history.mjs';
 import { LIMITS, linesOf, resultOf } from '../scripts/lib/hosted.mjs';
 import { buildIndex, indexText } from '../scripts/lib/network.mjs';
 import { loadSpec } from '../scripts/lib/spec.mjs';
-import { STORE_LIMITS, notChecked, summaryOf, unlessOnItsWay, verdictOf } from '../scripts/lib/store.mjs';
+import { STORE_LIMITS, notChecked, summaryOf, verdictOf } from '../scripts/lib/store.mjs';
 import { checkOnce } from './quick.mjs';
 import { BASE, webFetcher } from './store-web.mjs';
 
@@ -24,6 +24,7 @@ const DAY = 'year=2026/month=12/day=23';
 const [LAST, BEFORE] = [`${DAY}/data_0315`, `${DAY}/data_0300`];
 const at = (text) => Date.parse(`2026-12-${text}Z`);
 const LATER = at('26T02:50:00');
+const MINUTE = 60_000;
 
 const scratch = mkdtempSync(join(tmpdir(), 'registry-sending-'));
 after(() => rmSync(scratch, { recursive: true, force: true }));
@@ -37,14 +38,16 @@ for (const name of readdirSync(join(scratch, THING), { recursive: true }).filter
 // What the real validator says about the store while the files in gone are not there yet.
 const { maxFiles, maxMonths, graceMs, ...given } = STORE_LIMITS;
 // isHosted reads it as the check of the hosted Things does.
-const readAt = async (gone = [], isHosted = false) => {
-  const fetcher = webFetcher({ root: scratch, hidden: gone, busy: Object.fromEntries(gone.map((name) => [name, 404])) });
+// uploaded is when the files were sent, a minute ago when nothing is said.
+const readAt = async (gone = [], { isHosted = false, uploaded = LATER - MINUTE, root = scratch, now = LATER } = {}) => {
+  const fetcher = webFetcher({ root, uploaded, hidden: gone, busy: Object.fromEntries(gone.map((name) => [name, 404])) });
   const report = await real.validate(entry.entry.collection, {
-    maxFiles, maxMonths, now: new Date(LATER).toISOString(), ...(isHosted ? { mode: 'deep', thing: true, bucket: BASE.slice(0, BASE.indexOf('/opensensor-space')) } : {}), limits: { ...given, waitMs: 1 }, fetcher,
+    maxFiles, maxMonths, now: new Date(now).toISOString(), ...(isHosted ? { mode: 'deep', thing: true, bucket: BASE.slice(0, BASE.indexOf('/opensensor-space')) } : {}), limits: { ...given, waitMs: 1 }, fetcher,
   });
   return verdictOf(summaryOf(report, real.RULES, './thumbnail.png'));
 };
-const [WHOLE, ALONE, OTHER, TWO] = await Promise.all([[], [`${LAST}.json`], [`${BEFORE}.json`], [`${LAST}.json`, `${BEFORE}.json`]].map((gone) => readAt(gone)));
+const LOST = [`${LAST}.json`];
+const [WHOLE, ALONE, TWO, FAULT] = await Promise.all([readAt(), readAt(LOST), readAt([...LOST, `${BEFORE}.json`]), readAt(LOST, { uploaded: LATER - 76 * MINUTE })]);
 
 // Runs a check with one answer after the other, and says how often the store was read.
 const web = webFetcher({ root: scratch });
@@ -55,51 +58,63 @@ const runOf = async (answers, more = {}) => {
   return { ...found, asked };
 };
 
-test('a data file alone is named, and nothing else is', () => {
-  assert.equal(WHOLE.status, 'valid');
-  assert.equal(WHOLE.onItsWay, null);
-  assert.equal(ALONE.status, 'invalid');
-  assert.deepEqual(ALONE.errors.map((line) => line.split(' ')[0]), ['OST-PAR-002']);
-  assert.equal(ALONE.onItsWay, `${LAST}.parquet`);
-  // Two at once are no upload, since a board sends one pair after the other.
-  assert.equal(TWO.status, 'invalid');
-  assert.equal(TWO.onItsWay, null);
-  // Beside another fault it does not matter.
-  const rules = [{ rule: 'OST-PAR-002', severity: 'error', writer: 'board', count: 1, path: `${LAST}.parquet`, message: 'x' }, { rule: 'OST-ITM-001', severity: 'error', writer: 'board', count: 1, path: 'x', message: 'x' }];
-  assert.equal(verdictOf({ rules, pairs: 1, complete: true, settled: true }).onItsWay, null);
-  assert.equal(verdictOf({ rules: rules.slice(1), pairs: 1, complete: true, settled: true }).onItsWay, null);
-  assert.equal(verdictOf({ rules: rules.slice(0, 1), pairs: 1, complete: true, settled: true }).onItsWay, `${LAST}.parquet`);
+const ruleIds = (lines) => lines.map((line) => line.split(' ')[0]).filter((word) => word.startsWith('OST-PAR') || word === 'OST-CRL-013');
+
+test('a data file alone is not decided while its board can still send the rest', () => {
+  assert.deepEqual([WHOLE.status, WHOLE.onItsWay, WHOLE.complete, WHOLE.settled], ['valid', null, true, true]);
+  for (const one of [ALONE, TWO]) {
+    assert.deepEqual([one.status, one.errors, one.complete, one.settled], ['valid', [], false, false]);
+    assert.deepEqual(ruleIds(one.warnings), ['OST-CRL-013']);
+    assert.match(one.onItsWay, /^year=\S+\/data_03\d\d\.parquet$/);
+  }
+  // After that it is a fault at once, and no second look can change it.
+  assert.deepEqual([FAULT.status, ruleIds(FAULT.errors), FAULT.onItsWay], ['invalid', ['OST-PAR-002'], null]);
+});
+
+test('a data file alone counts as no pair, and another fault beside it is no upload', () => {
+  const finding = (rule, path) => ({ rule, severity: real.RULES.get(rule).severity, path, message: 'x' });
+  const alone = finding('OST-CRL-013', `${LAST}.parquet`);
+  const said = (findings, counts) => summaryOf({ findings, counts, listing: true }, real.RULES, './thumbnail.png');
+  assert.equal(said([alone], { items: 23, data_files: 24 }).pairs, 23);
+  const wayOf = (...findings) => verdictOf(said(findings, { items: 1, data_files: 2 })).onItsWay;
+  assert.equal(wayOf(alone), `${LAST}.parquet`);
+  assert.equal(wayOf(alone, finding('OST-ITM-001', `${BEFORE}.json`)), null);
+  assert.equal(wayOf(finding('OST-CRL-008', 'collection.json')), 'collection.json');
+  assert.equal(wayOf(finding('OST-CRL-008', 'README.md')), null);
 });
 
 test('the build takes the second answer when it met an upload', async () => {
   const good = await runOf([ALONE, WHOLE]);
   assert.deepEqual([good.status, good.errors, good.asked, good.store.complete], ['valid', [], 2, true]);
-  assert.deepEqual([(await runOf([WHOLE])).asked, (await runOf([TWO])).asked], [1, 1], 'a good one and another fault are read once');
+  assert.deepEqual([(await runOf([TWO, WHOLE])).asked, (await runOf([WHOLE])).asked, (await runOf([FAULT, WHOLE])).asked], [2, 1, 1]);
+  const open = await runOf([ALONE, ALONE]);
+  assert.deepEqual([open.status, open.asked, ruleIds(open.warnings)], ['valid', 2, ['OST-CRL-013']]);
 });
 
 test('a data file that stays without its File Item is an error', async () => {
-  const bad = await runOf([ALONE, ALONE]);
-  assert.deepEqual([bad.status, bad.asked], ['invalid', 2]);
-  assert.match(bad.errors.join(), /OST-PAR-002/);
-  const worse = await runOf([ALONE, TWO]);
-  assert.equal(worse.status, 'invalid');
+  for (const answers of [[FAULT], [ALONE, FAULT]]) {
+    const bad = await runOf(answers);
+    assert.deepEqual([bad.status, bad.asked, ruleIds(bad.errors)], ['invalid', answers.length, ['OST-PAR-002']]);
+  }
+  // A store that says no time of an upload has only the end of the file, which is days ago here.
+  const silent = await readAt(LOST, { uploaded: {} });
+  assert.deepEqual([silent.status, ruleIds(silent.errors)], ['invalid', ['OST-PAR-002']]);
 });
 
-test('another file in the second look is the next pair of a board that catches up', async () => {
-  const found = await runOf([OTHER, ALONE]);
-  assert.deepEqual([found.status, found.errors, found.asked], ['valid', [], 2]);
-  assert.match(found.warnings.join('\n'), /the board was sending its newest file\nOST-PAR-002/);
-});
-
-test('a young file has the time in which a board tries again', () => {
-  // The window of data_0315 ends at 03:30, and the board has until 04:00.
-  const said = (now) => unlessOnItsWay(ALONE, { seen: ALONE.onItsWay, now: at(now) }).status;
-  assert.deepEqual(['23T03:30:20', '23T03:59:59', '23T04:00:00', '24T02:50:00'].map(said), ['valid', 'valid', 'invalid', 'invalid']);
-  // A name that lies ahead is young only when it is as near.
-  assert.deepEqual(['22T07:30:00', '23T03:00:00', '23T03:00:01'].map(said), ['invalid', 'invalid', 'valid']);
-  // A name with no time is never young.
-  assert.equal(unlessOnItsWay({ ...ALONE, onItsWay: 'x.parquet' }, { seen: 'x.parquet', now: 0 }).status, 'invalid');
-  assert.equal(unlessOnItsWay(TWO, { now: at('23T03:30:20') }).status, 'invalid');
+test('a board that catches up is no fault while its Collection waits for the other files', async () => {
+  // The Collection is the one from before the last file, and all files were sent in the last hours.
+  const root = mkdtempSync(join(tmpdir(), 'registry-behind-'));
+  try {
+    cpSync(join(scratch, THING), join(root, THING), { recursive: true });
+    const file = join(root, THING, 'collection.json');
+    writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, 'utf8')), updated: '2026-12-23T03:15:00Z' }));
+    const [met, stopped] = await Promise.all([3, 9].map((hours) => readAt([], { root, uploaded: LATER - hours * 60 * MINUTE })));
+    assert.deepEqual([met.status, met.errors, met.onItsWay, met.complete, met.settled], ['valid', [], 'collection.json', false, false]);
+    assert.equal(stopped.status, 'invalid');
+    assert.match(stopped.errors.join(), /OST-COL-003/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test('with no time for a second look nothing is decided', async () => {
@@ -114,7 +129,7 @@ test('with no time for a second look nothing is decided', async () => {
   for (const second of [{ ...WHOLE, status: 'unreachable', errors: ['OST-CRL-001 no answer'] }, notChecked('the validator stopped with SIGKILL')]) {
     const first = await runOf([ALONE, second]);
     assert.deepEqual([first.asked, first.status, first.errors], [2, 'valid', []]);
-    assert.match(first.warnings.join(), /the board was sending its newest file/);
+    assert.deepEqual(ruleIds(first.warnings), ['OST-CRL-013']);
   }
   let reads = 0;
   const away = await runOf([ALONE], { tries: 1, fetcher: (...args) => { reads += 1; return reads === 1 ? web(...args) : new Response('busy', { status: 503 }); } });
@@ -134,9 +149,10 @@ test('an upload sets no mark and ends none', async () => {
   const met = await day(1, [ALONE], noTime);
   assert.deepEqual([met.status, met.store_mark], ['valid', null]);
   // One that had a mark keeps it until a whole look finds nothing.
-  assert.equal((await day(2, [ALONE])).status, 'invalid');
+  assert.equal((await day(2, [FAULT])).status, 'invalid');
   assert.equal((await day(3, [ALONE], noTime)).status, 'invalid');
-  assert.equal((await day(4, [ALONE, WHOLE])).status, 'valid');
+  assert.equal((await day(4, [ALONE])).status, 'invalid');
+  assert.equal((await day(5, [ALONE, WHOLE])).status, 'valid');
 });
 
 test('many Things that were sending wait together and only they are read again', { timeout: 60_000 }, async () => {
@@ -164,12 +180,15 @@ const hostedRun = async (answers, { folder = THING, fetcher = web, ...options } 
 };
 
 test('the report has the second answer too, also for a Collection that is behind', async () => {
-  const [whole, alone] = await Promise.all([readAt([], true), readAt([`${LAST}.json`], true)]);
-  assert.deepEqual([whole.folder.result, alone.folder.result], ['good', 'faults']);
+  const isHosted = true;
+  const [whole, alone, fault] = await Promise.all([readAt([], { isHosted }), readAt(LOST, { isHosted }), readAt(LOST, { isHosted, uploaded: LATER - 76 * MINUTE })]);
+  assert.deepEqual([whole.folder.result, alone.folder.result, fault.folder.result], ['good', 'open', 'faults']);
   assert.equal(alone.onItsWay, `${LAST}.parquet`);
   assert.equal(resultOf({ status: whole.status, store: whole }), 'good');
   assert.deepEqual(await hostedRun([alone, whole]), { things: [[ID, 'good']], asked: 2 });
-  assert.deepEqual(await hostedRun([alone, alone]), { things: [[ID, 'faults']], asked: 2 });
+  assert.deepEqual(await hostedRun([fault]), { things: [[ID, 'faults']], asked: 1 });
+  assert.deepEqual(await hostedRun([alone, fault]), { things: [[ID, 'faults']], asked: 2 });
+  assert.deepEqual(await hostedRun([alone, alone]), { things: [], asked: 2 });
   assert.deepEqual(await hostedRun([alone], { budgetMs: 30_000, againMs: 30_000 }), { things: [], asked: 1 }, 'not known is not reported');
   // The pair is there and the Collection comes next.
   const behind = verdictOf({ rules: [{ rule: 'OST-CRL-008', severity: 'warning', writer: 'board', count: 1, path: 'collection.json', message: 'x' }], pairs: 1, complete: true, settled: false });
@@ -180,18 +199,20 @@ test('the report has the second answer too, also for a Collection that is behind
 });
 
 test('the log says why a Thing is not decided, and nothing about a good one', () => {
-  const one = { id: ID, status: 'valid', errors: [], warnings: ['the board was sending its newest file'], late: false, isWaiting: false };
-  assert.deepEqual(linesOf(one), [`not checked yet ${THING}`, '  the board was sending its newest file']);
+  const one = { id: ID, status: 'valid', errors: [], warnings: ['OST-CRL-013 A title, 1 found, first collection.json, x'], late: false, isWaiting: false };
+  assert.deepEqual(linesOf(one), [`not checked yet ${THING}`, '  OST-CRL-013 A title, 1 found, first collection.json']);
   assert.deepEqual(linesOf({ ...one, result: 'good', isWaiting: true }), [`good ${THING}, with no Collection yet`]);
-  assert.deepEqual(linesOf({ ...one, result: 'faults', status: 'invalid', errors: ['x'] }), [`faults ${THING}`, '  invalid, OST-..., with no more in this log']);
+  assert.deepEqual(linesOf({ ...one, result: 'faults', status: 'invalid', errors: ['x'] }), [`faults ${THING}`, '  invalid, collection.json, with no more in this log']);
   assert.deepEqual(linesOf({ ...one, late: true, warnings: [] }), [`no time ${THING}`]);
 });
 
 test('a folder with no Collection yet gets the second look too', async () => {
   const fetcher = async () => new Response('', { status: 404 });
-  const said = (files, onItsWay = null) => ({ ...WHOLE, status: files === 'good' ? 'valid' : 'invalid', errors: files === 'good' ? [] : ['OST-PAR-002 alone'], onItsWay, folder: { ...WHOLE.folder, collection: 'missing', isMissing: true, files, result: files === 'good' ? 'good' : 'faults' } });
-  const alone = said('fault', `${LAST}.parquet`);
-  assert.deepEqual(await hostedRun([alone, said('good')], { fetcher, tries: 1 }), { things: [[ID, 'good']], asked: 2 });
-  assert.deepEqual(await hostedRun([alone, alone], { fetcher, tries: 1 }), { things: [[ID, 'faults']], asked: 2 });
-  assert.deepEqual(await hostedRun([alone], { fetcher, tries: 1, budgetMs: 30_000, againMs: 30_000 }), { things: [], asked: 1 });
+  const folder = (files, result) => ({ ...WHOLE.folder, collection: 'missing', isMissing: true, files, result });
+  const good = { ...WHOLE, folder: folder('good', 'good') };
+  const alone = { ...ALONE, folder: folder('gap', 'open') };
+  const fault = { ...FAULT, folder: folder('fault', 'faults') };
+  assert.deepEqual(await hostedRun([alone, good], { fetcher, tries: 1 }), { things: [[ID, 'good']], asked: 2 });
+  assert.deepEqual(await hostedRun([alone, fault], { fetcher, tries: 1 }), { things: [[ID, 'faults']], asked: 2 });
+  assert.deepEqual(await hostedRun([alone, alone], { fetcher, tries: 1 }), { things: [], asked: 2 });
 });
