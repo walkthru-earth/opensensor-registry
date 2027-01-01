@@ -28,8 +28,7 @@ export const nextOf = (things, turns, seed, most = LIMITS.things) => {
 };
 
 // good, faults, or undefined when the check says neither, such as for a store that gave no answer or a run that left a gap. folderOf in store.mjs
-// says it for a validator that knows a folder with no Collection. Any other says nothing about such a folder, and then the rules for a Thing with a
-// Collection are all there is.
+// says it. Without its word, such as for a Collection that was wrong before its files had their turn, the status of the check decides.
 export const resultOf = ({ status, store }) => {
   if (store?.folder) return store.folder.result === 'open' ? undefined : store.folder.result;
   if (status === 'invalid') return 'faults';

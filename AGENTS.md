@@ -207,7 +207,7 @@ both use it.
 
 Not built, on purpose.
 
-- The workflow that holds or ends a Thing from a phone, a hold by the daily run, the public list of hosted Things with neutral names, and the button in the app. The step from new to full must never need a Collection, [docs/hosting.md](docs/hosting.md#how-a-new-thing-becomes-full). It works for a Thing without one as soon as the pin of opensensor-validator has the option `thing`.
+- The workflow that holds or ends a Thing from a phone, a hold by the daily run, the public list of hosted Things with neutral names, and the button in the app. The step from new to full must never need a Collection, [docs/hosting.md](docs/hosting.md#how-a-new-thing-becomes-full).
 - Group the children in sub Catalogs at 20 Things or more, as PORTO-CORE-078 of the
   Portolan specification asks. A moving Thing has no cell and no Collection names a
   country, so the grouping needs a decision first.
