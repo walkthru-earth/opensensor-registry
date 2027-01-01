@@ -23,6 +23,10 @@ test('no new key and no deploy takes a wait away, and a yes comes back with its 
   const given = { version: VERSION + 5, stopped: null, valid: 1, tried: 1, waits, moves };
   assert.deepEqual(await line(), given);
   assert.equal(give(OTHER, VERSION, VERSION + 9)?.version, VERSION + 5);
+  // One on hold stays so.
+  await list.prepare("UPDATE things SET stopped = 'hold' WHERE id = ?1").bind(THING).run();
+  assert.equal(give(THING, VERSION, VERSION + 1)?.stopped, 'hold');
+  await list.prepare('UPDATE things SET stopped = NULL WHERE id = ?1').bind(THING).run();
   assert.throws(() => place('upload-dev.example.org').look(OTHER), /belongs to/);
 
   // With a line in the file the deploy stops before it changes a line. When that is gone, the place goes on, and only the other one ends.
