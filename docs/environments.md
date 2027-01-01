@@ -15,6 +15,8 @@ This page has every step for the owner, with the check after it and the way back
 | List of Things | [things/](../things), a pull request for each | None. A test Thing has no entry |
 | Check and Catalogs | The daily workflow, from `main` | [The run of development](#the-run-of-development), by hand and from any branch |
 | Gateway for boards | `opensensor-gateway`, settings in `gateway/wrangler.toml`, lists in `gateway/hosted.json` and `gateway/moving.json` | `opensensor-gateway-dev`, settings in `places.json`, lists in `gateway/hosted-dev.json` and `gateway/moving-dev.json` |
+| [Database with more of the list](hosting.md#the-list-in-the-database) | `opensensor-gateway` | `opensensor-gateway-dev` |
+| [Desk](desk.md), closed until its owner opens it | `opensensor-desk` at `place.opensensor.space` | `opensensor-desk-dev` at `place-dev.opensensor.space` |
 
 - **An account at source.coop reaches a whole product**, never one folder of it [1]. So each side has its own accounts, and no account has access to both products.
 - **Unlisted is not private.** The product is not in the search, and anyone with the address can read it [2]. Put nothing there that may not be public.
@@ -32,6 +34,8 @@ The place does. There is no flag that somebody could forget.
 | The address of a plan and of an upload | Each place in our account that is not a production folder. With `--development` each one that is not a folder of development. For the copy of the network Catalog each one but the root of production | `store-catalog.mjs`, `network-copy.mjs` and `store-upload.mjs`, so also a wrong variable of the daily workflow |
 | The two lists of the gateways | A UUID that is in both | `host-thing.mjs`, the tests of each push and each deploy of development. A deploy of production does not read the other list, so a fault there cannot hold it up |
 | The lists of Things that may move | A Thing that is not in the list of keys of the same side. So a yes for a test never counts in production, and none of production for a test | Each gateway reads the list of its own side only, and so do the daily run and the run of development. The tests of each push and each deploy compare the lists |
+| The database of a gateway | The one of the other side. It has the name of its Worker and holds the host name that it belongs to | The tests of each push and each deploy, and each gateway with a 503 |
+| The desk of a gateway | The gateway of the other side, by its host name. The desk of development also refuses a Thing that the lists or the stores of production have | The gateway with a 503, and the tests of each push |
 | The key of a board | A key of the other gateway, since each has a master secret of its own | Each gateway, with a 403 |
 
 A pull request with such an entry fails. If one is on `main` all the same, the build leaves it out of the pages, `index.json` and the Catalog, at once and without the 30 days of
@@ -110,7 +114,7 @@ source-coop service-account edit <account> --access walkthru-earth/opensensor-sp
 
 ## The gateway of development
 
-It is the code of `gateway/` as a second Worker, with its own name, host, master secret, key of source.coop, list and rate limit. It can be deployed from any branch, so a change is tried there before it is
+It is the code of `gateway/` as a second Worker, with its own name, host, master secret, key of source.coop, list, database and rate limit. It can be deployed from any branch, so a change is tried there before it is
 merged. The commands with `:dev` make its settings from `places.json` at each start and name them to wrangler, so none of them reaches the Worker of production. **For development never run a `wrangler` command by hand that deploys, deletes or sets a secret.** Without
 those settings it means production.
 
@@ -142,6 +146,7 @@ account can write to the whole product.
 3. **Deploy, then the two secrets**, in `gateway/`. It answers 503 until both are right.
 
    ```sh
+   npm ci --ignore-scripts --prefix ..
    npm ci --ignore-scripts
    npx wrangler login
    npx wrangler whoami
@@ -150,9 +155,10 @@ account can write to the whole product.
    npm run --silent secret:dev -- SOURCE_KEY < ~/opensensor-gateway-dev-source.txt
    ```
 
-   *Check.* `whoami` shows the account that has the domain. The deploy names `opensensor-gateway-dev` and its host. `curl -sS -o /dev/null -w '%{http_code}\n' https://<host>/` prints 405, with the host in `places.json`, and the same with the one of production.
+   The deploy makes [the database](hosting.md#the-list-in-the-database) of this side too.
+   *Check.* `whoami` shows the account that has the domain. The deploy names `opensensor-gateway-dev` and its host, and says that the database is ready. `curl -sS -o /dev/null -w '%{http_code}\n' https://<host>/` prints 405, with the host in `places.json`, and the same with the one of production.
    Then delete `~/opensensor-gateway-dev-source.txt`. *Way back.* `npm run delete:dev`. Its question names `opensensor-gateway-dev`. Then look in the dashboard of Cloudflare that
-   the host name is gone too, since its docs do not say that.
+   the host name is gone too, since its docs do not say that. The database `opensensor-gateway-dev` stays. It can be deleted there with one click.
 4. **Browser Integrity Check off** for its host too, in the rule of [hosting.md](hosting.md#the-rules-of-the-domain). The rate rule of the domain counts each address over both hosts, so a test board and a real one behind
    one address share it. *Check.* The test upload of a test board passes. *Way back.* Take the host out of the rule.
 
@@ -264,7 +270,7 @@ A Parquet file and a File Item have only relative links, so a move does not chan
 4. **Deploy the gateway and point the daily workflow at the same folder.**
 
    ```sh
-   git switch main && git pull && cd gateway && npm ci --ignore-scripts && npm run deploy
+   git switch main && git pull && npm ci --ignore-scripts && cd gateway && npm ci --ignore-scripts && npm run deploy
    gh variable set CATALOG_STORE_URL -R walkthru-earth/opensensor-registry -b https://data.source.coop/walkthru-earth/opensensor-space/things
    ```
 

@@ -5,14 +5,18 @@
 // and the codes RequestTimeTooSkewed and XAmzContentSHA256Mismatch. So a fault that is not the board's own is always 503.
 // ObjectNotAccepted is about one file, and a board that knows it goes on with the next one.
 import { DROPPED_BYTES, answerOf, encoded, isAhead, kindOf, mayMoveBy, startOf, type Fault } from './files.ts';
+import { handleDesk } from './desk.ts';
 import { checkOf, secretOf, versionOf, type Settings } from './keys.ts';
+import { mayStore, placeOf, type Allowance, type Database } from './list.ts';
 import { OUTSIDE, type Outside } from './outside.ts';
 import { isSignedWith, sha256, type Signed } from './sigv4.ts';
 import { put, type SourceEnv } from './source.ts';
 
-export type Env = SourceEnv & Settings & {
+export type Env = SourceEnv & Settings & Allowance & {
   SETTINGS_CHECK: string; MASTER_SECRET: string;
   LIMITER: { limit(options: { key: string }): Promise<{ success: boolean }> };
+  // Without it the list is hosted.json alone.
+  THINGS?: Database;
 };
 
 const WINDOW_MS = 15 * 60_000;
@@ -23,6 +27,10 @@ const refuse = (status: number, code: string, message: string) => new Response(`
   status, headers: { 'content-type': 'application/xml', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' },
 });
 const unavailable = () => refuse(503, 'ServiceUnavailable', 'Try again later');
+const unanswered = () => {
+  console.error('the database gave no answer');
+  return unavailable();
+};
 
 const FAULTS: Record<Fault, string> = {
   DateInFuture: 'The date is too far ahead',
@@ -62,7 +70,7 @@ const drop = async (request: Request) => {
   }
 };
 
-const take = async (request: Request, env: Env, { fetcher, clock, memory, hosted: things, moving }: Outside) => {
+const take = async (request: Request, env: Env, { fetcher, clock, memory, hosted: things, moving, random }: Outside) => {
   // A setting that is missing or wrong is our fault, so it is looked at before anything a board could get wrong. SETTINGS_CHECK
   // covers the master secret, the host name and the place.
   const url = new URL(request.url);
@@ -74,23 +82,36 @@ const take = async (request: Request, env: Env, { fetcher, clock, memory, hosted
   if (request.method !== 'PUT') return refuse(405, 'MethodNotAllowed', 'Only an upload is taken here');
   if (request.url.includes('?')) return refuse(400, 'InvalidRequest', 'An upload here has no query');
 
-  // Who sends it. The list of hosted Things is public, so an unknown key may be told so.
+  // Who sends it.
   const [, thing, day, region, names, signature] = AUTHORIZATION.exec(request.headers.get('authorization') ?? '') ?? [];
   if (!thing) return refuse(403, 'AccessDenied', 'The request is not signed');
-  const version = versionOf(things, thing);
-  if (!version) return refuse(403, 'InvalidAccessKeyId', 'This key is not in use');
-  if (region !== env.REGION) return refuse(400, 'AuthorizationHeaderMalformed', 'The region is wrong');
-  const date = request.headers.get('x-amz-date') ?? '';
-  if (date.slice(0, 8) !== day || !(Math.abs(timeOf(date) - clock()) <= WINDOW_MS)) return refuse(403, 'RequestTimeTooSkewed', 'The time of the request is too far away');
+  // The Things of hosted.json come first and never touch the database.
+  const own = versionOf(things, thing);
+  const place = own ? undefined : await placeOf(env.THINGS, env.HOSTNAME, thing).catch(() => 'unknown' as const);
+  if (place === 'unknown') return unanswered();
+  const version = own ?? (place?.state === 'ended' ? undefined : place?.version);
+  const inactive = () => refuse(403, 'InvalidAccessKeyId', 'This key is not in use');
+  if (!version) return inactive();
 
   // Each header that is used below must be part of the signature.
+  const date = request.headers.get('x-amz-date') ?? '';
   const list = names.split(';');
   const needed = ['host', 'x-amz-content-sha256', 'x-amz-date', ...(request.headers.has('if-none-match') ? ['if-none-match'] : [])];
-  if (list.some((name, at) => at > 0 && !(list[at - 1] < name)) || needed.some((name) => !list.includes(name))) return refuse(403, 'SignatureDoesNotMatch', 'A header is not signed');
+  const isListed = list.every((name, at) => at === 0 || list[at - 1] < name) && needed.every((name) => list.includes(name));
   const payload = request.headers.get('x-amz-content-sha256') ?? '';
   const path = url.pathname;
   const signed: Signed = { path, payload, date, region, headers: list.map((name) => [name, name === 'host' ? url.host : request.headers.get(name) ?? '']) };
-  if (!await isSignedWith(signed, await secretOf(env.MASTER_SECRET, thing, version), signature)) return refuse(403, 'SignatureDoesNotMatch', 'The signature is wrong');
+  const isSigned = async () => isListed && await isSignedWith(signed, await secretOf(env.MASTER_SECRET, thing, version), signature);
+  // The list in the database is not public. So a request without the key gets the same answer as one for a Thing that is in no list.
+  if (place && !await isSigned()) return inactive();
+
+  if (region !== env.REGION) return refuse(400, 'AuthorizationHeaderMalformed', 'The region is wrong');
+  if (date.slice(0, 8) !== day || !(Math.abs(timeOf(date) - clock()) <= WINDOW_MS)) return refuse(403, 'RequestTimeTooSkewed', 'The time of the request is too far away');
+  if (!isListed) return refuse(403, 'SignatureDoesNotMatch', 'A header is not signed');
+  if (!place && !await isSigned()) return refuse(403, 'SignatureDoesNotMatch', 'The signature is wrong');
+
+  // Somebody looks at this Thing. Its board waits and goes on by itself later.
+  if (place?.state === 'hold') return unavailable();
 
   // Only now, so that nobody can use up the limit of another Thing.
   if (!(await env.LIMITER.limit({ key: thing })).success) return refuse(429, 'SlowDown', 'Too many files at once');
@@ -125,6 +146,13 @@ const take = async (request: Request, env: Env, { fetcher, clock, memory, hosted
   });
   if (fault) return wrong(fault);
 
+  // A Thing of the database has an allowance. Above it the board waits, and the file stays on its card.
+  if (place && env.THINGS) {
+    const isIn = await mayStore(env.THINGS, place, thing, { bytes: body.length, isNew: kind.once }, env, clock(), random).catch(() => 'unknown' as const);
+    if (isIn === 'unknown') return unanswered();
+    if (!isIn) return refuse(429, 'SlowDown', 'This Thing has sent all that it may for now');
+  }
+
   // A Content-MD5 of the board ends here. The SHA-256 says the same, and a wrong MD5 of one file must not trouble the session of all.
   const answer = await put({ path, kind, body, payload }, env, fetcher, clock, memory);
   // Text of source.coop, so only the form of an ETag passes.
@@ -151,3 +179,5 @@ export const handle = async (request: Request, env: Env, outside = OUTSIDE) => {
 };
 
 export default { fetch: (request: Request, env: Env) => handle(request, env) };
+// For the Worker in desk/ alone, by its binding. It has no public address.
+export const Desk = { fetch: (request: Request, env: Env) => handleDesk(request, env) };

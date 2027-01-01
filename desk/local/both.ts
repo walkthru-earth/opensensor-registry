@@ -1,0 +1,86 @@
+// Both Workers in the local runtime of Cloudflare, with the real D1 and the real binding between them, for each side. npm run test:local starts it, after
+// npm ci --ignore-scripts in desk/ and gateway/. Nothing here signs in or leaves this computer, all addresses outside are a stand in.
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { needsOf, prepareDatabase, setDesk, taskOf } from '../../gateway/database.mjs';
+import { checkOf } from '../../gateway/src/keys.ts';
+import { deskConfig } from '../../scripts/lib/desk.mjs';
+import { devConfig, readDatabase, readSettings } from '../../scripts/lib/hosting.mjs';
+import { usedThings } from '../../scripts/lib/used.mjs';
+import { prepareDesk } from '../desk.mjs';
+import { proofOf } from '../src/index.ts';
+import { RECEIPT, THING } from '../test/support.ts';
+
+// The one that wrangler brings.
+const require = createRequire(createRequire(import.meta.url).resolve('wrangler/package.json'));
+const { Miniflare, Response: Answer, convertV4MiniflareOptions } = require('miniflare');
+const gateway = fileURLToPath(new URL('../../gateway/', import.meta.url));
+const MASTER = 'canary-master-secret-of-the-tests-0123456789abc';
+const env = { ...process.env, WRANGLER_SEND_METRICS: 'false', WRANGLER_HIDE_BANNER: 'true' };
+
+export const check = async (side: 'production' | 'development') => {
+  const folder = mkdtempSync(join(tmpdir(), 'desk-local-'));
+  after(() => rmSync(folder, { recursive: true, force: true }));
+  const isDev = side === 'development';
+  const dev = devConfig();
+  const vars = isDev ? dev.vars : readSettings();
+  const [name, host] = [isDev ? dev.name : readDatabase().database_name, vars.HOSTNAME];
+  let config = join(gateway, 'wrangler.toml');
+  if (isDev) {
+    mkdirSync(join(folder, 'gateway'));
+    config = join(folder, 'gateway/wrangler.json');
+    writeFileSync(config, JSON.stringify({ ...dev, main: join(gateway, 'src/dev.ts'), d1_databases: [{ ...dev.d1_databases[0], migrations_dir: join(gateway, 'migrations') }] }));
+  }
+  const data = { name, host, config, kind: side, where: ['--local', '--persist-to', join(folder, 'data')], env };
+  prepareDatabase({ ...data, used: usedThings(side) });
+
+  const { config: deskFile, settings } = prepareDesk(side, join(folder, 'desk'), { ...deskConfig(side), main: fileURLToPath(new URL('../src/index.ts', import.meta.url)) });
+  const bundle = (from: string, to: string) => {
+    const { status, stderr } = spawnSync(join(gateway, 'node_modules/.bin/wrangler'), ['deploy', '--dry-run', '--outdir', join(folder, to), '--config', from], { encoding: 'utf8', env });
+    assert.equal(status, 0, stderr);
+    return readFileSync(join(folder, to, isDev && to === 'a' ? 'dev.js' : 'index.js'), 'utf8');
+  };
+  const asked: string[] = [];
+  const outboundService = async (request: Request) => {
+    asked.push(request.url);
+    if (request.url.startsWith('https://challenges.cloudflare.com/')) return Answer.json({ success: true, hostname: settings.vars.HOSTNAME, action: 'desk' });
+    if (settings.vars.LISTS.includes(request.url)) return new Answer('{"things":[]}');
+    if (request.url.startsWith(settings.vars.ENTRIES)) return new Answer('', { status: 404 });
+    return new Answer('<ListBucketResult></ListBucketResult>');
+  };
+  const shared = { modules: true, compatibilityDate: settings.compatibility_date, outboundService };
+  const both = new Miniflare(convertV4MiniflareOptions({
+    resourcePersistencePath: join(folder, 'data/v3'),
+    workers: [
+      { ...shared, name: settings.name, script: bundle(deskFile, 'b'), bindings: { ...settings.vars, TURNSTILE_SECRET: 'canary-turnstile' }, serviceBindings: { DESK: { name: settings.services[0].service, entrypoint: 'Desk' } }, ratelimits: { LIMITER: { namespace_id: '1', simple: settings.ratelimits[0].simple } } },
+      { ...shared, name, script: bundle(config, 'a'), bindings: { ...vars, MASTER_SECRET: MASTER, SOURCE_KEY: 'canary-source', SETTINGS_CHECK: await checkOf(MASTER, vars) }, d1Databases: { THINGS: 'THINGS' }, ratelimits: { LIMITER: { namespace_id: '2', simple: { limit: 20, period: 60 } } } },
+    ],
+  }));
+  after(() => both.dispose());
+  const send = async (path: string, body?: object) => {
+    const answer = await both.dispatchFetch(`https://${settings.vars.HOSTNAME}${path}`, body && { method: 'POST', headers: { origin: `https://${settings.vars.HOSTNAME}` }, body: JSON.stringify(body) });
+    return [answer.status, await answer.json(), answer.headers.get('cache-control')];
+  };
+  const proof = await proofOf(THING, RECEIPT);
+  const yes = () => send('/v1/pass', { proof, end: THING.slice(-4), notice: 1, token: 'x' });
+  assert.deepEqual([await send('/v1/state'), await yes()], [[200, { state: 'closed' }, 'no-store'], [503, { error: 'closed' }, 'no-store']]);
+  assert.throws(() => setDesk(taskOf('open')!, { ...data, host: 'upload.example.org' }), /belongs to .* Nothing was changed/);
+  setDesk(taskOf('open')!, { ...data, ...await needsOf(taskOf('open')!, side) });
+  assert.deepEqual([await send('/v1/state'), await yes()], [[200, { state: 'open' }, 'no-store'], [200, {}, 'no-store']]);
+  const answers = await Promise.all(Array.from({ length: 6 }, () => send('/v1/key', { thing: THING, receipt: RECEIPT })));
+  const good = answers.filter(([status]) => status === 200);
+  assert.deepEqual([good.length, answers.filter(([status]) => status === 403).length], [1, 5]);
+  assert.match((good[0][1] as { secret: string }).secret, /^[A-Za-z0-9_-]{43}$/);
+  assert.ok(!asked.join().includes((good[0][1] as { secret: string }).secret));
+  // The host name of the gateway has no way to the inner side.
+  const gate = await both.getWorker(name);
+  for (const path of ['/state', '/key']) assert.ok((await gate.fetch(`https://${host}${path}`, { method: 'POST', body: JSON.stringify({ gateway: host }) })).status >= 400);
+  setDesk(taskOf('close')!, data);
+  assert.deepEqual(await send('/v1/state'), [200, { state: 'closed' }, 'no-store']);
+};

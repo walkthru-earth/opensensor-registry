@@ -10,7 +10,8 @@ The page for guests in `intake/` is on another host and loads nothing from the s
 `intake/ready.mjs` lists them. The tests and `npm run deploy` stop when one is missing or
 differs from `brand/`, or when `intake/public/` has any other file, except the
 [language files](languages.md). After a change in
-`brand/`, copy the file there too.
+`brand/`, copy the file there too. The page of [the desk](desk.md) has no copy in git. `desk/desk.mjs` takes the files from `brand/` and the style from
+`intake/public/form.css` at each start.
 
 | File in `brand/` | Where it shows |
 | --- | --- |

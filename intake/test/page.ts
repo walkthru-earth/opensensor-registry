@@ -63,7 +63,7 @@ for (const name of ['lang', 'dir', 'href']) {
   });
 }
 
-const parse = (html: string) => {
+export const parse = (html: string) => {
   const root = new Element('root');
   let open = root;
   for (const [, comment, close, name, attributes, text] of html.matchAll(/(<!--[^]*?-->|<!doctype[^>]*>)|<\/([a-z0-9]+)>|<([a-z0-9]+)((?:\s+[a-z-]+(?:="[^"]*")?)*)\s*>|([^<]+)/g)) {

@@ -3,7 +3,7 @@
 // development, which may be deployed from any branch, docs/environments.md.
 import { execFileSync } from 'node:child_process';
 import { ROOT } from '../scripts/lib/spec.mjs';
-import { endedVersions, lateYeses, listsOf, onBothSides, readDevSettings, readSettings, strangersOf } from '../scripts/lib/hosting.mjs';
+import { endedVersions, futureVersions, lateYeses, listsOf, onBothSides, readDatabase, readDevSettings, readSettings, strangersOf } from '../scripts/lib/hosting.mjs';
 import { complain, say } from '../scripts/lib/text.mjs';
 
 const git = (...args) => execFileSync('git', ['-C', ROOT, ...args], { encoding: 'utf8' }).trim();
@@ -12,6 +12,8 @@ const countOf = (side) => {
   const lists = listsOf(side);
   const ended = endedVersions(ROOT, `gateway/${hosted}`);
   if (ended.length > 0) throw new Error(`${hosted} has a version that was used before, for ${ended.join(', ')}. Run host-thing.mjs with --new-key, or take the line out`);
+  const future = futureVersions(ROOT, `gateway/${hosted}`);
+  if (future.length > 0) throw new Error(`${hosted} has a version from a time that is still to come, for ${future.join(', ')}. Run host-thing.mjs with --new-key and give the owner the new key, or take the line out, which ends the key. Merge that, pull main and deploy again`);
   const strangers = strangersOf(lists);
   if (strangers.length > 0) throw new Error(`${moving} has ${strangers.join(', ')}, which ${hosted} does not have. Take the line out`);
   const old = endedVersions(ROOT, `gateway/${moving}`);
@@ -23,6 +25,7 @@ const countOf = (side) => {
 try {
   const [dev, list] = ['--dev', '--list'].map((option) => process.argv[2] === option);
   const { HOSTNAME, UPSTREAM, BUCKET, PREFIX, SETTINGS_CHECK } = dev ? readDevSettings() : readSettings();
+  if (!dev) readDatabase();
   const { count, moving } = countOf('production');
   // A fault in the list of development must not hold up a deploy of production, which can be the end of a key. CI looks at both.
   const tests = dev || list ? countOf('development') : undefined;

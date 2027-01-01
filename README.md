@@ -225,10 +225,11 @@ Corrections are welcome.
 | Object stores | The data and the Collections. Each owner picks their own store or asks for a place in the shared one. [Source Cooperative](https://source.coop) hosts the shared place that Walkthru.Earth runs | The Things in that store become `unreachable` and the others stay. For the shared place, move the files, change the repository variables and the `collection` address of its entries. Another store also needs its own sign in step in `daily.yml` |
 | One Cloudflare Worker, free tier | Only the GitHub sign in of the form in `admin/` | Nobody can sign in to the form. The form without an account and a pull request by hand still work, and so does the daily job |
 | One more Cloudflare Worker with Turnstile, free tier | The page that sends a Thing without a GitHub account, [docs/guest.md](docs/guest.md) | Nobody can send a Thing without an account. Listed Things stay, and everything else works |
-| A third Cloudflare Worker, free tier | The uploads of Things that have no store of their own, [docs/hosting.md](docs/hosting.md) | Hosted boards keep their files on the card and wait. What is uploaded stays readable, and owners with their own store notice nothing. The Worker speaks S3, so it can run elsewhere, best with the same host name |
+| A third Cloudflare Worker with a small D1 database, free tier | The uploads of Things that have no store of their own, [docs/hosting.md](docs/hosting.md). The database has [a part of their list](docs/hosting.md#the-list-in-the-database), UUIDs and versions of keys | Hosted boards keep their files on the card and wait. What is uploaded stays readable, and owners with their own store notice nothing. The Worker speaks S3, so it can run elsewhere, best with the same host name |
+| A fourth Cloudflare Worker with Turnstile, free tier | The page where a Thing gets a place in the shared store, [docs/desk.md](docs/desk.md). It is closed until its owner opens it | No new Thing gets a place by itself. A maintainer can still add one, and boards that have a place go on |
 | Portolan browser, `browser.portolan-sdi.org` | Nothing the registry needs. The network page only links to it, so that people can explore the Catalog | The link leads nowhere. Take it out of `scripts/lib/network.mjs` |
 
-There is no database. The network pages load nothing from another
+The registry itself has no database. The network pages load nothing from another
 host, and the STAC schemas the check needs are in `schema/vendor/`.
 
 ## Work on the code
@@ -246,6 +247,7 @@ the files and the rules that hold for all of them.
 | [docs/store-catalogs.md](docs/store-catalogs.md) | The Catalogs inside one store |
 | [docs/network-copy.md](docs/network-copy.md) | The copy of the network Catalog at the root of the product |
 | [docs/hosting.md](docs/hosting.md) | A place for a Thing that has no store, for owners and maintainers |
+| [docs/desk.md](docs/desk.md) | The page where a Thing gets such a place with one button, and its switch |
 | [docs/environments.md](docs/environments.md) | Production and development, and each step of the owner for them |
 | [docs/languages.md](docs/languages.md) | The texts of the pages and how to translate them |
 | [docs/brand.md](docs/brand.md) | The logo, colors and fonts |

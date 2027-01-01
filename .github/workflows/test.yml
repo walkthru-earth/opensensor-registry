@@ -48,3 +48,15 @@ jobs:
         working-directory: gateway
         env:
           WRANGLER_SEND_METRICS: "false"
+      # Its database, with the local D1 of wrangler. It signs in nowhere.
+      - run: npm run test:local
+        working-directory: gateway
+      # The Worker in desk/, the same way. Its last step runs both Workers together in the local runtime.
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+        working-directory: desk
+      - run: npm run check
+        working-directory: desk
+        env:
+          WRANGLER_SEND_METRICS: "false"
+      - run: npm run test:local
+        working-directory: desk

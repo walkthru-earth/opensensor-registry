@@ -13,7 +13,7 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { checkOf, secretOf } from '../gateway/src/keys.ts';
-import { HOSTED_DEV_FILE, HOSTED_FILE, LEAD_MS, MOVING_DEV_FILE, MOVING_FILE, UUID, boardSettings, checkKeyFile, checkMaster, folderOf, nextQuarter, nextVersion, readDevSettings, readHosted, readMaster, readMoving, readSettings, writeHosted } from './lib/hosting.mjs';
+import { HOSTED_DEV_FILE, HOSTED_FILE, LEAD_MS, MOVING_DEV_FILE, MOVING_FILE, UUID, boardSettings, checkKeyFile, checkMaster, folderOf, highestVersion, nextQuarter, nextVersion, readDevSettings, readHosted, readMaster, readMoving, readSettings, writeHosted } from './lib/hosting.mjs';
 import { ROOT } from './lib/spec.mjs';
 import { complain, say } from './lib/text.mjs';
 
@@ -39,6 +39,7 @@ const checkSide = (id, dev, other, things) => {
 export const hostThing = async (id, { master, keyFile, newKey = false, known = false, dev = false }, {
   file = dev ? HOSTED_DEV_FILE : HOSTED_FILE, other = dev ? HOSTED_FILE : HOSTED_DEV_FILE, things = join(ROOT, 'things'),
   settings = dev ? readDevSettings() : readSettings(), fetcher = fetch, now = Date.now(),
+  highest = () => highestVersion(id, ROOT, `gateway/${dev ? 'hosted-dev' : 'hosted'}.json`),
 } = {}) => {
   if (!UUID.test(id ?? '')) throw new Error('give the UUID of the Thing in lower case');
   const hosted = readHosted(file);
@@ -48,7 +49,7 @@ export const hostThing = async (id, { master, keyFile, newKey = false, known = f
   if (old && !newKey) throw new Error('this Thing is hosted already. For a new key, which ends the old one, add --new-key');
   if (!old && newKey) throw new Error('this Thing is not hosted, so it has no old key. Leave --new-key out');
   checkKeyFile(keyFile);
-  const version = nextVersion(old, now);
+  const version = nextVersion(Math.max(old ?? 0, highest()), now);
   const text = readMaster(master);
   await checkMaster(text, settings);
   const secret = await secretOf(text, id, version);

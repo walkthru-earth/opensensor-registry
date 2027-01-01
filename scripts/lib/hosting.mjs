@@ -69,7 +69,7 @@ export const nextVersion = (old = 0, now = Date.now()) => Math.max(Number(new Da
 
 // The list as each commit left it, with the time of the commit, the oldest first. The past is the one of the branch, with one step for
 // each merge, so on main the time is the one of the merge. A commit that took the file away, or that broke it, has no line in use.
-const pastOf = (root, path, ref = 'HEAD') => {
+export const pastOf = (root, path, ref = 'HEAD') => {
   const git = (...args) => execFileSync('git', ['-C', root, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
   if (git('rev-parse', '--is-shallow-repository').trim() !== 'false') throw new Error('this checkout has no full history, so the versions cannot be compared');
   return git('log', '--first-parent', '--reverse', '--format=%H %ct', ref, '--', path).split('\n').filter(Boolean).map((line) => {
@@ -101,6 +101,29 @@ export const endedVersions = (root, path = 'gateway/hosted.json') => {
   return [...ended].sort();
 };
 
+// The highest version that a Thing ever had in the list, or 0. A new key is always above it, also when the line was gone or had a wrong year.
+export const highestVersion = (id, root = ROOT, path = 'gateway/hosted.json') => (
+  Math.max(0, ...pastOf(root, path).map(({ list }) => (Object.hasOwn(list, id) ? list[id] : 0)).filter(Number.isSafeInteger)));
+
+// The Things whose line of now has a version from a time that is still to come, which is a wrong year. Only the lines of now count, so the deploy
+// goes on when such a line is taken out. The one that --new-key makes after it is one higher, or a few when it ran more than once before the merge, and that is right. The desk never makes a version for
+// one of them, since each deploy writes `ended` for what the list ever had.
+export const futureVersions = (root, path = 'gateway/hosted.json', now = Date.now()) => {
+  const past = pastOf(root, path).map(({ list }) => list);
+  const last = past.at(-1) ?? {};
+  const isAfter = (id) => past.some((list) => list[id] < last[id] && list[id] >= last[id] - 100);
+  return Object.keys(last).filter((id) => last[id] > nextVersion(0, now) && !isAfter(id)).sort();
+};
+
+// Whether a checkout is main as it is on GitHub, with its lists as they were committed. undefined when GitHub does not say in 5 seconds.
+export const isOnMain = (root = ROOT) => {
+  const git = (...args) => execFileSync('git', ['-C', root, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 5000, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } }).trim();
+  try {
+    const [main] = git('ls-remote', 'origin', 'refs/heads/main').split(/\s/);
+    return main ? main === git('rev-parse', 'HEAD') && git('status', '--porcelain', '--', 'gateway/hosted.json', 'gateway/hosted-dev.json') === '' : undefined;
+  } catch { return undefined; }
+};
+
 // The Things whose yes counts from before the commit that brought it, or from before now when it is in no commit yet. Such a yes would let in
 // the trips that a card has already, and nobody can take them back. A line of main that a branch got by a merge has a later commit there, so
 // what counts for it is its own commit on main. Never move or rename the file without a change here, or each line counts as a new one.
@@ -126,12 +149,16 @@ export const lateYeses = (root, path = 'gateway/moving.json', now = Date.now()) 
   return [...late].filter((id) => main.last[id] !== last[id] || main.late.has(id)).sort();
 };
 
+// How much a Thing of the database may send, docs/hosting.md#the-four-states. Both sides have the same numbers, so a test there says something.
+const ALLOWANCE = ['NEW_FILES', 'NEW_MIB', 'DAY_MIB'];
+
 // The [vars] of the Worker, which are plain texts.
 export const readSettings = (file = SETTINGS_FILE) => {
   const text = readFileSync(file, 'utf8');
   const [, vars = ''] = /^\[vars\]\n([^]*?)(?=^\[)/m.exec(text) ?? [];
   const settings = Object.fromEntries([...vars.matchAll(/^([A-Z_]+) = "([^"\\\n]+)"$/gm)].map(([, name, value]) => [name, value]));
   for (const name of ['HOSTNAME', 'UPSTREAM', 'BUCKET', 'PREFIX', 'REGION', 'ROLE_ARN']) if (!settings[name]) throw new Error(`wrangler.toml has no ${name}`);
+  for (const name of ALLOWANCE) if (!/^[1-9]\d{0,8}$/.test(settings[name] ?? '')) throw new Error(`${name} of wrangler.toml is not a whole number above 0 in quotes`);
   if (!/^https:\/\/[a-z0-9.-]+$/.test(settings.UPSTREAM)) throw new Error('UPSTREAM of wrangler.toml is not an https address with nothing after the host');
   // Cloudflare and the Worker compare the bare name, in lower case.
   if (!/^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(settings.HOSTNAME)) throw new Error('HOSTNAME of wrangler.toml is not a host name in lower case with nothing around it');
@@ -147,6 +174,20 @@ export const readSettings = (file = SETTINGS_FILE) => {
 
 // The name of the Worker of production.
 const workerOf = (text) => /^name = "([^"\\\n]+)"$/m.exec(text)?.[1];
+
+// A database has the name of its Worker. So the two sides can only share one when they share the Worker, which checkGateway refuses.
+const databaseFor = (worker, folder) => ({ binding: 'THINGS', database_name: worker, migrations_dir: folder });
+// The one of production, or undefined when its settings have none.
+export const readDatabase = (file = SETTINGS_FILE) => {
+  const text = readFileSync(file, 'utf8');
+  if (!/^[^#\n]*(?:d1_databases|database_(?:name|id)|preview_database)/m.test(text)) return undefined;
+  const right = databaseFor(workerOf(text), 'migrations');
+  const block = `[[d1_databases]]\n${Object.entries(right).map(([name, value]) => `${name} = "${value}"\n`).join('')}`;
+  if (!text.includes(`\n${block}\n`) || text.match(/d1_databases|database_name =|database_id|preview_database/g).length !== 2) {
+    throw new Error('the database in wrangler.toml is not the one block with the name of its Worker, see docs/hosting.md#the-list-in-the-database');
+  }
+  return right;
+};
 
 // Every command for the gateway of development gets its settings here, so this is the one place that keeps it away from production.
 // wrangler finds a name of its own for a Worker that has none, and takes a host away from the Worker that had it. The end -dev also
@@ -165,12 +206,14 @@ const checkGateway = ({ development: { folders, gateway } }, { name, host }) => 
 
 // The settings of the gateway of development. The service and its region are the ones of production.
 export const readDevSettings = (places = PLACES, file = SETTINGS_FILE) => {
-  const { UPSTREAM, REGION, HOSTNAME } = readSettings(file);
+  const settings = readSettings(file);
+  const { UPSTREAM, REGION, HOSTNAME } = settings;
   checkGateway(places, { name: workerOf(readFileSync(file, 'utf8')), host: HOSTNAME });
   const { account, development: { product, gateway } } = places;
   return {
     HOSTNAME: gateway.host, UPSTREAM, BUCKET: account, PREFIX: `${product}/${gateway.folder}`, REGION,
     ROLE_ARN: `arn:aws:iam::${account}--${gateway.worker}:role/FullAccess`, SETTINGS_CHECK: gateway.settings_check,
+    ...Object.fromEntries(ALLOWANCE.map((name) => [name, settings[name]])),
   };
 };
 
@@ -187,6 +230,7 @@ export const devConfig = (places = PLACES, file = SETTINGS_FILE) => {
     routes: [{ pattern: vars.HOSTNAME, custom_domain: true }],
     vars,
     ratelimits: [{ name: 'LIMITER', namespace_id: '1003', simple: { limit: 10, period: 60 } }],
+    d1_databases: [databaseFor(places.development.gateway.worker, '../migrations')],
     observability: { enabled: false },
   };
 };

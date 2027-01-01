@@ -935,7 +935,7 @@ test('no file is more than one day ahead, and no Collection more than the end of
 
 test('the Worker that is deployed uses the real list, the real clock and the real fetch', async () => {
   const read = (name: string) => JSON.parse(readFileSync(new URL(`../${name}.json`, import.meta.url), 'utf8'));
-  assert.deepEqual({ ...OUTSIDE, memory: undefined }, { fetcher: fetch, clock: Date.now, hosted: read('hosted'), moving: read('moving'), memory: undefined });
+  assert.deepEqual({ ...OUTSIDE, memory: undefined }, { fetcher: fetch, clock: Date.now, hosted: read('hosted'), moving: read('moving'), random: Math.random, memory: undefined });
   const source = await start();
   // A Thing of the tests is not in the list, and nothing goes out for it.
   assert.deepEqual(await codeOf(await worker.fetch(await boardPut(OVERWRITE, { date: amzDate(Date.now()) }), source.env)), [403, 'InvalidAccessKeyId']);
@@ -1021,7 +1021,7 @@ test('no key, no token and no text of source.coop is in an answer or in the log'
 
 test('the Worker can only write one file, runs no package and is apart from the one with the key of GitHub', () => {
   const read = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
-  const code = ['index', 'files', 'keys', 'outside', 'sigv4', 'source'].map((name) => read(`src/${name}.ts`)).join('\n');
+  const code = readdirSync(new URL('../src/', import.meta.url)).filter((name) => !/^dev/.test(name)).map((name) => name.replace('.ts', '')).map((name) => read(`src/${name}.ts`)).join('\n');
   assert.deepEqual([...new Set([...code.matchAll(/method: '([A-Z]+)'/g)].map((m) => m[1]))].sort(), ['POST', 'PUT']);
   assert.equal(code.match(/await fetcher\(/g)?.length, 2);
   assert.ok([...code.matchAll(/from '([^']+)'/g)].every(([, from]) => from.startsWith('./') || ['../hosted.json', '../moving.json'].includes(from)));

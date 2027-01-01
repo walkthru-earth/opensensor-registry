@@ -26,6 +26,7 @@ flowchart LR
   GATE -- "PUT with its own key" --> STORE[("source.coop<br/>one store, a folder for each Thing")]
   STORE --> DAILY["daily workflow<br/>Catalogs and the network page"]
   LIST["gateway/hosted.json"] --> GATE
+  DATA[("database<br/>the same list, for a Thing that is not in the file")] --> GATE
   YES["gateway/moving.json"] --> GATE
 ```
 
@@ -35,7 +36,7 @@ flowchart LR
 - A key of source.coop reaches a whole product and has no smaller scope [1]. So no board gets one. The Worker in `gateway/`
   holds the only key, and each board has a key that opens only its own folder.
 - The Worker takes only an upload. It cannot read, list or delete a file. People read the data at `data.source.coop`, not through it.
-- The Worker is apart from the one in `intake/`, which holds a key of GitHub.
+- The Worker is apart from the one in `intake/`, which holds a key of GitHub, and from [the desk](desk.md), which holds neither its secrets nor its database.
 
 ## Before you ask
 
@@ -187,9 +188,10 @@ In this order. Each answer has the form of an S3 store, and the app shows its co
 | --- | --- |
 | A setting of the Worker is missing or wrong, the master secret and the host name too | 503 `ServiceUnavailable` |
 | A method other than PUT, a query | 405, 400 |
-| Signed with a key that is in `gateway/hosted.json` | 403 `AccessDenied` or `InvalidAccessKeyId` |
+| Signed with a key of a Thing in `gateway/hosted.json`, or else in [the database](#the-list-in-the-database) | 403 `AccessDenied` or `InvalidAccessKeyId`, and 503 when the database does not say |
 | The region, and a time at most 15 minutes away | 400 `AuthorizationHeaderMalformed`, 403 `RequestTimeTooSkewed` |
-| The signature over the path as it was sent and the signed headers | 403 `SignatureDoesNotMatch` |
+| The signature over the path as it was sent and the signed headers | 403 `SignatureDoesNotMatch`. For a Thing of the database this comes before the row above, and the answer is `InvalidAccessKeyId`, the same as for a Thing that is in no list |
+| A Thing of the database that is [on hold](#the-four-states) | 503 `ServiceUnavailable` |
 | At most 20 files in 60 seconds for each Thing [3] | 429 `SlowDown` |
 | The path is one exact name that a board writes for its own Thing | 403 `AccessDenied` |
 | `If-None-Match: *` on a Parquet file, a File Item and the first test file, and on no other | 400 `InvalidRequest` |
@@ -197,6 +199,7 @@ In this order. Each answer has the form of an S3 store, and the app shows its co
 | The size, below | 411, 413 `EntityTooLarge`, and 400 `ObjectNotAccepted` for a data file or a File Item that is too large |
 | The body is whole and has the signed SHA-256 | 408, 400 `XAmzContentSHA256Mismatch` |
 | The content, below | 400 with a code of its own |
+| [The allowance](#the-four-states) of a Thing of the database | 429 `SlowDown`, and 503 when the database does not say |
 
 | Name | Most | Content |
 | --- | --- | --- |
@@ -260,7 +263,7 @@ is refused, since a key lets its holder replace that Collection. Add `--known` o
 Then, in this order
 
 1. Open a pull request with `gateway/hosted.json` and merge it.
-2. Deploy the Worker, `git switch main && git pull`, then `npm ci --ignore-scripts` and `npm run deploy` in `gateway/`. It refuses anything that is not main as it is on GitHub.
+2. Deploy the Worker, `git switch main && git pull && npm ci --ignore-scripts`, then `npm ci --ignore-scripts` and `npm run deploy` in `gateway/`. It needs the packages of both folders, and refuses anything that is not main as it is on GitHub.
    **Always deploy main. Never roll back in the Cloudflare dashboard and never change a setting there.** An older version of the Worker has an older
    list and older settings.
 3. Hand the key over in private, never in the issue. Delete the file.
@@ -305,10 +308,18 @@ board stops until its owner types the new one, and then sends what waited.
    wait a minute before the next step.
 
 When it cannot wait, stop all hosted uploads first with `source-coop service-account edit walkthru-earth--opensensor-gateway --disable`. The
-boards get 503 and try again later, so nothing is lost. After the deploy turn it on with `--enable`.
+boards get 503 and try again later, so nothing is lost. After the deploy turn it on with `--enable`. **This is also the way when the database is down**, since no deploy goes out then.
+It stops the boards of `hosted.json` and those of the database.
 
 A line that comes back needs a version above each one the Thing had before, so the old key never works again. The script does that by itself. CI and
 `npm run deploy` compare the list with its past and refuse an old version, also after a pull request was taken back.
+
+**A version with a wrong year**, from a time that is still to come, can only come from a change by hand. CI and `npm run deploy` refuse its line, and the Worker at Cloudflare goes on with the version of before. Do one of these in a pull request, merge it, pull `main` and deploy.
+
+- Run the script with `--new-key` and give the owner the new key, as in [A new key](#a-new-key). The new version is one above the wrong one, which is right.
+- Take the line out, when the key has to end or when the deploy has to end another key now. The script can add the Thing again later, with a new key.
+
+Writing the old version back does not help, since it is below the wrong one.
 
 ### A Thing with too much data
 
@@ -326,13 +337,18 @@ with less than 1 GiB, so that is nearly three years. Above it the Thing gets no 
 **Walkthru.Earth does a removal within 30 days of the request.** After that an old version of a deleted file can stay at source.coop for up to 90 days,
 see step 7.
 
-Check who asks, as for [any removal](../CONTRIBUTING.md#remove-a-thing). End the key first, or the board writes the files again.
+Check who asks, as for [any removal](../CONTRIBUTING.md#remove-a-thing). **End the key first**, or the board writes the files again.
+
+- A Thing in `hosted.json` ends as in [End the key of one Thing](#end-the-key-of-one-thing).
+- Any other one, also without an entry, ends with `npm run desk:end -- <uuid>` in `gateway/`. Wait a minute after it, since an upload that had started can still end.
+
 You need a login at source.coop with write access to the product, the AWS CLI, and Node.js. **A deleted file is gone**, so read each list
 before you go on, and keep the `/` at the end of each address.
 
 1. **The entry.** When there is a `things/<uuid>.yaml`, delete it in a pull request and merge it. The Thing leaves the
    network pages, `index.json` and the Catalog of the registry with that build. **Wait until this run of the daily workflow has ended**, its job `store`
    too, and that no other one runs. `gh run list --workflow daily.yml --limit 5` shows them. A plan from before would write Catalogs of the Thing again.
+   Then [deploy the Worker](#its-deploy-and-its-limits) from that `main`, so the Thing [stays ended](#what-stays-ended).
 2. **Sign in.** This gives a session to this terminal only.
 
    ```sh
@@ -363,6 +379,122 @@ before you go on, and keep the `/` at the end of each address.
    `gateway/hosted.json`, and the issue itself stay. Source.coop keeps old versions of files and
    deletes them after 90 days [13], so a deleted file can stay there as an old version for up to 90 days. Its page says nothing about backups.
 
+## The list in the database
+
+A second list of hosted Things is in a small database at Cloudflare, D1, for Things that get a place without a change of this repository. Only [the desk](desk.md) adds one, and it is closed. **No Thing has a place by it yet.**
+
+- **`gateway/hosted.json` comes first.** A Thing with a line there is never looked up in the database, so it does not wait for it and no fault of it can hold it up.
+- **For every other key the Worker asks once for each file**, by the UUID. So a change of the list counts from the next file on, with no deploy.
+- **When the database gives no answer in 2 seconds, or a wrong one, the answer is 503.** The board waits and loses nothing. An empty list gives a key that is in no list the same 403 as before.
+- One line has the UUID, the version of the key, [the state](#the-four-states) and rough counts. It has no key, no name and no address of a person. The key is made from the master secret, the UUID and the version, as for a line of the file.
+- **A version only rises, and a line is never deleted or replaced**, so an old key never works again. A new key is a change of the line. The tables themselves refuse the rest.
+- **Each side has its own database**, with the name of its Worker. Inside is the host name that it belongs to. A deploy stops at the database of the other side, and the Worker answers 503 and takes nothing from it.
+
+### What stays ended
+
+**A Thing that was ended or removed stays so.** Each deploy reads the past of this repository and writes a line with the state `ended` for
+
+- each UUID that `hosted.json` has or ever had, also when it had a place from the desk,
+- each UUID that has or ever had an entry and that has no line yet. So the desk gives it no place.
+
+**A deploy never ends a place in use because of an entry.** It stops before it writes a line, and names each Thing with a place in use when
+
+- its entry names another store than the shared one,
+- its entry was ever taken out on `main`, also when it came back,
+- its entry cannot be read, or its address is none. A deploy reads an entry with the same code as the check of a pull request.
+
+Nothing is deployed then, and each board goes on. Do one of these for each Thing that it names, and deploy again.
+
+| When | What to do |
+| --- | --- |
+| The entry is wrong | Correct it in a pull request and merge it. This does not help for one that was taken out once |
+| The place has to end, for good | [`npm run desk:end -- <uuid>`](#hold-free-and-end-a-thing) |
+| You are not sure, or the deploy has to end another key now | `npm run desk:hold -- <uuid>`. The board waits and loses nothing, and the deploy goes on and names it. Later free it or end it |
+| The entry was taken out by mistake and is back | End the place, and give the Thing [a new key](#a-new-key) |
+
+- **The board of a Thing in `hosted.json` notices nothing**, since the file comes first and the line is never read.
+- **A new key on purpose still works.** [`host-thing.mjs --new-key`](#a-new-key) puts a line into the file, and that one counts.
+- When its line leaves the file again, each key it ever had gets a 403.
+- All of this comes from the past of this repository and not from the database. So it is right again after a deploy when [the database went back in time](#when-the-database-goes-back-in-time).
+- It needs the whole past, so a deploy from a checkout without it stops. Development also writes down what `hosted-dev.json` ever had.
+
+### The four states
+
+A Thing in the database has one of them. **A Thing in `hosted.json` has none of these limits and states**, and a state in the database does nothing for it. To stop that one, [end its key](#end-the-key-of-one-thing). A deploy sets `ended` for [what stays ended](#what-stays-ended), and a maintainer sets each one with [a command](#hold-free-and-end-a-thing). The daily workflow comes later.
+
+| State | In the line | What it may send | Above that, or else |
+| --- | --- | --- | --- |
+| New | `valid` is 0 | 2,000 files or 64 MiB in all, until its first valid day | 429 `SlowDown`. The board waits and keeps its files |
+| Full | `valid` is 1 | 512 MiB in a day, in UTC | The same, until the next day |
+| Hold | `stopped` is `hold` | Nothing | 503. The board waits and goes on by itself when the hold ends, as new or full as before |
+| Ended | `stopped` is `ended` | Nothing | 403 `InvalidAccessKeyId`. The board stops, and only a new key goes on |
+
+- A change counts from the next file on.
+- **Only a file that passed each other check counts.** Each try counts, also one that source.coop did not take or had already. A Collection, a guide and the second test file replace one that is there, so they count by their bytes only. **Each file counts as at least 4 KiB**, so very small ones are not free.
+- **For a new Thing each file is counted before it is written**, so many at once cannot pass the limit together. When that fails the answer is 503.
+- For a full Thing one file in 32 is counted, for 32 of them. So the sum of a day is rough, and the daily workflow has [the exact one](#a-thing-with-too-much-data). When that fails the file goes in all the same.
+- 2,000 files are about 10 days of a board, with a Parquet file and a File Item for each 15 minutes. A board sends its Collection only when no other file waits. So a card with more than that has sent no Collection when it starts to wait, see
+  [how a new Thing becomes full](#how-a-new-thing-becomes-full).
+- The numbers are `NEW_FILES`, `NEW_MIB` and `DAY_MIB` in `gateway/wrangler.toml`, for both sides. A change needs a deploy. One that is missing or wrong is a 503 for the Things of the database alone.
+
+### Hold, free and end a Thing
+
+For a Thing of the database, with or without an entry. Run it in `gateway/`, after `npm ci --ignore-scripts` and with the sign in of a deploy. It counts from the next file on, with no deploy.
+
+| | Production | Development |
+| --- | --- | --- |
+| Hold, the board waits | `npm run desk:hold -- <uuid>` | `npm run desk:hold:dev -- <uuid>` |
+| Free, the board goes on | `npm run desk:free -- <uuid>` | `npm run desk:free:dev -- <uuid>` |
+| End, for good | `npm run desk:end -- <uuid>` | `npm run desk:end:dev -- <uuid>` |
+
+- *Check.* It says the UUID, then `is on hold now and waits`, `may send files again` or `has ended and stays so`, and then the host name and the side. Look at all three.
+- **`There is no such place on this side` means that no board was stopped.** Look at each digit, and at the side. Never delete files after this answer. A command makes no line for a UUID with no place, only [a deploy](#what-stays-ended) does.
+- **When it is not known if the change was made**, the answer of the database got lost. Run the same command again, that is safe. It says `already` when the first one had worked.
+- **A warning about the checkout** means that `hosted.json` here can be older than the one on `main`. The command still did what it says. Pull `main` and run it again, since a Thing with a line in the file there goes on.
+- **Hold when you are not sure.** Nothing is lost, and it takes up to an hour until a board that waited goes on.
+- **An end cannot be taken back.** Only [a new key](#a-new-key) goes on.
+- **A Thing that is also in the list of the other side** obeys as any other, and a warning says that nothing was done over there. So look at the side when a board goes on.
+- **A state does nothing for a Thing in `hosted.json`**, and the commands of that side refuse one. [End its key](#end-the-key-of-one-thing), which needs a deploy. When its line is out of the file and the Worker is not deployed yet, its key still works, whatever a command says. To make it wait there is only the stop of all hosted uploads, in the same section.
+
+### How a new Thing becomes full
+
+Not built yet. These are the rules for the step that does it.
+
+- **It never needs a Collection.** The daily check looks at the data files and their File Items in the folder of the Thing. With at least one of each and no fault in them the Thing is full.
+- **A Collection that is missing is not there yet, and no fault.** It is no reason to wait, and it does not count for a hold after days with faults. When it is there, it must be valid.
+- **Full is not the same as listed.** The pages and the Catalog need the title and the place, which only the Collection has. So a Thing can be full today and come into the list some days later, when its card is empty.
+- opensensor-validator finds a Thing by its Collection today. It first needs a way to check a folder without one. That belongs there and not here, since this repository has no second version of a check.
+
+### Its deploy and its limits
+
+`npm run deploy` makes the database when there is none, adds the tables that are missing from `gateway/migrations/`, writes down [what stays ended](#what-stays-ended), and then deploys. It reads the entries with the packages of the top folder, so run `npm ci --ignore-scripts` there too. `npm run deploy:dev` does the same for development. So there is no step of its own.
+It needs the same sign in as a deploy. With more than one account at Cloudflare, set `CLOUDFLARE_ACCOUNT_ID` to the one that has the domain.
+
+- **When it stops, nothing was deployed**, and the Worker at Cloudflare goes on as before. So **a key that this deploy should end goes on too**, also one of `hosted.json`. A deploy needs the service of the database, and when that one is away it stops. When the key cannot wait, stop
+  all hosted uploads with the service account, as in [End the key of one Thing](#end-the-key-of-one-thing). The boards wait and lose nothing.
+- **Never delete the database while the Worker uses it.** Each Thing that is only in the database waits with a 503, its version is gone, and each later deploy makes a new database and then stops. *Way out.* Go the way back below first, which is a deploy without the block. Then put the block in again and deploy. That one
+  is empty, so each Thing that was only in the old one needs a new line and a new key.
+
+*Check.* The output of the deploy has the line `The database opensensor-gateway is ready for` with the host name.
+*Way back.* Take the block `[[d1_databases]]` out of `gateway/wrangler.toml` in a pull request and deploy. Then `hosted.json` is the whole list, and each Thing that is only in the database gets a 403 and stops. The database stays as it is. Some tests want the block and fail without it. They are `each side has a database of its own` and `a deploy makes its database once` in `npm test`, and the one of production in `npm run test:local`. So the check of that pull request is red, and that is expected.
+*Way back to the version without states.* Only while no Thing in the database has a state. That version reads none, so a Thing on hold or ended could upload again.
+
+**Limits.** The free plan has 100,000 rows written a day [15]. A new Thing writes one for each file and a full one for one file in 32. It also has 5 million rows read a day [15]. By the numbers of the local D1 one file reads four at most, which was not measured at Cloudflare. **When one of the two is used up, no question gets an answer until midnight UTC** [15], so each Thing in the database waits with a 503, also a full one. One in `hosted.json` notices nothing. Both limits are for the whole account, so the database of development uses them too. The database can go back to any minute of the last 7 days [16]. That brings
+an older version back too, so follow the steps below.
+
+### When the database goes back in time
+
+Before it goes back, write down which Things are on hold or ended. This shows all of them, in `gateway/`.
+
+```sh
+npx wrangler d1 execute opensensor-gateway --remote --command "SELECT id, version, stopped FROM things WHERE stopped IS NOT NULL"
+```
+
+1. Close [the desk](desk.md#owner-setup) at once with `npm run desk:close` in `gateway/`. The switch goes back too, so it can be open.
+2. Run `npm run deploy`. It writes the lines of [what stays ended](#what-stays-ended) again. It can stop and name places that had ended and are in use again. End each of them as it says, and run it again.
+3. Look at the Things that changed since that minute. Set each hold and each end that you wrote down again, with [the commands](#hold-free-and-end-a-thing). A Thing whose key was changed needs another new one, and one that came after that minute is gone and stops with a 403 until a maintainer gives it a key.
+4. Set the places of a day again when you had changed them, and open the desk.
+
 ## Owner setup
 
 Do this once. Nothing of it is done by a workflow. You need an owner or maintainer of the account at source.coop and access to
@@ -392,6 +524,7 @@ Cloudflare on the free plan. Commands for the Worker run in `gateway/`.
 - [ ] 5. **Deploy** from main. The Worker answers 503 until it has both secrets and they are the right ones.
 
   ```sh
+  npm ci --ignore-scripts --prefix ..
   npm ci --ignore-scripts
   npx wrangler login
   npx wrangler whoami
@@ -562,7 +695,9 @@ On the same day, from outside against a deployed Worker with a name on its own d
 - The commands of steps 6 and 8 of the list with a made up key. The AWS CLI 2.44.8 put the bucket into the path and signed the body, and the answer was `InvalidAccessKeyId`.
 - The two `shasum` lines of step 5, with a Parquet file of the public store and the hash in its File Item.
 
-**Not tested.** A trip of a board that moves, a real board that gets `ObjectNotAccepted`, the browser check with a board, how source.coop answers many sign ins and a session that has ended, a real board, the app, a write to source.coop with a service account key, an answer after the free
+On 2027-01-01, on a computer, the list in the database. The steps of a deploy and the Worker ran with the local D1 of wrangler 4.177.0 for both sides, `npm run test:local` in `gateway/`, and the Worker in the local runtime of Cloudflare too. The Worker was also tested with a database that is missing, slow, broken, empty or of the other side.
+
+**Not tested.** The database at Cloudflare and how long an answer of it takes, a trip of a board that moves, a real board that gets `ObjectNotAccepted`, the browser check with a board, how source.coop answers many sign ins and a session that has ended, a real board, the app, a write to source.coop with a service account key, an answer after the free
 plan is used up, and the commands that delete files. [The first real upload](#the-first-real-upload) has a list for that.
 
 The upload with a wrong MD5 in that list went in with the AWS CLI 2.44.8 against the Worker in the local runtime.
@@ -591,3 +726,5 @@ Read on 2026-12-28.
 12. <https://developers.cloudflare.com/bots/get-started/bot-fight-mode/>
 13. <https://docs.source.coop/infrastructure>
 14. <https://developers.cloudflare.com/workers/observability/metrics-and-analytics/>
+15. <https://developers.cloudflare.com/d1/platform/pricing/>, read on 2027-01-01
+16. <https://developers.cloudflare.com/d1/reference/time-travel/>, read on 2027-01-01
