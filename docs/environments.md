@@ -141,6 +141,7 @@ account can write to the whole product.
 3. **Deploy, then the two secrets**, in `gateway/`. It answers 503 until both are right.
 
    ```sh
+   npm ci --ignore-scripts --prefix ..
    npm ci --ignore-scripts
    npx wrangler login
    npx wrangler whoami
@@ -264,7 +265,7 @@ A Parquet file and a File Item have only relative links, so a move does not chan
 4. **Deploy the gateway and point the daily workflow at the same folder.**
 
    ```sh
-   git switch main && git pull && cd gateway && npm ci --ignore-scripts && npm run deploy
+   git switch main && git pull && npm ci --ignore-scripts && cd gateway && npm ci --ignore-scripts && npm run deploy
    gh variable set CATALOG_STORE_URL -R walkthru-earth/opensensor-registry -b https://data.source.coop/walkthru-earth/opensensor-space/things
    ```
 

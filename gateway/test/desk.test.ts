@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { after, test } from 'node:test';
 import { PASS, PASSES, UNUSED, handleDesk } from '../src/desk.ts';
-import { linesOf } from '../database.mjs';
+import { linesOf, openDoubts } from '../database.mjs';
 import { handleDeskOfDevelopment } from '../src/development.ts';
 import worker, { handle, type Env } from '../src/index.ts';
 import { checkOf, secretOf } from '../src/keys.ts';
@@ -129,7 +129,7 @@ test('a Thing that had a key or an entry stays ended after each deploy, and the 
   assert.deepEqual(asked, []);
 });
 
-test('a Thing of the desk that gets an entry goes on, and ends when that one is taken out', async () => {
+test('a Thing of the desk that gets an entry goes on, and a deploy stops and names it when that entry speaks against it', async () => {
   const { pass, key, put, line, sqlite } = await start();
   const deploy = (used: Parameters<typeof linesOf>[0]) => { for (const command of linesOf(used)) sqlite.exec(command); };
   await pass();
@@ -137,9 +137,28 @@ test('a Thing of the desk that gets an entry goes on, and ends when that one is 
   const before = line();
   deploy({ ended: [], taken: [OTHER] });
   assert.deepEqual([line(), (await put(OVERWRITE, secret)).status], [before, 200]);
-  deploy({ ended: [[OTHER, 1]], taken: [] });
+  // The entry names another store, or was taken out. A person has to decide, and nothing is written before that.
+  const wrangler = (args: string[]) => [{ results: sqlite.prepare(args.at(-1)!).all() }];
+  const doubts = (kind = 'production', host = HOST) => openDoubts(wrangler, { name: 'x', host, kind }, [], { ...many(900), [OTHER]: 'its entry was taken out' }, 'Nothing is deployed.');
+  const many = (n: number) => Object.fromEntries(Array.from({ length: n }, (_, i) => [`00000000-0000-4000-9000-${String(i).padStart(12, '0')}`, 'x']));
+  assert.throws(() => doubts(), (e: Error) => {
+    assert.match(e.message, new RegExp(`^Nothing is deployed\\. No place was ended\\. .* in use at ${HOST.replaceAll('.', '\\.')}, `));
+    assert.equal(e.message.split('\n')[1], `  ${OTHER}, its entry was taken out`);
+    for (const task of ['hold', 'free', 'end']) assert.ok(e.message.includes(`npm run desk:${task} -- <uuid>`));
+    return !e.message.includes('00000000-');
+  });
+  assert.throws(() => doubts('development'), /npm run desk:end:dev -- <uuid>/);
+  assert.deepEqual([line()?.stopped, (await put(OVERWRITE, secret)).status], [null, 200]);
+  // On hold the deploy goes on and leaves it so, and after an end it has nothing to say.
+  for (const state of ['hold', 'ended']) {
+    sqlite.prepare('UPDATE things SET stopped = ? WHERE id = ?').run(state, OTHER);
+    log.length = 0;
+    doubts();
+    deploy({ ended: [], taken: [OTHER] });
+    assert.deepEqual([line()?.stopped, log.join()], [state, state === 'hold' ? `${OTHER} stays on hold at ${HOST}, since its entry was taken out` : '']);
+  }
   assert.equal((await put(OVERWRITE, secret)).status, 403);
-  // One on hold ends the same way.
+  // A Thing whose key is or was in hosted.json ends with a deploy, also one on hold.
   const hold = await start();
   await hold.pass();
   await hold.key();
@@ -147,12 +166,12 @@ test('a Thing of the desk that gets an entry goes on, and ends when that one is 
   for (const command of linesOf({ ended: [[OTHER, 1]], taken: [] })) hold.sqlite.exec(command);
   assert.equal(hold.line()?.stopped, 'ended');
   // Many Things go in some commands, and a second deploy changes nothing.
-  const many = Array.from({ length: 1001 }, (_, n): [string, number] => [`00000000-0000-4000-8000-${String(n).padStart(12, '0')}`, n + 1]);
-  assert.equal(linesOf({ ended: many, taken: [] }).length, 3);
+  const keys = Array.from({ length: 1001 }, (_, n): [string, number] => [`00000000-0000-4000-8000-${String(n).padStart(12, '0')}`, n + 1]);
+  assert.equal(linesOf({ ended: keys, taken: [] }).length, 3);
   const all = () => JSON.stringify(sqlite.prepare('SELECT * FROM things ORDER BY id').all());
-  deploy({ ended: many, taken: [OTHER] });
+  deploy({ ended: keys, taken: [OTHER] });
   const once = all();
-  deploy({ ended: many, taken: [OTHER] });
+  deploy({ ended: keys, taken: [OTHER] });
   assert.deepEqual([all() === once, JSON.parse(once).length], [true, 1002]);
 });
 

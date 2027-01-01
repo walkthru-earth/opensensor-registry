@@ -1,7 +1,7 @@
 // The gateway of development, docs/environments.md. It has the checks of production, so only what is its own is tested here.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
@@ -115,18 +115,20 @@ test('each command of it names its own settings, and nothing else is run', () =>
 const root = fileURLToPath(new URL('../..', import.meta.url));
 const copy = mkdtempSync(join(tmpdir(), 'gateway-development-'));
 after(() => rmSync(copy, { recursive: true, force: true }));
-for (const path of ['scripts', 'gateway/src', 'gateway/dev.mjs', 'gateway/database.mjs', 'gateway/ready.mjs', 'gateway/hosted.json', 'gateway/hosted-dev.json', 'gateway/moving.json', 'gateway/moving-dev.json', 'gateway/wrangler.toml', 'gateway/package.json', 'package.json', 'places.json', 'spec.json']) cpSync(join(root, path), join(copy, path), { recursive: true });
+for (const path of ['scripts', 'gateway/src', 'gateway/dev.mjs', 'gateway/database.mjs', 'gateway/ready.mjs', 'gateway/hosted.json', 'gateway/hosted-dev.json', 'gateway/moving.json', 'gateway/moving-dev.json', 'gateway/wrangler.toml', 'gateway/package.json', 'package.json', 'places.json', 'spec.json', 'schema']) cpSync(join(root, path), join(copy, path), { recursive: true });
 // A deploy reads the past of the lists and the entries.
 mkdirSync(join(copy, 'things'));
 const [ENTRY, GONE, AWAY] = ['11111111-2222-4333-8444-555555555555', '11111111-2222-4333-8444-666666666666', '11111111-2222-4333-8444-777777777777'];
 const STORE = `https://data.source.coop/${PLACES.account}/${PLACES.production.product}/${PLACES.production.folders[0]}`;
-for (const [id, store] of [[ENTRY, STORE], [GONE, STORE], [AWAY, 'https://example.org/data']]) writeFileSync(join(copy, `things/${id}.yaml`), `collection: ${store}/thing=${id}/collection.json\n`);
+for (const [id, store] of [[ENTRY, STORE], [GONE, STORE], [AWAY, 'https://example.org/data']]) writeFileSync(join(copy, `things/${id}.yaml`), `collection: ${store}/thing=${id}/collection.json\ncontact: x\n`);
 const git = (...args: string[]) => assert.equal(spawnSync('git', ['-C', copy, '-c', 'user.name=x', '-c', 'user.email=x@example.org', '-c', 'commit.gpgsign=false', ...args]).status, 0, args.join(' '));
 git('init', '-q');
 git('add', '-A');
 git('commit', '-qm', 'first');
 git('rm', '-q', `things/${GONE}.yaml`);
 git('commit', '-qm', 'second');
+// The packages that read an entry.
+symlinkSync(join(root, 'node_modules'), join(copy, 'node_modules'));
 const started = join(copy, 'started.json');
 const calls = join(copy, 'calls.txt');
 // What is at Cloudflare in these tests, the names of the databases and the host in each one.
@@ -137,7 +139,7 @@ mkdirSync(join(copy, 'gateway/node_modules/.bin'), { recursive: true });
 writeFileSync(tool, `#!${process.execPath}
 const { appendFileSync, existsSync, readFileSync, writeFileSync } = require('node:fs');
 const args = process.argv.slice(2);
-appendFileSync(${JSON.stringify(calls)}, args.slice(0, -2).join(' ').replace(/INSERT INTO things [^]*/, 'THE ENDED') + '\\n');
+appendFileSync(${JSON.stringify(calls)}, args.slice(0, -2).join(' ').replace(/INSERT INTO things [^]*/, 'THE ENDED').replace(/SELECT things.id, [^]*/, 'THE DOUBTS') + '\\n');
 if (args[0] === 'd1') {
   const cloud = JSON.parse(readFileSync(${JSON.stringify(cloud)}, 'utf8'));
   const keep = () => writeFileSync(${JSON.stringify(cloud)}, JSON.stringify(cloud));
@@ -148,10 +150,17 @@ if (args[0] === 'd1') {
     const command = args[args.indexOf('--command') + 1];
     const [, thing] = /LEFT JOIN things ON things\\.id = '([^']+)'$/.exec(command) ?? [];
     if (thing) {
+      const before = cloud.states?.[args[2]]?.[thing];
+      const look = (stopped) => ({ results: [{ host: cloud.databases[args[2]], id: stopped === undefined ? null : thing, stopped: stopped ?? null }] });
       const state = /SET stopped = (?:'(\\w+)'|NULL)/.exec(command)[1] ?? null;
-      cloud.states = { ...cloud.states, [args[2]]: { ...cloud.states?.[args[2]], [thing]: state } };
-      keep();
-      console.log(JSON.stringify([{ results: [{ host: cloud.databases[args[2]], id: thing, stopped: state }] }]));
+      const after = before === undefined || before === 'ended' ? before : state;
+      if (before !== undefined) { cloud.states[args[2]][thing] = after; keep(); }
+      if (cloud.answer === 'lost') process.exit(1);
+      console.log(cloud.answer ?? JSON.stringify([look(before), { results: [] }, look(after)]));
+      process.exit(0);
+    }
+    if (command.includes('SELECT things.id, things.stopped FROM json_each')) {
+      console.log(JSON.stringify([{ results: cloud.doubts ?? [] }]));
       process.exit(0);
     }
     if (command.includes('json_each')) {
@@ -179,8 +188,8 @@ const startWith = (gateway: unknown, args: string[], script = 'dev.mjs', env: Re
   for (const file of [started, calls]) rmSync(file, { force: true });
   if (!existsSync(cloud)) writeFileSync(cloud, JSON.stringify({ databases: {} }));
   writeFileSync(join(copy, 'places.json'), JSON.stringify({ ...PLACES, development: { ...development, gateway } }));
-  const { status, stderr } = spawnSync(process.execPath, [join(copy, 'gateway', script), ...args], { encoding: 'utf8', input: '', cwd: join(copy, 'gateway'), env: { ...process.env, CLOUDFLARE_ENV: 'other', WRANGLER_CI_OVERRIDE_NAME: 'opensensor-gateway', ...env } });
-  return { status, stderr, run: existsSync(started) ? JSON.parse(readFileSync(started, 'utf8')) : undefined, calls: existsSync(calls) ? readFileSync(calls, 'utf8').trim().split('\n') : [] };
+  const { status, stdout, stderr } = spawnSync(process.execPath, [join(copy, 'gateway', script), ...args], { encoding: 'utf8', input: '', cwd: join(copy, 'gateway'), env: { ...process.env, CLOUDFLARE_ENV: 'other', WRANGLER_CI_OVERRIDE_NAME: 'opensensor-gateway', ...env } });
+  return { status, stdout, stderr, run: existsSync(started) ? JSON.parse(readFileSync(started, 'utf8')) : undefined, calls: existsSync(calls) ? readFileSync(calls, 'utf8').trim().split('\n') : [] };
 };
 
 test('the switch of the desk moves for its own side alone, with one question and no deploy', () => {
@@ -190,8 +199,8 @@ test('the switch of the desk moves for its own side alone, with one question and
     const { status, run, calls: asked } = startWith(development.gateway, [...args], script);
     const name = script === 'dev.mjs' ? MINE : THEIRS;
     // Before it opens it asks if what stays ended is there, and writes nothing for that.
-    assert.deepEqual([status, run, asked.length, asked.every((line) => line.startsWith(`d1 execute ${name} --remote`)), stateOf()], [0, undefined, args[0] === 'open' ? 2 : 1, true, open]);
-    if (args[0] === 'open') assert.match(asked[0], /--command SELECT count\(\*\) AS missing FROM json_each/);
+    assert.deepEqual([status, run, asked.length, asked.every((line) => line.startsWith(`d1 execute ${name} --remote`)), stateOf()], [0, undefined, args[0] === 'open' ? 3 : 1, true, open]);
+    if (args[0] === 'open') assert.match(asked[1], /--command SELECT count\(\*\) AS missing FROM json_each/);
   }
   // The database does not have what stays ended, as before a deploy or after it went back in time.
   const now = readFileSync(cloud, 'utf8');
@@ -199,6 +208,12 @@ test('the switch of the desk moves for its own side alone, with one question and
     writeFileSync(cloud, JSON.stringify({ ...JSON.parse(now), fails: 'used' }));
     const { status, stderr } = startWith(development.gateway, ['open'], script);
     assert.deepEqual([status, /stays as it is.* Deploy the gateway first/.test(stderr), stateOf()], [1, true, { [MINE]: 0, [THEIRS]: 0 }]);
+  }
+  // A place in use whose entry speaks against it, for each side with its own commands.
+  for (const [script, end] of [['dev.mjs', 'desk:end:dev'], ['database.mjs', 'desk:end']]) {
+    writeFileSync(cloud, JSON.stringify({ ...JSON.parse(now), doubts: [{ id: AWAY, stopped: null }] }));
+    const { status, stderr } = startWith(development.gateway, ['open'], script);
+    assert.deepEqual([status, stderr.startsWith('The desk stays as it is. No place was ended.'), stderr.includes(`\n  ${AWAY}, its entry names another store`), stderr.includes(`npm run ${end} -- `)], [1, true, true, true], stderr);
   }
   writeFileSync(cloud, now);
   // The number of a day, for each side alone.
@@ -218,15 +233,55 @@ test('the switch of the desk moves for its own side alone, with one question and
   writeFileSync(join(forms, 'hosting.yml'), 'body:\n  - type: input\n    id: board\n');
   assert.equal(startWith(development.gateway, ['open'], 'database.mjs').status, 0);
   rmSync(join(copy, '.github'), { recursive: true });
-  // The states of one Thing, for each side alone. One in the list of its side is refused before anything is asked.
-  for (const [script, name] of [['dev.mjs', MINE], ['database.mjs', THEIRS]]) for (const [task, state] of [['hold', 'hold'], ['free', null], ['end', 'ended']] as const) {
-    const { status, run, calls: asked } = startWith(development.gateway, [task, ENTRY], script);
-    assert.deepEqual([status, run, asked.length, JSON.parse(readFileSync(cloud, 'utf8')).states[name]], [0, undefined, 1, { [ENTRY]: state }]);
+  // The states of one Thing, for each side alone. Each answer names the host and the side.
+  const [HOSTED] = Object.keys(OUTSIDE.hosted);
+  const SIDES = [['dev.mjs', MINE, `${development.gateway.host}, which is development`], ['database.mjs', THEIRS, `${readSettings().HOSTNAME}, which is production`]];
+  const at = (more: object) => writeFileSync(cloud, JSON.stringify({ ...JSON.parse(now), ...more }));
+  const run = (script: string, ...args: string[]) => startWith(development.gateway, args, script);
+  // The copy has no GitHub yet, which is a warning of its own below.
+  const quiet = (stderr: string) => stderr.replace(/^warning, .*\n/, '');
+  const states = () => JSON.parse(readFileSync(cloud, 'utf8')).states;
+  for (const [script, name, side] of SIDES) {
+    at({ states: { [name]: { [ENTRY]: null } } });
+    for (const [task, state, said] of [['hold', 'hold', 'is on hold now and waits'], ['hold', 'hold', 'was on hold already'], ['free', null, 'may send files again'], ['free', null, 'was not on hold'], ['end', 'ended', 'has ended and stays so'], ['end', 'ended', 'had ended already']] as const) {
+      const { status, stdout, calls: asked } = run(script, task, ENTRY);
+      assert.deepEqual([status, asked.length, states()], [0, 1, { [name]: { [ENTRY]: state } }]);
+      assert.ok(stdout.includes(`${ENTRY} ${said} at ${side}`), stdout);
+    }
+    for (const task of ['hold', 'free']) assert.match(quiet(run(script, task, ENTRY).stderr), /^nothing was changed, since .* has ended at /);
+    // One with no place, as after a wrong digit, gets no line and no word that sounds like done.
+    for (const task of ['hold', 'free', 'end']) {
+      const { status, stdout, stderr } = run(script, task, AWAY);
+      assert.deepEqual([status, stdout, states()], [1, '', { [name]: { [ENTRY]: 'ended' } }]);
+      assert.ok(quiet(stderr).startsWith(`nothing was changed and no board was stopped. There is no such place on this side. The database of ${side}, does not have ${AWAY}.`), stderr);
+      // One of hosted.json, by the command of its side and by the one of the other.
+      const listed = run(script, task, HOSTED);
+      assert.deepEqual([listed.status, listed.stdout, listed.calls], [1, '', []]);
+      assert.match(listed.stderr, script === 'dev.mjs' ? /no board was stopped, since .* is in the list of production, and this command is only for/ : /no board was stopped, since .* a state does nothing for it/);
+    }
+    // The answer is lost or cut, after the change or before it. Nobody knows, and the same command says it.
+    for (const answer of ['lost', 'no JSON', '{}', '[]', '[{}]', '[{"results":[]},{}]', '[{},{"results":[]}]']) {
+      at({ states: { [name]: { [ENTRY]: null } }, answer });
+      const broken = run(script, 'end', ENTRY);
+      assert.deepEqual([broken.status, broken.stdout], [1, '']);
+      assert.match(broken.stderr, /not known if the change was made\. Run the same command again, that is safe/, answer);
+      at({ states: states() });
+      assert.match(run(script, 'end', ENTRY).stdout, /had ended already/);
+    }
   }
-  for (const id of Object.keys(OUTSIDE.hosted)) for (const task of ['hold', 'free', 'end']) {
-    const { status, stderr, calls: asked } = startWith(development.gateway, [task, id], 'database.mjs');
-    assert.deepEqual([status, /a state does nothing for it/.test(stderr), asked], [1, true, []]);
-  }
+  // A checkout that is not main on GitHub, and one that cannot tell. It is a warning, and the end works. Development may be any branch.
+  const origin = join(copy, 'origin.git');
+  const warningOf = (script = 'database.mjs') => { at({ states: { [THEIRS]: { [ENTRY]: null }, [MINE]: { [ENTRY]: null } } }); const { status, stderr } = run(script, 'end', ENTRY); assert.equal(status, 0); return stderr; };
+  assert.match(warningOf(), /^warning, GitHub did not say/);
+  git('init', '-q', '--bare', origin);
+  git('remote', 'add', 'origin', origin);
+  git('push', '-q', 'origin', 'HEAD:refs/heads/main');
+  assert.equal(warningOf(), '');
+  git('push', '-q', '-f', 'origin', 'HEAD~1:refs/heads/main');
+  assert.match(warningOf(), /^warning, this checkout is not main as it is on GitHub, so its gateway\/hosted\.json can be old/);
+  assert.equal(warningOf('dev.mjs'), '');
+  // The warning also stands beside a refusal.
+  assert.match(run('database.mjs', 'end', HOSTED).stderr, /^warning, this checkout[^]*a state does nothing for it/);
   // The database of the other side, and a name that is no task.
   writeFileSync(cloud, JSON.stringify({ databases: { [THEIRS]: 'upload-dev.example.org' } }));
   const other = startWith(development.gateway, ['open'], 'database.mjs');
@@ -269,21 +324,34 @@ test('a deploy makes its database once, and stops at one of the other side befor
     at({});
     const first = startWith(development.gateway, args, script);
     assert.equal(first.status, 0, first.stderr);
-    const steps = [`d1 migrations apply ${name} --remote`, `d1 execute ${name} --remote --json --command INSERT INTO gateway (one, host) VALUES (1, '${host}') ON CONFLICT DO NOTHING; SELECT host FROM gateway`, `d1 execute ${name} --remote --json --command THE ENDED`, ...args];
+    const steps = [`d1 migrations apply ${name} --remote`, `d1 execute ${name} --remote --json --command INSERT INTO gateway (one, host) VALUES (1, '${host}') ON CONFLICT DO NOTHING; SELECT host FROM gateway`, `d1 execute ${name} --remote --json --command THE DOUBTS`, `d1 execute ${name} --remote --json --command THE ENDED`, ...args];
     assert.deepEqual(first.calls, ['d1 list --json', `d1 create ${name} --update-config=false`, ...steps]);
     assert.deepEqual(startWith(development.gateway, args, script).calls, ['d1 list --json', ...steps]);
     const { databases, used } = JSON.parse(readFileSync(cloud, 'utf8'));
     assert.deepEqual(databases, { [name]: host });
-    // An entry that was taken out is ended, one that is there is taken, and so is each Thing of hosted.json.
+    // Each Thing of hosted.json ends. One with an entry only gets a line when it has none.
     const lines = Object.fromEntries(used[name].map(([id, , ended]: [string, number, number]) => [id, ended]));
-    // In development each entry is of the other side.
-    assert.deepEqual([lines[GONE], lines[AWAY], lines[ENTRY], ...Object.keys(OUTSIDE.hosted).map((id) => lines[id])], [1, 1, name === MINE ? 1 : 0, ...Object.keys(OUTSIDE.hosted).map(() => 1)]);
+    assert.deepEqual([lines[GONE], lines[AWAY], lines[ENTRY], ...Object.keys(OUTSIDE.hosted).map((id) => lines[id])], [0, 0, 0, ...Object.keys(OUTSIDE.hosted).map(() => 1)]);
+    // A place in use, with an entry that speaks against it. The deploy stops before it writes a line, and goes on when it is on hold.
+    at({}, { doubts: [{ id: GONE, stopped: null }, { id: AWAY, stopped: 'hold' }] });
+    const stopped = startWith(development.gateway, args, script);
+    assert.deepEqual([stopped.status, stopped.run, stopped.calls.at(-1)?.endsWith('THE DOUBTS')], [1, undefined, true]);
+    assert.ok(stopped.stderr.startsWith('Nothing is deployed. No place was ended.') && stopped.stderr.includes(`\n  ${GONE}, its entry was taken out\n`) && !stopped.stderr.includes(AWAY), stopped.stderr);
+    at({}, { doubts: [{ id: AWAY, stopped: 'hold' }] });
+    const held = startWith(development.gateway, args, script);
+    assert.deepEqual([held.status, held.stdout.includes(`${AWAY} stays on hold at ${host}`)], [0, true]);
     at({}, { fails: 'used' });
     const without = startWith(development.gateway, args, script);
     assert.deepEqual([without.status, without.run, /stay ended\. Nothing is deployed/.test(without.stderr)], [1, undefined, true]);
     at({ [name]: other });
     const swapped = startWith(development.gateway, args, script);
     assert.deepEqual([swapped.status, swapped.run, /belongs to .* Nothing is deployed/.test(swapped.stderr)], [1, undefined, true]);
+    // Without the packages nothing is asked and nothing is sent.
+    at({});
+    rmSync(join(copy, 'node_modules'));
+    const bare = startWith(development.gateway, args, script);
+    symlinkSync(join(root, 'node_modules'), join(copy, 'node_modules'));
+    assert.deepEqual([bare.status, bare.calls, /npm ci --ignore-scripts in the top folder/.test(bare.stderr)], [1, [], true], bare.stderr);
     for (const fails of ['list', 'create', 'migrations', 'execute']) {
       at({}, { fails });
       const broken = startWith(development.gateway, args, script);

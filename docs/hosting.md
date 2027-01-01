@@ -263,7 +263,7 @@ is refused, since a key lets its holder replace that Collection. Add `--known` o
 Then, in this order
 
 1. Open a pull request with `gateway/hosted.json` and merge it.
-2. Deploy the Worker, `git switch main && git pull`, then `npm ci --ignore-scripts` and `npm run deploy` in `gateway/`. It refuses anything that is not main as it is on GitHub.
+2. Deploy the Worker, `git switch main && git pull && npm ci --ignore-scripts`, then `npm ci --ignore-scripts` and `npm run deploy` in `gateway/`. It needs the packages of both folders, and refuses anything that is not main as it is on GitHub.
    **Always deploy main. Never roll back in the Cloudflare dashboard and never change a setting there.** An older version of the Worker has an older
    list and older settings.
 3. Hand the key over in private, never in the issue. Delete the file.
@@ -386,16 +386,28 @@ A second list of hosted Things is in a small database at Cloudflare, D1, for Thi
 
 **A Thing that was ended or removed stays so.** Each deploy reads the past of this repository and writes a line with the state `ended` for
 
-- each UUID that `hosted.json` has or ever had,
-- each UUID whose `things/<uuid>.yaml` was ever taken out on `main`, also when the entry came back later,
-- each UUID whose entry names another store than the shared one.
+- each UUID that `hosted.json` has or ever had, also when it had a place from the desk,
+- each UUID that has or ever had an entry and that has no line yet. So the desk gives it no place.
 
-A Thing with an entry in the shared store gets such a line only when it has none. So one with a place from the desk goes on when it gets its entry. It ends with the first deploy after the entry was taken out, and also when that was a mistake. Then give it [a new key](#a-new-key).
+**A deploy never ends a place in use because of an entry.** It stops before it writes a line, and names each Thing with a place in use when
+
+- its entry names another store than the shared one,
+- its entry was ever taken out on `main`, also when it came back,
+- its entry cannot be read. A deploy reads an entry with the same code as the check of a pull request.
+
+Nothing is deployed then, and each board goes on. Do one of these for each Thing that it names, and deploy again.
+
+| When | What to do |
+| --- | --- |
+| The entry is wrong | Correct it in a pull request and merge it. This does not help for one that was taken out once |
+| The place has to end, for good | [`npm run desk:end -- <uuid>`](#hold-free-and-end-a-thing) |
+| You are not sure, or the deploy has to end another key now | `npm run desk:hold -- <uuid>`. The board waits and loses nothing, and the deploy goes on and names it. Later free it or end it |
+| The entry was taken out by mistake and is back | End the place, and give the Thing [a new key](#a-new-key) |
 
 - **The board of a Thing in `hosted.json` notices nothing**, since the file comes first and the line is never read.
 - **A new key on purpose still works.** [`host-thing.mjs --new-key`](#a-new-key) puts a line into the file, and that one counts.
 - When its line leaves the file again, each key it ever had gets a 403.
-- The lines come from the past of this repository and not from the database. So they are right again after a deploy when [the database went back in time](#when-the-database-goes-back-in-time).
+- All of this comes from the past of this repository and not from the database. So it is right again after a deploy when [the database went back in time](#when-the-database-goes-back-in-time).
 - It needs the whole past, so a deploy from a checkout without it stops. Development also writes down what `hosted-dev.json` ever had.
 
 ### The four states
@@ -427,9 +439,12 @@ For a Thing of the database, with or without an entry. Run it in `gateway/`, aft
 | Free, the board goes on | `npm run desk:free -- <uuid>` | `npm run desk:free:dev -- <uuid>` |
 | End, for good | `npm run desk:end -- <uuid>` | `npm run desk:end:dev -- <uuid>` |
 
-- *Check.* It says the UUID and `is on hold and waits`, `may send files` or `has ended and stays so`.
+- *Check.* It says the UUID, then `is on hold now and waits`, `may send files again` or `has ended and stays so`, and then the host name and the side. Look at all three.
+- **`There is no such place on this side` means that no board was stopped.** Look at each digit, and at the side. Never delete files after this answer. A command makes no line for a UUID with no place, only [a deploy](#what-stays-ended) does.
+- **When it is not known if the change was made**, the answer of the database got lost. Run the same command again, that is safe. It says `already` when the first one had worked.
+- **A warning about the checkout** means that `hosted.json` here can be older than the one on `main`. The command still did what it says. Pull `main` and run it again, since a Thing with a line in the file there goes on.
 - **Hold when you are not sure.** Nothing is lost, and it takes up to an hour until a board that waited goes on.
-- **An end cannot be taken back.** Only [a new key](#a-new-key) goes on. An end also works for a UUID with no place, and then the desk gives it none.
+- **An end cannot be taken back.** Only [a new key](#a-new-key) goes on.
 - **A state does nothing for a Thing in `hosted.json`**, and the commands refuse one. [End its key](#end-the-key-of-one-thing), which needs a deploy. When its line is out of the file and the Worker is not deployed yet, its key still works, whatever a command says. To make it wait there is only the stop of all hosted uploads, in the same section.
 
 ### How a new Thing becomes full
@@ -443,7 +458,7 @@ Not built yet. These are the rules for the step that does it.
 
 ### Its deploy and its limits
 
-`npm run deploy` makes the database when there is none, adds the tables that are missing from `gateway/migrations/`, writes down [what stays ended](#what-stays-ended), and then deploys. `npm run deploy:dev` does the same for development. So there is no step of its own.
+`npm run deploy` makes the database when there is none, adds the tables that are missing from `gateway/migrations/`, writes down [what stays ended](#what-stays-ended), and then deploys. It reads the entries with the packages of the top folder, so run `npm ci --ignore-scripts` there too. `npm run deploy:dev` does the same for development. So there is no step of its own.
 It needs the same sign in as a deploy. With more than one account at Cloudflare, set `CLOUDFLARE_ACCOUNT_ID` to the one that has the domain.
 
 - **When it stops, nothing was deployed**, and the Worker at Cloudflare goes on as before. So **a key that this deploy should end goes on too**, also one of `hosted.json`. A deploy needs the service of the database, and when that one is away it stops. When the key cannot wait, stop
@@ -467,7 +482,7 @@ npx wrangler d1 execute opensensor-gateway --remote --command "SELECT id, versio
 ```
 
 1. Close [the desk](desk.md#owner-setup) at once with `npm run desk:close` in `gateway/`. The switch goes back too, so it can be open.
-2. Run `npm run deploy`. It writes the lines of [what stays ended](#what-stays-ended) again.
+2. Run `npm run deploy`. It writes the lines of [what stays ended](#what-stays-ended) again. It can stop and name places that had ended and are in use again. End each of them as it says, and run it again.
 3. Look at the Things that changed since that minute. Set each hold and each end that you wrote down again, with [the commands](#hold-free-and-end-a-thing). A Thing whose key was changed needs another new one, and one that came after that minute is gone and stops with a 403 until a maintainer gives it a key.
 4. Set the places of a day again when you had changed them, and open the desk.
 
@@ -500,6 +515,7 @@ Cloudflare on the free plan. Commands for the Worker run in `gateway/`.
 - [ ] 5. **Deploy** from main. The Worker answers 503 until it has both secrets and they are the right ones.
 
   ```sh
+  npm ci --ignore-scripts --prefix ..
   npm ci --ignore-scripts
   npx wrangler login
   npx wrangler whoami

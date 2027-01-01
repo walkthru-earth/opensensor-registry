@@ -14,7 +14,7 @@ after(() => { console.error = error; });
 after(() => source.close());
 
 test('the step of a deploy makes the tables of production, and the Worker finds a Thing in them', async () => {
-  prepare(host, { ended: [[THING, VERSION], [GONE, 1]], taken: [ENTRY] });
+  prepare(host, { ended: [[THING, VERSION], [GONE, 1]], taken: [ENTRY], doubts: {} });
   const list = await database();
   const lines = async () => (await list.prepare('SELECT id, stopped FROM things ORDER BY id').all()).results;
   const ended = [ENTRY, GONE, THING].sort().map((id) => ({ id, stopped: 'ended' }));
@@ -23,11 +23,11 @@ test('the step of a deploy makes the tables of production, and the Worker finds 
   // The switch of the desk is off after a deploy, and moves only with the name of its own gateway.
   const isOpen = () => list.prepare('SELECT is_open FROM gateway').first('is_open');
   assert.equal(await isOpen(), 0);
-  const used = { ended: [[THING, VERSION], [GONE, 1]] as [string, number][], taken: [ENTRY] };
-  assert.throws(() => turn('open', undefined, host, { used: { ...used, taken: [ENTRY, OTHER] } }), /does not have each Thing that stays ended/);
+  const used = { ended: [[THING, VERSION], [GONE, 1]] as [string, number][], taken: [ENTRY], doubts: {} };
+  assert.throws(() => turn('open', undefined, host, { used: { ...used, taken: [ENTRY, OTHER], doubts: {} } }), /does not have each Thing that stays ended/);
   assert.equal(await isOpen(), 0);
   turn('open', undefined, host, { used });
-  prepare(host, { ended: [[THING, VERSION], [GONE, 1]], taken: [ENTRY] });
+  prepare(host, { ended: [[THING, VERSION], [GONE, 1]], taken: [ENTRY], doubts: {} });
   assert.equal(await isOpen(), 1, 'a deploy leaves it as it is');
   assert.deepEqual(await lines(), ended, 'a second one changes nothing');
   assert.throws(() => turn('close', undefined, 'upload-dev.example.org'), /belongs to .* Nothing was changed/);
@@ -59,38 +59,45 @@ test('the step of a deploy makes the tables of production, and the Worker finds 
   await set(`bytes = ${64 * 1024 * 1024 - 4096}`);
   assert.deepEqual([await send(OTHER), await send(OTHER)], [[200, undefined], [429, 'SlowDown']]);
   // The commands of a maintainer, and a board that waits goes on as before.
-  turn('hold', OTHER, HOST, { hosted: {} });
+  turn('hold', OTHER, HOST, { hosted: {}, others: {} });
   assert.deepEqual(await send(OTHER), [503, 'ServiceUnavailable']);
-  turn('free', OTHER, HOST, { hosted: {} });
+  turn('free', OTHER, HOST, { hosted: {}, others: {} });
   await set('valid = 1');
   source.outside.random = () => 0;
   assert.deepEqual(await send(OTHER), [200, undefined]);
   assert.deepEqual(await counts(), { files: 0, bytes: 64 * 1024 * 1024, counted: 1 });
-  prepare(HOST, { ended: [], taken: [OTHER] });
+  prepare(HOST, { ended: [], taken: [OTHER], doubts: {} });
   assert.deepEqual(await send(OTHER), [200, undefined], 'an entry alone ends nothing');
-  prepare(HOST, { ended: [[OTHER, 1]], taken: [] });
+  prepare(HOST, { ended: [[OTHER, 1]], taken: [], doubts: {} });
   assert.deepEqual(await send(OTHER), [403, 'InvalidAccessKeyId']);
   await assert.rejects(set('stopped = NULL'), /needs a new version/);
-  // An end is for good, and one for a Thing with no line makes it. What the file has is not touched, and the other side neither.
+  // An end is for good. One for a Thing with no place makes no line, and nothing of the file or of the other side is touched.
   const [HERE, NONE] = ['11111111-2222-4333-8444-777777777777', '11111111-2222-4333-8444-888888888888'];
   const stateOf = (id: string) => list.prepare('SELECT stopped FROM things WHERE id = ?1').bind(id).first('stopped');
+  const mine = { hosted: {}, others: {} };
   await list.prepare('INSERT INTO things (id, version) VALUES (?1, 5)').bind(HERE).run();
-  turn('hold', HERE, HOST, { hosted: {} });
-  turn('hold', HERE, HOST, { hosted: {} });
+  // Its entry speaks against its place. The deploy stops and changes nothing, and on hold it goes on.
+  const doubted = { ended: [], taken: [HERE], doubts: { [HERE]: 'its entry was taken out' } };
+  assert.throws(() => prepare(HOST, doubted), new RegExp(`Nothing is deployed\\. No place was ended\\.[^]*${HERE}, its entry was taken out`));
+  assert.equal(await stateOf(HERE), null);
+  turn('hold', HERE, HOST, mine);
+  turn('hold', HERE, HOST, mine);
+  prepare(HOST, doubted);
   assert.equal(await stateOf(HERE), 'hold');
-  turn('free', HERE, HOST, { hosted: {} });
+  turn('free', HERE, HOST, mine);
   assert.equal(await stateOf(HERE), null);
   for (const task of ['hold', 'free', 'end']) {
-    assert.throws(() => turn(task, HERE, HOST, { hosted: { [HERE]: 5 } }), /a state does nothing for it/);
-    assert.throws(() => turn(task, HERE, 'upload-dev.example.org', { hosted: {} }), /belongs to .* Nothing was changed/);
-    if (task !== 'end') assert.throws(() => turn(task, NONE, HOST, { hosted: {} }), /has no place/);
+    assert.throws(() => turn(task, HERE, HOST, { ...mine, hosted: { [HERE]: 5 } }), /a state does nothing for it/);
+    assert.throws(() => turn(task, HERE, HOST, { ...mine, others: { [HERE]: 5 } }), /is in the list of development/);
+    assert.throws(() => turn(task, HERE, 'upload-dev.example.org', mine), /belongs to .* Nothing was changed/);
+    assert.throws(() => turn(task, NONE, HOST, mine), /no board was stopped\. There is no such place on this side/);
   }
   assert.deepEqual([await stateOf(HERE), (await lines()).some(({ id }: { id: string }) => id === NONE)], [null, false]);
-  for (const id of [HERE, NONE]) {
-    turn('end', id, HOST, { hosted: {} });
-    assert.equal(await stateOf(id), 'ended');
-    for (const task of ['hold', 'free']) assert.throws(() => turn(task, id, HOST, { hosted: {} }), /has ended and that stays so/);
-  }
+  turn('end', HERE, HOST, mine);
+  turn('end', HERE, HOST, mine);
+  prepare(HOST, doubted);
+  assert.equal(await stateOf(HERE), 'ended');
+  for (const task of ['hold', 'free']) assert.throws(() => turn(task, HERE, HOST, mine), /has ended at .*, and that stays so/);
   await list.prepare('DROP TABLE things').run();
   assert.deepEqual([await send(OTHER), await send(THING)], [[503, 'ServiceUnavailable'], [200, undefined]]);
 });

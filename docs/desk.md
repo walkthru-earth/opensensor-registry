@@ -151,7 +151,7 @@ to and when, and it cannot say by whom. The app shows the page in the browser of
 
 **To hold, free or end a place** there is [one command each](hosting.md#hold-free-and-end-a-thing).
 
-**An entry with a store of its own ends the place here**, with the next deploy of the gateway. So deploy after such an entry was merged, or end the place at once with the command.
+**An entry with a store of its own and a place here do not go together.** When such an entry is merged, end the place with that command. The next deploy of the gateway [stops and names it](hosting.md#what-stays-ended) when somebody forgot.
 
 ## When it says 503 or is full
 
@@ -196,6 +196,7 @@ Do development first, all four steps, and production later. **Nothing opens by a
 2. **Deploy**, first the gateway and then the desk. Production needs `main` with that pull request merged.
 
    ```sh
+   npm ci --ignore-scripts
    (cd gateway && npm ci --ignore-scripts && npm run deploy:dev)
    (cd desk && npm ci --ignore-scripts && npm run deploy:dev)
    ```
@@ -212,7 +213,7 @@ Do development first, all four steps, and production later. **Nothing opens by a
 
    **Before production opens the first time**, take the field for the UUID out of the two forms `hosting.yml` and `hosting-moving.yml` in `.github/ISSUE_TEMPLATE/`, or take the forms away, in a pull request. An issue is public, and with the desk nobody needs to write a UUID there. Whoever still asks by a form gives the UUID to the maintainer in private. The command looks at both forms and does not open while one asks for it.
 
-   The command also wants the checkout to be `main` as it is on GitHub, and [what stays ended](hosting.md#what-stays-ended) to be in the database. So deploy the gateway from the same `main` first. Development asks for the second one only.
+   The command also wants the checkout to be `main` as it is on GitHub, and [what stays ended](hosting.md#what-stays-ended) to be in the database, with no place in use whose entry speaks against it. So deploy the gateway from the same `main` first. Development does not ask for `main`.
 
    | | Open | Close |
    | --- | --- | --- |

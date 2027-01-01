@@ -10,21 +10,48 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { UUID, listsOf, readDatabase, readSettings, usedThings } from '../scripts/lib/hosting.mjs';
+import { HOSTED_DEV_FILE, HOSTED_FILE, UUID, isOnMain, readDatabase, readHosted, readSettings } from '../scripts/lib/hosting.mjs';
 import { ROOT } from '../scripts/lib/spec.mjs';
 import { complain, say } from '../scripts/lib/text.mjs';
 
 const here = fileURLToPath(new URL('.', import.meta.url));
+// What docs/hosting.md#what-stays-ended needs of this repository. It reads the entries as the check of a pull request does, so it needs the same packages.
+export const readUsed = async (side) => {
+  try {
+    return (await import('../scripts/lib/used.mjs')).usedThings(side);
+  } catch (e) {
+    if (e.code !== 'ERR_MODULE_NOT_FOUND') throw e;
+    throw new Error('the packages that read the entries are missing. Run npm ci --ignore-scripts in the top folder of this repository, and then this again');
+  }
+};
 
 // where is --remote, or --local with its folder for the tests. wrangler asks no question when it has no keyboard, and its answer as JSON has nothing around it.
 const startWrangler = ({ name, host, config, env = process.env }) => {
   if (!/^[a-z0-9.-]+$/.test(host)) throw new Error('the host name is none');
   return (args, isRead = false) => {
     const { status, stdout, error } = spawnSync(join(here, 'node_modules/.bin/wrangler'), ['d1', ...args, '--config', config], { encoding: 'utf8', stdio: ['ignore', isRead ? 'pipe' : 'inherit', 'inherit'], env });
-    if (error) throw new Error(`wrangler did not start, ${error.message}. Run npm ci --ignore-scripts in gateway/`);
-    if (status !== 0) throw new Error(`the database ${name} is not ready, wrangler d1 ${args[0]} failed. Run npx wrangler login when it asks for a sign in, or set CLOUDFLARE_ACCOUNT_ID when you have more than one account, and then this again`);
-    return isRead ? JSON.parse(stdout) : undefined;
+    if (error) throw Object.assign(new Error(`wrangler did not start, ${error.message}. Run npm ci --ignore-scripts in gateway/`), { isUnsent: true });
+    const fail = () => new Error(`the database ${name} is not ready, wrangler d1 ${args[0]} failed. Run npx wrangler login when it asks for a sign in, or set CLOUDFLARE_ACCOUNT_ID when you have more than one account, and then this again`);
+    if (status !== 0) throw fail();
+    if (!isRead) return undefined;
+    try { return JSON.parse(stdout); } catch { throw fail(); }
   };
+};
+// One change with a question at its end, and maybe one at its start. An answer that is lost or cut says nothing about the change, and each of these
+// commands can run twice.
+const change = (side, where, command) => {
+  let answers;
+  try {
+    answers = startWrangler(side)(['execute', side.name, ...where, '--json', '--command', command], true);
+    if (![answers.at(0), answers.at(-1)].every((answer) => Array.isArray(answer?.results))) throw new Error('no answer');
+  } catch (e) {
+    if (e.isUnsent) throw e;
+    throw new Error(`the database ${side.name} gave no right answer, so it is not known if the change was made. Run the same command again, that is safe. When wrangler asks for a sign in, run npx wrangler login first`);
+  }
+  const line = answers.at(-1).results[0];
+  if (!line) throw new Error(`nothing was changed, since the database ${side.name} is not ready. Deploy the gateway first`);
+  if (line.host !== side.host) throw new Error(`the database ${side.name} belongs to ${line.host}, and not to ${side.host}. Nothing was changed`);
+  return { before: answers.at(0).results[0], line };
 };
 
 // The two fields of the desk, and the states of one Thing. They are in the database, so a change counts with the next request and needs no deploy.
@@ -33,41 +60,75 @@ const STATES = { hold: 'hold', free: null, end: 'ended' };
 export const USAGE = 'open, close, places <0 to 1000>, hold <uuid>, free <uuid> or end <uuid>';
 export const taskOf = (task, value) => {
   if (Object.hasOwn(TASKS, task ?? '') && value === undefined) return TASKS[task];
-  if (Object.hasOwn(STATES, task ?? '') && UUID.test(value ?? '')) return { state: STATES[task], id: value };
+  if (Object.hasOwn(STATES, task ?? '') && UUID.test(value ?? '')) return { task, state: STATES[task], id: value };
   return task === 'places' && /^(?:0|[1-9]\d{0,2}|1000)$/.test(value ?? '') ? { field: 'places', value: Number(value) } : undefined;
 };
 
-// hosted is the list of the same side. Each text in the questions is a UUID, a host name of our settings or a word from here.
-const setState = ({ state, id }, { where = ['--remote'], hosted, ...side }) => {
-  const { name, host } = side;
-  if (Object.hasOwn(hosted, id)) throw new Error(`nothing was changed, since ${id} is in the list of the repository and a state does nothing for it. End its key as in docs/hosting.md#end-the-key-of-one-thing`);
-  const mine = `EXISTS (SELECT 1 FROM gateway WHERE host = '${host}')`;
-  const change = {
-    hold: `UPDATE things SET stopped = 'hold' WHERE id = '${id}' AND stopped IS NULL AND ${mine}`,
-    // A Thing with no line gets one, so the desk gives it no place later.
-    ended: `INSERT INTO things (id, version, stopped) SELECT '${id}', 1, 'ended' WHERE ${mine} AND NOT EXISTS (SELECT 1 FROM things WHERE id = '${id}'); UPDATE things SET stopped = 'ended' WHERE id = '${id}' AND stopped IS NOT 'ended' AND ${mine}`,
-  }[state] ?? `UPDATE things SET stopped = NULL WHERE id = '${id}' AND stopped = 'hold' AND ${mine}`;
-  const answers = startWrangler(side)(['execute', name, ...where, '--json', '--command', `${change}; SELECT gateway.host, things.id, things.stopped FROM gateway LEFT JOIN things ON things.id = '${id}'`], true);
-  const line = answers.at(-1)?.results?.[0];
-  if (line?.host !== host) throw new Error(`the database ${name} belongs to ${line?.host}, and not to ${host}. Nothing was changed`);
-  if (line.id !== id) throw new Error(`nothing was changed, since ${id} has no place in the database ${name}`);
-  if (line.stopped !== state) throw new Error(`nothing was changed, since ${id} has ended and that stays so. Only a new key goes on, docs/hosting.md#a-new-key`);
-  say(`${id} ${{ hold: 'is on hold and waits', ended: 'has ended and stays so' }[state] ?? 'may send files'}, from the next file on`);
+const SUFFIX = { production: '', development: ':dev' };
+const OTHER = { production: 'development', development: 'production' };
+const WORDS = { hold: ['is on hold now and waits', 'was on hold already'], free: ['may send files again', 'was not on hold'], end: ['has ended and stays so', 'had ended already'] };
+// A change of one place that is there. It never makes a line, so a UUID that is wrong or of the other side is not taken for done. Only a deploy writes a
+// line for a Thing with no place. Each text in the questions is a UUID, a host name of our settings or a word from here.
+const setState = ({ task, state, id }, { where = ['--remote'], kind = 'production', hosted, others, ...side }) => {
+  const at = `${side.host}, which is ${kind}`;
+  const nothing = 'nothing was changed and no board was stopped';
+  if (Object.hasOwn(hosted, id)) throw new Error(`${nothing}, since ${id} is in the list of the repository for ${at}, and a state does nothing for it. End its key as in docs/hosting.md#end-the-key-of-one-thing`);
+  if (Object.hasOwn(others, id)) throw new Error(`${nothing}, since ${id} is in the list of ${OTHER[kind]}, and this command is only for ${at}`);
+  const look = `SELECT gateway.host, things.id, things.stopped FROM gateway LEFT JOIN things ON things.id = '${id}'`;
+  const from = { hold: 'IS NULL', free: "= 'hold'", end: "IS NOT 'ended'" }[task];
+  const { before, line } = change(side, where, `${look}; UPDATE things SET stopped = ${state ? `'${state}'` : 'NULL'} WHERE id = '${id}' AND stopped ${from} AND EXISTS (SELECT 1 FROM gateway WHERE host = '${side.host}'); ${look}`);
+  if (line.id !== id) throw new Error(`${nothing}. There is no such place on this side. The database of ${at}, does not have ${id}. Look at each digit, and at the side`);
+  if (line.stopped !== state) throw new Error(`nothing was changed, since ${id} has ended at ${at}, and that stays so. Only a new key goes on, docs/hosting.md#a-new-key`);
+  say(before.stopped === state ? `Nothing was changed. ${id} ${WORDS[task][1]} at ${at}` : `${id} ${WORDS[task][0]} at ${at}, from the next file on`);
 };
 
-// What setDesk needs of this repository for a change, with the lists of the side.
-export const needsOf = (change, side) => ({ ...(change === TASKS.open && { used: usedThings(side) }), ...(change.id && { hosted: listsOf(side).hosted }) });
+// What setDesk needs of this repository for a change. A fault in the list of the other side does not hold up this one.
+export const needsOf = async (task, kind) => {
+  if (task === TASKS.open) return { used: await readUsed(kind) };
+  if (!task.id) return {};
+  const files = { production: HOSTED_FILE, development: HOSTED_DEV_FILE };
+  let others = {};
+  try { others = readHosted(files[OTHER[kind]]); } catch { /* the tests of each push look at it */ }
+  return { hosted: readHosted(files[kind]), others };
+};
+// After a command for one Thing of production. It is only a warning, since an end has to work at once.
+export const warnOfOldList = (isMain = isOnMain()) => {
+  if (isMain === true) return;
+  complain(`warning, ${isMain === false ? 'this checkout is not main as it is on GitHub' : 'GitHub did not say if this checkout is main'}, so its gateway/hosted.json can be old. A Thing that has a line there on main goes on, whatever this command says. Run git switch main and git pull, and then the same command again`);
+};
+
+// The places that are in use although their entry speaks against it. Only a person ends one of these.
+export const openDoubts = (wrangler, { name, host, kind = 'production' }, where, doubts, what) => {
+  const ids = Object.keys(doubts);
+  const found = [];
+  for (let i = 0; i < ids.length; i += 400) {
+    const answer = wrangler(['execute', name, ...where, '--json', '--command', `SELECT things.id, things.stopped FROM json_each('${JSON.stringify(ids.slice(i, i + 400))}') AS used JOIN things ON things.id = used.value WHERE things.stopped IS NOT 'ended'`], true).at(-1)?.results;
+    if (!Array.isArray(answer)) throw new Error(`the database ${name} gave no right answer. ${what}`);
+    found.push(...answer);
+  }
+  for (const { id } of found.filter(({ stopped }) => stopped === 'hold')) say(`${id} stays on hold at ${host}, since ${doubts[id]}`);
+  const active = found.filter(({ stopped }) => stopped === null);
+  if (active.length === 0) return;
+  const run = (task) => `npm run desk:${task}${SUFFIX[kind]} -- <uuid>`;
+  throw new Error([`${what} No place was ended. These Things have a place in use at ${host}, and their entry speaks against it`,
+    ...active.map(({ id }) => `  ${id}, ${doubts[id]}`),
+    'Do one of these for each of them in gateway/, and then run this again',
+    '  When the entry is wrong, correct it in a pull request, merge it and pull main. That does not help for one that was taken out once',
+    `  When the place has to end for good, ${run('end')}`,
+    `  When you are not sure, or when this deploy has to end another key now, ${run('hold')}. Its board waits and loses nothing, and the deploy goes on. Later ${run('free')}`].join('\n'));
+};
+
 // The desk opens only when what stays ended is in the database, as after a deploy.
-export const setDesk = ({ field, value, ...change }, { used, hosted, ...given }) => {
-  if (change.id) return setState(change, { hosted, ...given });
+export const setDesk = ({ field, value, ...one }, { used, hosted, others, ...given }) => {
+  if (one.id) return setState(one, { hosted, others, ...given });
   const { where = ['--remote'], ...side } = given;
   const { name, host } = side;
-  if (used && isMissing(startWrangler(side), name, where, partsOf(used).map(({ missing }) => missing))) {
-    throw new Error(`the desk stays as it is, since the database ${name} does not have each Thing that stays ended. Deploy the gateway first, and then open it again`);
+  if (used) {
+    const stays = 'The desk stays as it is.';
+    openDoubts(startWrangler(side), side, where, used.doubts, stays);
+    if (isMissing(startWrangler(side), name, where, partsOf(used).map(({ missing }) => missing))) throw new Error(`${stays} The database ${name} does not have each Thing that stays ended. Deploy the gateway first, and then open it again`);
   }
-  const answers = startWrangler(side)(['execute', name, ...where, '--json', '--command', `UPDATE gateway SET ${field} = ${value} WHERE host = '${host}'; SELECT host, is_open, places FROM gateway`], true);
-  const line = answers.at(-1)?.results?.[0];
-  if (line?.host !== host) throw new Error(`the database ${name} belongs to ${line?.host}, and not to ${host}. Nothing was changed`);
+  const { line } = change(side, where, `UPDATE gateway SET ${field} = ${value} WHERE host = '${host}'; SELECT host, is_open, places FROM gateway`);
   if (line[field] !== value) throw new Error('nothing was changed');
   say(`The desk of ${host} is ${line.is_open ? 'open' : 'closed'}, for ${line.places} Things a day`);
 };
@@ -76,7 +137,8 @@ export const setDesk = ({ field, value, ...change }, { used, hosted, ...given })
 export const formsWithUuid = (folder = join(ROOT, '.github/ISSUE_TEMPLATE')) => (existsSync(folder) ? readdirSync(folder) : [])
   .filter((name) => name.startsWith('hosting') && /^\s*id: thing\s*$/m.test(readFileSync(join(folder, name), 'utf8'))).sort();
 
-// The lines of the Things that stay ended, as questions to the database. Each text in them is a UUID or a number. They change only what is not right yet.
+// The lines of the Things that had a key or an entry, as questions to the database. One that had a key ends, and one that had none gets an ended line
+// only when it has no line. Each text in them is a UUID or a number. They change only what is not right yet.
 const partsOf = ({ ended, taken }) => {
   const all = [...ended.map(([id, version]) => [id, version, 1]), ...taken.map((id) => [id, 1, 0])];
   return Array.from({ length: Math.ceil(all.length / 400) }, (_, i) => {
@@ -100,6 +162,7 @@ export const prepareDatabase = ({ where = ['--remote'], used, ...side }) => {
   const answers = wrangler(['execute', name, ...where, '--json', '--command', `INSERT INTO gateway (one, host) VALUES (1, '${host}') ON CONFLICT DO NOTHING; SELECT host FROM gateway`], true);
   const owner = answers.at(-1)?.results?.[0]?.host;
   if (owner !== host) throw new Error(`the database ${name} belongs to ${owner}, and not to ${host}. Nothing is deployed`);
+  openDoubts(wrangler, side, where, used.doubts, 'Nothing is deployed.');
   if (isMissing(wrangler, name, where, linesOf(used))) throw new Error(`the database ${name} did not take the Things that stay ended. Nothing is deployed`);
   say(`The database ${name} is ready for ${host}`);
 };
@@ -107,18 +170,18 @@ export const prepareDatabase = ({ where = ['--remote'], used, ...side }) => {
 // With links resolved, or a start through one would do nothing and still end well.
 if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try {
-    const [task, value, ...more] = process.argv.slice(2);
-    const change = taskOf(task, value);
-    if (more.length > 0 || (task !== undefined && !change)) throw new Error(`usage: node database.mjs, or with ${USAGE}`);
-    const forms = task === 'open' ? formsWithUuid() : [];
+    const [name, value, ...more] = process.argv.slice(2);
+    const task = taskOf(name, value);
+    if (more.length > 0 || (name !== undefined && !task)) throw new Error(`usage: node database.mjs, or with ${USAGE}`);
+    const forms = name === 'open' ? formsWithUuid() : [];
     if (forms.length > 0) throw new Error(`the desk stays as it is, since ${forms.join(' and ')} in .github/ISSUE_TEMPLATE still ask for a UUID in public, see docs/desk.md#owner-setup`);
     const database = readDatabase();
-    const side = { name: database?.database_name, host: readSettings().HOSTNAME, config: join(here, 'wrangler.toml') };
-    if (database && change) setDesk(change, { ...side, ...needsOf(change, 'production') });
-    else if (database) prepareDatabase({ ...side, used: usedThings('production') });
-    else say('wrangler.toml names no database, so hosted.json is the whole list');
+    const side = { name: database?.database_name, host: readSettings().HOSTNAME, config: join(here, 'wrangler.toml'), kind: 'production' };
+    if (!database) say('wrangler.toml names no database, so hosted.json is the whole list');
+    else if (!task) prepareDatabase({ ...side, used: await readUsed('production') });
+    else try { setDesk(task, { ...side, ...await needsOf(task, 'production') }); } finally { if (task.id) warnOfOldList(); }
   } catch (e) {
-    complain(e.message);
+    for (const line of e.message.split('\n')) complain(line);
     process.exitCode = 1;
   }
 }

@@ -13,8 +13,8 @@ import { spawnSync } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { devConfig, usedThings } from '../scripts/lib/hosting.mjs';
-import { USAGE, needsOf, prepareDatabase, setDesk, taskOf } from './database.mjs';
+import { devConfig } from '../scripts/lib/hosting.mjs';
+import { USAGE, needsOf, prepareDatabase, readUsed, setDesk, taskOf } from './database.mjs';
 import { complain } from '../scripts/lib/text.mjs';
 
 const here = fileURLToPath(new URL('.', import.meta.url));
@@ -51,12 +51,12 @@ writeFileSync(config, `${JSON.stringify(settings, null, 2)}\n`);
 // wrangler also reads it from a file .env when it is not set or empty, so it gets the right name.
 const env = { ...process.env, CLOUDFLARE_ENV: '', WRANGLER_CI_OVERRIDE_NAME: settings.name };
 if (task === 'deploy' || change) {
-  const side = { name: settings.d1_databases[0].database_name, host: settings.vars.HOSTNAME, config, env };
+  const side = { name: settings.d1_databases[0].database_name, host: settings.vars.HOSTNAME, config, env, kind: 'development' };
   try {
-    if (change) setDesk(change, { ...side, ...needsOf(change, 'development') });
-    else prepareDatabase({ ...side, used: usedThings('development') });
+    if (change) setDesk(change, { ...side, ...await needsOf(change, 'development') });
+    else prepareDatabase({ ...side, used: await readUsed('development') });
   } catch (e) {
-    complain(e.message);
+    for (const line of e.message.split('\n')) complain(line);
     process.exit(1);
   }
   if (change) process.exit(0);
