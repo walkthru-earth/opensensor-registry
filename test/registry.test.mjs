@@ -1112,13 +1112,13 @@ test('the jobs that can sign in run no package and no check, and the settings th
     ['hosted', 'report'].map((group) => [group, { group, 'cancel-in-progress': false }]));
   assert.equal(jobs.build.permissions['id-token'], undefined);
   assert.equal(jobs.build.environment, undefined);
-  for (const name of ['store', 'deploy', 'report']) assert.doesNotMatch(JSON.stringify(jobs[name]), /npm |npx |build\.mjs|validate\.mjs|store-catalog\.mjs|network-copy\.mjs|scripts\/lib|validator/);
+  for (const name of ['store', 'deploy', 'report']) assert.doesNotMatch(JSON.stringify(jobs[name]), /npm |npx |build\.mjs|validate\.mjs|store-catalog\.mjs|network-copy\.mjs|previews\.mjs|scripts\/lib|validator/);
   // The setup fetches and installs the pinned validator, so only a job that cannot sign in runs it.
   assert.match(JSON.stringify(jobs.build), /npm run setup/);
   assert.deepEqual(Object.keys(jobs), ['build', 'store', 'deploy', 'hosted', 'report']);
   assert.deepEqual(Object.keys(jobs).filter((name) => jobs[name].environment === 'catalog'), ['store']);
   // Each job that can sign in. It installs nothing, checks out only this repository and runs only the named scripts.
-  const scripts = { store: ['scripts/store-upload.mjs', 'scripts/store-upload.mjs'], deploy: [], report: ['scripts/report-hosted.mjs'] };
+  const scripts = { store: Array(3).fill('scripts/store-upload.mjs'), deploy: [], report: ['scripts/report-hosted.mjs'] };
   assert.deepEqual(Object.keys(jobs).filter((name) => jobs[name].permissions['id-token'] || jobs[name].environment), Object.keys(scripts));
   for (const [name, wanted] of Object.entries(scripts)) {
     const { steps } = jobs[name];
@@ -1184,12 +1184,13 @@ test('no backup and no key is in the repository, and git ignores one that is put
 test('the store plan is kept out of the checkout and uploaded from where it was put', () => {
   const { jobs } = YAML.parse(readFileSync(join(ROOT, '.github/workflows/publish.yml'), 'utf8'));
   const downloads = jobs.store.steps.filter((s) => s.uses?.startsWith('actions/download-artifact@'));
-  assert.deepEqual(downloads.map((s) => s.with), ['store-plan', 'network-copy'].map((name) => ({ name, path: `\${{ runner.temp }}/${name}` })), 'nothing is downloaded into the checkout');
+  assert.deepEqual(downloads.map((s) => s.with), ['store-plan', 'network-copy', 'map-previews'].map((name) => ({ name, path: `\${{ runner.temp }}/${name}` })), 'nothing is downloaded into the checkout');
   const { steps } = jobs.store;
   for (const name of ['build', 'deploy']) assert.ok(!jobs[name].steps.some((s) => s.uses?.startsWith('actions/download-artifact@')), name);
   const uploads = steps.filter((s) => s.run?.includes('store-upload.mjs')).map((s) => s.run.trim());
   assert.deepEqual(uploads, ['node scripts/store-upload.mjs "${RUNNER_TEMP}/store-plan" "${STORE_URL}"',
-    'node scripts/store-upload.mjs "${RUNNER_TEMP}/network-copy" "${COPY_URL}" --network-copy']);
+    'node scripts/store-upload.mjs "${RUNNER_TEMP}/network-copy" "${COPY_URL}" --network-copy',
+    'node scripts/store-upload.mjs "${RUNNER_TEMP}/map-previews" "${STORE_URL}" --previews']);
 });
 
 const STORE = 'https://store.example/bucket/net';

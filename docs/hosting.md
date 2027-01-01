@@ -364,7 +364,7 @@ before you go on, and keep the `/` at the end of each address.
    aws s3 rm "$STORE/thing=<uuid>/" --recursive --dryrun
    aws s3 rm "$STORE/_probe/thing=<uuid>/" --recursive --dryrun
    ```
-4. **Delete.** Run both lines again without `--dryrun`. The folder holds the data, the Collection, its guides, and the year and month
+4. **Delete.** Run both lines again without `--dryrun`. The folder holds the data, the Collection, its guides, the map preview, and the year and month
    Catalogs of the Thing. The second folder holds the test uploads.
 5. **The links.** The root `catalog.json` and `README.md` of the store still name the Thing. The daily job keeps a link whose target is gone, so this step is by
    hand. The first command only shows the plan, and the second one writes it.

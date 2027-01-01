@@ -148,7 +148,7 @@ each rule id. This table says what a rule does here.
 
 | Rule | Reason | Effect here |
 | --- | --- | --- |
-| `OST-FIL-001` | No thumbnail in the store. The host draws it, and it is optional | A warning |
+| `OST-FIL-001` | No thumbnail in the store. The host draws it for a Thing in one place, [docs/store-catalogs.md](docs/store-catalogs.md#the-map-preview), and it is optional | A warning |
 | `OST-LNK-001` | A Catalog links a document that is gone or not written yet, and the stale document is the one of the host. Or `collection.json` was gone when the check read it | A warning |
 | `OST-LNK-002` | A month Catalog does not link a File Item yet. The host writes it | A warning |
 | `OST-LNK-004` | The root Catalog does not link the Thing. The host writes it | A warning |

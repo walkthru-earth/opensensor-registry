@@ -105,7 +105,7 @@ export const addressOf = (text, { endpoint, region, upload, development = false,
   };
 };
 
-export const contentTypeOf = (path) => (path.endsWith('.json') ? 'application/json' : 'text/markdown; charset=utf-8');
+export const contentTypeOf = (path) => (path.endsWith('.json') ? 'application/json' : path.endsWith('.png') ? 'image/png' : 'text/markdown; charset=utf-8');
 
 // The address each client really uses. Besides the typed one the SDK takes AWS_ENDPOINT_URL, its form for one service
 // and endpoint_url of the profile or its services section, and it can put the bucket in front of the host. So the SDK
@@ -250,9 +250,10 @@ const prepareOut = (out, address) => {
 };
 
 // Writes a plan into the output folder, the documents and the file that store-upload.mjs reads. Gives what that file names.
-export const savePlan = async (spec, out, address, writes) => {
+// apply is the spec's, which takes only the names of a Catalog and its guides. previews.mjs has its own, for the one name it makes.
+export const savePlan = async (spec, out, address, writes, apply = spec.applyPlan) => {
   prepareOut(out, address);
-  await spec.applyPlan(spec.localStore(out), writes);
+  await apply(spec.localStore(out), writes);
   const documents = writes.map(({ path, body, etag }) => ({
     path, bytes: body.length, sha256: createHash('sha256').update(body).digest('hex'), content_type: contentTypeOf(path), replaces: etag ?? null,
   }));

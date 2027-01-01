@@ -3,7 +3,7 @@
   "commit": "770f0886eb8c72a7b3a3abd609f17c245ea10ec0",
   "validator": {
     "repository": "https://github.com/walkthru-earth/opensensor-validator",
-    "commit": "706bce2cfb8bca3c3453a0a9afa017ea8c02f1e0"
+    "commit": "2e26148bbbacae05e8f9b09a3528b686f57b6039"
   },
   "published": "https://walkthru-earth.github.io/stac-opensensor/v0.2.0/",
   "schemas": {
