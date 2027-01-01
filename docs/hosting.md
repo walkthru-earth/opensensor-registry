@@ -430,7 +430,7 @@ For a Thing of the database, with or without an entry. Run it in `gateway/`, aft
 - *Check.* It says the UUID and `is on hold and waits`, `may send files` or `has ended and stays so`.
 - **Hold when you are not sure.** Nothing is lost, and it takes up to an hour until a board that waited goes on.
 - **An end cannot be taken back.** Only [a new key](#a-new-key) goes on. An end also works for a UUID with no place, and then the desk gives it none.
-- **A state does nothing for a Thing in `hosted.json`**, and the commands refuse one. [End its key](#end-the-key-of-one-thing), which needs a deploy. To make it wait there is only the stop of all hosted uploads, in the same section.
+- **A state does nothing for a Thing in `hosted.json`**, and the commands refuse one. [End its key](#end-the-key-of-one-thing), which needs a deploy. When its line is out of the file and the Worker is not deployed yet, its key still works, whatever a command says. To make it wait there is only the stop of all hosted uploads, in the same section.
 
 ### How a new Thing becomes full
 
