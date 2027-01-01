@@ -520,7 +520,19 @@ A Thing in the database has its yes for [moving](#a-sensor-that-moves) in its li
 - **The first file that waits counts as the use of the key**, by `tried` in the line. So the desk does not give the place to another phone while the first files wait.
 - The checks of these commands are the ones of [hold, free and end](#hold-free-and-end-a-thing), with the same words when there is no such place or when an answer was lost.
 
-**When the phone with the receipt is lost**, the yes needs another proof that the person has the board. Before you run the command
+#### Which Things have a yes
+
+The job `hosted` of the daily workflow names each Thing that moves and has no line in `gateway/hosted.json`. It does not know if that one has a yes, since it never asks the gateway. This shows each Thing that has or had one, in `gateway/`.
+
+```sh
+npx wrangler d1 execute opensensor-gateway --remote --command "SELECT id, datetime(waits, 'unixepoch') AS waits, datetime(moves, 'unixepoch') AS moves FROM things WHERE waits IS NOT NULL"
+```
+
+A Thing that the run names and that is not in this answer should not be there. Put it [on hold](#hold-free-and-end-a-thing) and look at its files. One whose `moves` is empty had a yes that has ended, and its Collection says moving until a fixed file went in.
+
+#### When the phone is lost
+
+The yes then needs another proof that the person has the board, since the receipt is gone. Before you run the command
 
 1. send the person [the notice](#a-sensor-that-moves) and ask if each point is clear,
 2. choose a random word and ask them to type it into the description of the sensor in the app, which needs the PIN of the board,

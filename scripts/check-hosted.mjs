@@ -11,7 +11,7 @@ import { parseArgs } from 'node:util';
 import { checkThing, checkThings } from './lib/collection.mjs';
 import { entriesIn, readStore } from './lib/development.mjs';
 import { entryNames, readEntry } from './lib/entry.mjs';
-import { LIMITS, linesOf, nextOf, resultOf, thingsOf, turnsAfter, turnsOf, waitingOf } from './lib/hosted.mjs';
+import { LIMITS, linesOf, movesOf, nextOf, resultOf, thingsOf, turnsAfter, turnsOf, waitingOf } from './lib/hosted.mjs';
 import { HOSTED_DEV_FILE, HOSTED_FILE, readDevSettings, readHosted, readSettings } from './lib/hosting.mjs';
 import { ROOT, loadSpec } from './lib/spec.mjs';
 import { checkStore, selfTest } from './lib/store.mjs';
@@ -47,7 +47,7 @@ export const checkHosted = async ({ store, bucket, folders, hosted, entries, tur
       budgetMs: limits.budgetMs, lastRead: ({ id }) => place.get(id), side, check: checkFolder,
       look: (url, pins, given) => checkStore(url, pins, { ...given, bucket, mode: 'deep', limits: { totalMs: limits.thingMs, graceMs: limits.graceMs } }), ...options,
     });
-    const results = checked.map((one) => ({ id: one.id, status: one.status, errors: one.errors, warnings: one.warnings ?? [], result: resultOf(one), late: one.status === 'unread' || one.store?.missed === true, isWaiting: one.store?.folder?.isMissing === true, files: one.store?.folder?.files }));
+    const results = checked.map((one) => ({ id: one.id, status: one.status, errors: one.errors, warnings: one.warnings ?? [], result: resultOf(one), late: one.status === 'unread' || one.store?.missed === true, isWaiting: one.store?.folder?.isMissing === true, files: one.store?.folder?.files, moves: one.moves === true }));
     const had = results.filter(({ late }) => !late).map(({ id }) => id);
     return { report: { at, things: results.filter(({ result }) => result).map(({ id, result }) => [id, result]) }, turns: turnsAfter(things, turns, had, at), results, empty, left: things.length - chosen.length };
   } finally {
@@ -76,6 +76,10 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     const { id, result } = one;
     for (const line of linesOf(one)) say(line);
     if (result === 'faults' && process.env.GITHUB_ACTIONS) console.log(`::warning title=Files with a fault::thing=${printable(id)}, see the log of this step. Nothing was stopped, docs/hosting.md`);
+  }
+  for (const id of movesOf(results, list)) {
+    say(`moves thing=${id}, and its yes is in the database of the gateway, which this run does not ask. Look at it there, docs/hosting.md#which-things-have-a-yes`);
+    if (process.env.GITHUB_ACTIONS) console.log(`::notice title=A Thing that moves::thing=${printable(id)}, look if it has a yes, docs/hosting.md#which-things-have-a-yes`);
   }
   for (const id of empty) say(`no files yet thing=${id}`);
   const late = results.filter((one) => one.late).length;

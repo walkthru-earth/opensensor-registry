@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { after, test } from 'node:test';
 import YAML from 'yaml';
 import { checkFolder, checkHosted } from '../scripts/check-hosted.mjs';
-import { LIMITS, nextOf, reportOf, resultOf, sendReport, thingsOf, turnsAfter, turnsOf, waitingOf } from '../scripts/lib/hosted.mjs';
+import { LIMITS, movesOf, nextOf, reportOf, resultOf, sendReport, thingsOf, turnsAfter, turnsOf, waitingOf } from '../scripts/lib/hosted.mjs';
 import { readSettings } from '../scripts/lib/hosting.mjs';
 import { PLACES } from '../scripts/lib/places.mjs';
 import { ROOT, validatorCheckout } from '../scripts/lib/spec.mjs';
@@ -187,6 +187,15 @@ test('the check reports what it found and who had a turn, and one Thing never st
   // With no time at all nobody loses the place.
   const none = await checkHosted({ ...input, turns: { [A]: 5 }, limits: { ...LIMITS, budgetMs: 0 } });
   assert.deepEqual([none.turns, none.report.things, none.results.every(({ late }) => late)], [{ [A]: 5, [B]: at - 1, [C]: at - 1 }, [], true]);
+});
+
+test('a Thing that moves and is not in hosted.json is named, whatever else its check said', async () => {
+  const collections = { [A]: 'moving', [B]: 'fixed', [C]: 'moving', [D]: 'moving' };
+  const fetcher = async (url) => { const id = /thing=([^/]+)/.exec(url)[1]; return id === D ? new Response('', { status: 404 }) : Response.json({ type: 'Collection', 'opensensor:mobility': collections[id] }); };
+  const hosted = { [C]: 1 };
+  const { results } = await checkHosted({ store: STORE, folders: [A, B, C, D].map((id) => `thing=${id}`), hosted, entries: [], now: Date.UTC(2027, 0, 2, 3), options: { waitMs: 1, fetcher, look: async () => ({ status: 'unreachable', errors: [], warnings: [], reported: true }) } });
+  assert.deepEqual([results.filter(({ moves }) => moves).map(({ id }) => id).sort(), movesOf(results, hosted)], [[A, C].sort(), [A]]);
+  assert.deepEqual(movesOf([{ id: A, moves: true, late: true }], {}), []);
 });
 
 test('the log names a Thing that stands at its first allowance and is not good', { timeout: 20_000 }, async () => {

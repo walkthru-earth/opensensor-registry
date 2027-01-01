@@ -1,6 +1,6 @@
 // The network documents, made from checked Things. Nothing here reads the network or the clock.
 import { createHash } from 'node:crypto';
-import { checkedFacts, oneLine, short, withCell } from './facts.mjs';
+import { checkedFacts, oneLine, short, withCell, withoutPlace } from './facts.mjs';
 import { GRACE_DAYS, HISTORY_BYTES, carry, lastCell } from './history.mjs';
 import { partsOf } from './languages.mjs';
 import { shownOf, startOf } from './listed.mjs';
@@ -47,7 +47,7 @@ export const buildIndex = (results, spec, now, history) => ({
     let facts = state.status === 'valid' ? result.facts : undefined;
     if (facts?.grid_code === null) facts = withCell(facts, lastCell(result, history, spec));
     try {
-      if (known) facts = checkedFacts(known, spec);
+      if (known) facts = checkedFacts(result.moves ? withoutPlace(known) : known, spec, { isKnown: true });
     } catch {
       state.stale = false;
       // A valid Thing is linked, and without facts it cannot be. So the last index has nothing to keep.

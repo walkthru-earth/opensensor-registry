@@ -123,6 +123,8 @@ const readThing = async ({ name, id, entry, errors }, spec, options) => {
     result.errors.push(`${entry.collection}, ${e.message}`);
     return result;
   }
+  // Also of a Collection with a fault, so that no place from before it moved is shown for it, see buildIndex.
+  if (collection?.['opensensor:mobility'] === 'moving') result.moves = true;
   const limits = { ...CHECK_LIMITS, ...options?.checkLimits };
   const wrong = shapeError(collection) ?? sizeError(collection, limits);
   if (wrong) return { ...result, errors: [wrong] };

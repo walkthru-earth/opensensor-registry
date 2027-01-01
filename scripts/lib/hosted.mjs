@@ -51,6 +51,9 @@ export const linesOf = ({ id, status, errors, warnings, result, late, isWaiting 
   ...(result ? [] : warnings.map((warning) => `  ${plainLine(warning)}`)),
 ];
 
+// The Things that move and have no line in hosted.json of their side. The yes of such a one is in the database of the gateway, which the run never asks.
+export const movesOf = (results, hosted) => results.filter(({ id, moves, late }) => moves && !late && !Object.hasOwn(hosted, id)).map(({ id }) => id);
+
 // Whether a folder is about as full as the first allowance of a new Thing lets it be, docs/hosting.md#the-four-states. The run does not ask the gateway
 // which Things are new. But a new one never has more files than that, and its last File Item, its Collection and its two guides. sizes has the bytes of
 // each file, and one is counted as the gateway does.
