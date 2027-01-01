@@ -61,6 +61,7 @@ Then open an issue or a pull request, see [Who does what](#who-does-what).
 | `{at}` | The at sign |
 | `{host}` | A host name |
 | `{end}` | The last four characters of a Thing id, as code |
+| `{start}` | The first eight characters of a Thing id |
 
 ## What is checked
 

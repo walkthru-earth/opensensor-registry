@@ -1,0 +1,51 @@
+// The Things in the public list that have no entry, docs/hosting.md#the-public-list. They got their place in the shared store from the desk, and nobody
+// looked at the texts that their owner typed. So nothing of those texts goes into a file of the network, only numbers, dates, cells and ids.
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { pastTime } from './history.mjs';
+import { UUID } from './hosting.mjs';
+import { ROOT } from './spec.mjs';
+
+export const UNLISTED_FILE = join(ROOT, 'gateway/unlisted.json');
+const THING = /^thing=(.{36})$/;
+
+// The Things that a maintainer took out of the list, or that asked for it. One UUID in each line in their order, so a pull request shows what it changes.
+export const unlistedText = (ids) => `${JSON.stringify([...new Set(ids)].sort(), null, 2)}\n`;
+export const readUnlisted = (file = UNLISTED_FILE) => {
+  const text = readFileSync(file, 'utf8');
+  const ids = JSON.parse(text);
+  if (!Array.isArray(ids) || !ids.every((id) => typeof id === 'string' && UUID.test(id)) || unlistedText(ids) !== text) {
+    throw new Error('gateway/unlisted.json is not a list of UUIDs in their order, one in each line');
+  }
+  return ids;
+};
+
+// The entries for the build, one for each folder of the shared store that is a Thing of the desk. A Thing that has or ever had an entry or a line in
+// hosted.json is none. One with an entry is in the list by that, and one whose entry or line went was taken out by a person. used is what usedThings of
+// used.mjs says. Nobody types such an entry, so it has no name of a file.
+export const deskEntries = ({ folders, store, used, unlisted }) => {
+  const others = new Set([...used.ended.map(([id]) => id), ...used.taken, ...unlisted]);
+  return [...new Set(folders.map((name) => THING.exec(name)?.[1]).filter((id) => UUID.test(id ?? '') && !others.has(id)))].sort()
+    .map((id) => ({ name: null, id, entry: { collection: `${store}/thing=${id}/collection.json` }, errors: [] }));
+};
+
+// The same from the last index, for a run in which the store gave no listing. It still leaves out whom a person took out since.
+export const foldersOfIndex = (history, store) => [...history.things.values()]
+  .filter((t) => t.entry === null && t.collection === `${store}/thing=${t.id}/collection.json`).map((t) => `thing=${t.id}`);
+
+// The name in every file of the network, in English as all of them. The page has it in its own language.
+export const startOf = (id) => id.slice(0, 8);
+export const neutralTitle = (id) => `New sensor ${startOf(id)}`;
+
+// A line about a fault can repeat a text of the owner, so only the number of the rule stays.
+const RULE = /^OST-[A-Z]{3}-[0-9]{3}(?= )/;
+const neutralLine = (line) => RULE.exec(line)?.[0] ?? 'see the log of the build';
+
+// What the list shows of such a Thing, or undefined when it is not in it. It comes in with its first check that was good and complete, and leaves when it
+// was wrong for 30 days. Before that it is in no file, so an owner sees no fault of a sensor that is only being set up.
+export const shownOf = (thing) => {
+  if (thing.entry !== null) return thing;
+  if (!(thing.status === 'valid' || thing.stale) || !pastTime(thing.store_checked, '9999-12-31T00:00:00Z')) return undefined;
+  const lines = (texts) => [...new Set(texts.map(neutralLine))];
+  return { ...thing, title: neutralTitle(thing.id), errors: lines(thing.errors), warnings: lines(thing.warnings), store_mark: thing.store_mark && { ...thing.store_mark, errors: lines(thing.store_mark.errors) } };
+};

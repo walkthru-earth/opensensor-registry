@@ -124,6 +124,9 @@ test('a Thing in the index of the site is not saved as a new one, whatever its a
     assert.equal(await validate({ ...fresh, data: {} }), undefined);
     assert.deepEqual(page.fetched, ['../index.json']);
   }
+  // One that is in the list with no entry may get one, docs/hosting.md#the-public-list.
+  const [{ validate }] = open({ answer: listed([{ ...things[0], entry: null }]) }).registerValidator;
+  assert.equal(await validate(fresh), undefined);
 });
 
 test('an index that cannot be read stops no save, and is asked for once', async () => {

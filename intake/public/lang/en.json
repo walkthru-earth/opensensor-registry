@@ -14,6 +14,7 @@
     "index_link": "index of all Things",
     "add_link": "add a Thing",
     "explore_link": "explore the Catalog in the Portolan browser",
+    "new_sensor": "New sensor {start}",
     "head_thing": "Thing",
     "head_status": "Status",
     "head_mobility": "Mobility",

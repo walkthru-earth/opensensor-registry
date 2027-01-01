@@ -92,8 +92,11 @@ test('a token counts once, also for two requests at the same moment', async () =
   const { send, github, source, line, later, now } = await start();
   const token = github.token(source.clock.now);
   const answers = await Promise.all([send([[OTHER, 'faults']], { token }), send([[OTHER, 'good']], { token })]);
-  assert.deepEqual(answers, [TAKEN, OLD]);
-  assert.equal(line().valid, 0);
+  // Either one can come first, and only that one changes the line.
+  const isFirst = answers[0][0] === 200;
+  const valid = isFirst ? 0 : 1;
+  assert.deepEqual(answers, isFirst ? [TAKEN, OLD] : [OLD, TAKEN]);
+  assert.equal(line().valid, valid);
   later(30);
   assert.deepEqual(await send([[OTHER, 'good']], { token, at: now() - 31 }), OLD);
   // A token from before the last one is used up too.
@@ -101,7 +104,7 @@ test('a token counts once, also for two requests at the same moment', async () =
   later(10);
   assert.deepEqual(await send([], { token: late }), TAKEN);
   assert.deepEqual(await send([[OTHER, 'good']], { token: early }), OLD);
-  assert.equal(line().valid, 0);
+  assert.equal(line().valid, valid);
 });
 
 test('a report of an older check never comes after a newer one, and none is from after its token or from days ago', async () => {

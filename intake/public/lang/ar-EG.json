@@ -41,6 +41,10 @@
       "en": "explore the Catalog in the Portolan browser",
       "text": "استكشف الكتالوج في متصفح Portolan"
     },
+    "new_sensor": {
+      "en": "New sensor {start}",
+      "text": "حساس جديد {start}"
+    },
     "head_thing": {
       "en": "Thing",
       "text": "الجهاز"

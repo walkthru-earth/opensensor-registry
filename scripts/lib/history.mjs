@@ -35,7 +35,7 @@ export const loadHistory = async (site, options) => {
 };
 
 // A time of the last index that is not after limit, written again in the short form, or null.
-const pastTime = (time, limit) => (isTime(time) && Date.parse(time) <= Date.parse(limit) ? new Date(time).toISOString() : null);
+export const pastTime = (time, limit) => (isTime(time) && Date.parse(time) <= Date.parse(limit) ? new Date(time).toISOString() : null);
 
 // How and when the Thing was last read, or undefined when the last index does not say it in full. Another address is
 // another document, so its entry does not count.

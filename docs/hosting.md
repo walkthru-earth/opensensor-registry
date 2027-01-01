@@ -16,7 +16,7 @@ place that is **hosted by [Source Cooperative](https://source.coop)**, with no a
 Source Cooperative hosts the files. Walkthru.Earth runs the shared place there and the upload service, gives the keys, sets the rules
 and does removals. So ask Walkthru.Earth for a key or a removal.
 
-A hosted Thing is a normal entry in `things/`, with the same form, the same checks and the same review. The registry stays a list.
+A hosted Thing is a normal entry in `things/`, with the same form, the same checks and the same review. The registry stays a list. One that got its place from [the desk](desk.md) comes into [the list](#the-public-list) without an entry.
 
 ## How it fits together
 
@@ -94,7 +94,7 @@ All files of a sensor have its UUID. So one public place with your name next to 
 | Where | What it shows | To keep your name out |
 | --- | --- | --- |
 | The request | The form shows your GitHub name | Ask by mail, and take a yes back or ask for a removal by mail too |
-| The Collection and its `README.md` on the store, and the pages and Catalogs that are made from them | The site name, the organisation, the description and the link that you type into the app. The app needs an organisation, and it is the name that others have to give when they use the data | Type a name that is not yours, before the first upload. It can be a made up one. For `up.source_url` take `https://registry.opensensor.space/#<uuid>` |
+| The Collection and its `README.md` on the store, and the pages and Catalogs that are made from them | The site name, the organisation, the description and the link that you type into the app. The app needs an organisation, and it is the name that others have to give when they use the data | The pages show a neutral name for a Thing from the desk until [an entry](#the-public-list) is there, and the store has yours from the start. Type a name that is not yours, before the first upload. It can be a made up one. For `up.source_url` take `https://registry.opensensor.space/#<uuid>` |
 | Each data file | The **Deployment ID** and the serial number of a sensor, when you type them into the app. A finished file never changes, so they stay in it | Leave both empty before the first file is made. A change counts for new files only |
 | The entry in the registry | The contact, which is a GitHub name or an email address, and who opened the pull request | Choose **Continue without an account** in [the form](https://registry.opensensor.space/admin/), or ask in the mail that a maintainer adds the entry. Both write `guest: true` and no contact |
 | The list of those who said yes | The UUID and the time | Nothing to do. It has no name |
@@ -346,7 +346,8 @@ You need a login at source.coop with write access to the product, the AWS CLI, a
 before you go on, and keep the `/` at the end of each address.
 
 1. **The entry.** When there is a `things/<uuid>.yaml`, delete it in a pull request and merge it. The Thing leaves the
-   network pages, `index.json` and the Catalog of the registry with that build. **Wait until this run of the daily workflow has ended**, its job `store`
+   network pages, `index.json` and the Catalog of the registry with that build. When there is none, add the UUID to `gateway/unlisted.json` in place of it, merge that and start the daily workflow
+   by hand. Both keep it out of [the list](#the-public-list). **Wait until this run of the daily workflow has ended**, its job `store`
    too, and that no other one runs. `gh run list --workflow daily.yml --limit 5` shows them. A plan from before would write Catalogs of the Thing again.
    Then [deploy the Worker](#its-deploy-and-its-limits) from that `main`, so the Thing [stays ended](#what-stays-ended).
 2. **Sign in.** This gives a session to this terminal only.
@@ -460,6 +461,24 @@ For a Thing of the database, with or without an entry. Run it in `gateway/`, aft
 - **A Thing that is also in the list of the other side** obeys as any other, and a warning says that nothing was done over there. So look at the side when a board goes on.
 - **A state does nothing for a Thing in `hosted.json`**, and the commands of that side refuse one. [End its key](#end-the-key-of-one-thing), which needs a deploy. When its line is out of the file and the Worker is not deployed yet, its key still works, whatever a command says. To make it wait there is only the stop of all hosted uploads, in the same section.
 
+### The public list
+
+A Thing that got its place from [the desk](desk.md) has no entry. The daily build finds it by its folder in the public store and puts it into the network page, `index.json`, the Catalog and its copy by itself.
+
+- **It comes in with its first check that is good and complete.** That is the check of an entry, so it needs its Collection. Before that it is in no file, also with a fault. Later it has the same [30 days](output.md#the-30-days) as the others, and then it leaves and comes back when it is good again.
+- **Its name is neutral**, `New sensor` and the first eight characters of its UUID. Nothing that its owner typed is in a file of the network. Of an error or a warning only the number of the rule is there, and the log of the build has the rest. `entry` is `null` in `index.json`.
+- **This hides nothing.** The Collection, its guides and the Catalogs in the store have the name and the organisation from the start, and the list links to the Collection.
+- **A Thing that moves is not in it**, since the desk is for one that stays in one place.
+- **These are never added**, a Thing that has or ever had an entry or a line in `gateway/hosted.json`. One with an entry is in the list by that. One whose entry was taken out stays out.
+- They are checked after all entries, with the time that is left. Without time each one stays as the last index has it. When the store gives no listing, the Things of the last index are looked at. No fault of this stops the build.
+
+| A maintainer wants to | How |
+| --- | --- |
+| Show its own name | Look at the title and the organisation in its Collection. Then add the entry `things/<uuid>.yaml` with the address of the Collection and `guest: true` in a pull request. Only a maintainer does this, since nothing here proves whose sensor it is. The name is there when the build after the merge is done |
+| Take it out of the list | Add the UUID to `gateway/unlisted.json` in a pull request, one in each line and in their order. It leaves with the next run of the daily workflow, and **Run workflow** starts one at once. The upload and the files go on. To end those see [Hold, free and end a Thing](#hold-free-and-end-a-thing) |
+
+Write no name and no reason into that file, the commit or the pull request, since the past of this repository is public.
+
 ### The daily report
 
 Each day the jobs `hosted` and `report` of the daily workflow look at the files of the Things in the shared store, also of those with no entry, and tell the gateway what they found. They are apart from the jobs for the page and the Catalogs, and none of those waits for them, also not in the next run.
@@ -497,7 +516,7 @@ By [the daily report](#the-daily-report), also for a Thing with no Collection, s
 
 - **It never needs a Collection.** The daily check looks at the data files and their File Items in the folder of the Thing. With at least one good one of each, no fault and no file that was missed the Thing is full. It looks at the newest 200 files, and older ones are no gap.
 - **A Collection that is missing is not there yet, and no fault.** It is no reason to wait, and it does not count for a hold after days with faults. When it is there, it must be valid.
-- **Full is not the same as listed.** The pages and the Catalog need the title and the place, which only the Collection has. So a Thing can be full today and come into the list some days later, when its card is empty.
+- **Full is not the same as [listed](#the-public-list).** The pages and the Catalog need the place and the time, which only the Collection has. So a Thing can be full today and come into the list some days later, when its card is empty.
 - What a good file is belongs to opensensor-validator and not here, since this repository has no second version of a check.
 
 ### A Thing that waits at its first allowance
