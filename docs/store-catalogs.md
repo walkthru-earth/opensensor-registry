@@ -8,7 +8,7 @@ regularly.
 
 `scripts/store-catalog.mjs` does it. It runs the catalog host job of
 stac-opensensor at the commit in [spec.json](../spec.json) [1]. It was moved here
-from `tools/upload_catalog.mjs` of opensensor-space-firmware [2] and adds six
+from `tools/upload_catalog.mjs` of opensensor-space-firmware [2] and adds seven
 things to that job.
 
 1. A File Item is linked only when its Parquet file is there too.
@@ -17,6 +17,8 @@ things to that job.
 4. An upload carries `Cache-Control: no-cache`.
 5. One Thing cannot stop the plan for the others, see [below](#one-thing-and-the-others).
 6. With `--minutes` one Thing has a limit on its files and bytes.
+7. In the root of the shared store a Thing with no entry has a neutral name, see
+   [below](#the-names-in-the-root).
 
 ## Who runs it
 
@@ -131,6 +133,16 @@ npm run store-catalog -- https://data.source.coop/walkthru-earth/opensensor-spac
 
 A link that is published stays in each case. The log names the Thing and the reason. The plan of the others is written and uploaded, and
 then the job `store` fails, so that somebody looks. A Thing with a problem is looked at again in each run.
+
+## The names in the root
+
+In the shared store that the daily workflow serves the root `catalog.json` and `README.md` show a Thing by a neutral name, `New sensor` and the first
+eight characters of its UUID, until a maintainer has merged its entry. It is the name in [the public list](hosting.md#the-public-list).
+From the next run after the merge its own title is there. When the entry is taken out again, the neutral name is back.
+
+- An entry counts when it is in `things/` of the checkout, can be read and has the address of the Thing in a folder of production in [places.json](../places.json). So pull `main` before `--upload` by hand.
+- It is so with and without `--minutes`. The stores of other owners, a local folder and [development](environments.md) show each title as it is.
+- Only these two files have it. The Collection, its guides and the Catalogs of the years and months in the folder of the Thing have its own title.
 
 ## The map preview
 

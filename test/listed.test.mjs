@@ -8,7 +8,7 @@ import { after, describe, test } from 'node:test';
 import YAML from 'yaml';
 import { build, deskThings } from '../scripts/build.mjs';
 import { readHosted } from '../scripts/lib/hosting.mjs';
-import { UNLISTED_FILE, deskEntries, foldersOfIndex, isListing, neutralTitle, readUnlisted, shownOf, unlistedText } from '../scripts/lib/listed.mjs';
+import { UNLISTED_FILE, deskEntries, foldersOfIndex, isDeleted, isListing, neutralTitle, readUnlisted, shownOf, unlistedText } from '../scripts/lib/listed.mjs';
 import { ROOT, loadSpec } from '../scripts/lib/spec.mjs';
 import { copyOf, guidesOf } from '../scripts/network-copy.mjs';
 import { checkOnce } from './quick.mjs';
@@ -36,6 +36,10 @@ const typed = (id = ID) => {
 const day = (n) => new Date(Date.UTC(2026, 11, 1) + n * 86_400_000).toISOString();
 const good = { status: 'valid', errors: [], warnings: [], complete: true };
 const none = { ended: [], taken: [] };
+// What the store says about one folder. By default the data is there.
+const DATA = { hasData: true };
+const NOTHING = { hasData: false, files: 0, isListed: false, isThere: false };
+const leftAs = (answer) => async () => async (folder) => (typeof answer === 'function' ? answer(folder) : answer);
 const folders = (...ids) => async () => ids.map((id) => `thing=${id}`);
 
 // One run of the build a day, with the index of the day before. pages has the documents of the stores.
@@ -46,13 +50,13 @@ const network = (name, { things = {}, form } = {}) => {
   let last;
   return {
     at, out,
-    run: async (n, { pages = {}, store = good, listing = folders(ID), used = () => none, unlisted = () => [], hosted = {}, place = () => STORE, budgetMs, desk } = {}) => {
+    run: async (n, { pages = {}, store = good, listing = folders(ID), left = leftAs(DATA), used = () => none, unlisted = () => [], hosted = {}, place = () => STORE, budgetMs, desk } = {}) => {
       const answers = { ...Object.fromEntries(Object.entries(pages).map(([url, doc]) => [url, JSON.stringify(doc)])), ...(last ? { [`${SITE}/index.json`]: last } : {}) };
       const asked = [];
       const fetcher = async (url) => { asked.push(url); return url in answers ? new Response(answers[url]) : new Response('', { status: 404 }); };
       const index = await build({
         things: at, out, admin: join(scratch, 'none'), now: day(n), site: SITE, form,
-        desk: desk ?? ((history, own) => deskThings(history, own, { place, listing, used, unlisted, lists: () => ({ hosted, moving: {} }), ms: 50 })),
+        desk: desk ?? ((history, own) => deskThings(history, own, { place, listing, left, used, unlisted, lists: () => ({ hosted, moving: {} }), ms: 50 })),
         options: { fetcher, waitMs: 0, store: async (url, _, { mode }) => (typeof store === 'function' ? store(url, mode) : store), checkCollection: checkOnce, budgetMs },
       });
       last = readFileSync(join(out, 'index.json'), 'utf8');
@@ -130,7 +134,7 @@ describe('the public list', { concurrency: 3 }, () => {
     const pages = { [urlOf(ID)]: typed() };
     for (const [what, given] of [
       ['unlisted', { pages, unlisted: () => [ID] }], ['its entry went', { pages, used: () => ({ ended: [], taken: [ID] }) }], ['in hosted.json', { pages, used: () => ({ ended: [[ID, 1]], taken: [] }) }],
-      ['its folder went', { pages, listing: folders(MOVING), hosted: { [MOVING]: 1 } }], ['not known whom', { pages, unlisted: () => { throw new Error('x'); } }], ['no past', { pages, used: () => { throw new Error('no full history'); } }],
+      ['its folder went', { pages, listing: folders(MOVING), hosted: { [MOVING]: 1 }, left: leftAs(NOTHING) }], ['not known whom', { pages, unlisted: () => { throw new Error('x'); } }], ['no past', { pages, used: () => { throw new Error('no full history'); } }],
     ]) {
       const net = network(`out-${what.replaceAll(' ', '-')}`);
       assert.equal((await net.run(0, { pages })).index.things.length, 1);
@@ -155,6 +159,105 @@ describe('the public list', { concurrency: 3 }, () => {
       const { index } = await network(`beside-${n}`, { things: { [ID]: entry } }).run(0, { pages, ...given });
       assert.deepEqual(index.things, alone.index.things, String(n));
     }
+  });
+
+  test('one that gets no new file stays for as long as its data is there, and it leaves with the run after its data was deleted', async () => {
+    const net = network('ended');
+    const pages = { [urlOf(ID)]: typed() };
+    // An end of the upload changes nothing in the store. So the same files are there each day, long after the 30 days.
+    for (const n of [0, 1, 31, 32, 400]) assert.deepEqual([(await net.run(n, { pages })).thing?.status, n], ['valid', n]);
+    const others = { listing: folders(MOVING), hosted: { [MOVING]: 1 } };
+    for (const n of [401, 402]) {
+      const { index, texts } = await net.run(n, { ...others, left: leftAs(NOTHING) });
+      assert.deepEqual(index.things, [], String(n));
+      assert.ok(!texts.includes(ID), String(n));
+    }
+    // It comes back with its data.
+    assert.equal((await net.run(403, { pages })).thing.title, 'New sensor 3f2b9c1e');
+  });
+
+  test('one whose data files are gone leaves also when something else is still in its folder', async () => {
+    const pages = { [urlOf(ID)]: typed() };
+    for (const [what, given] of [
+      ['a picture and Catalogs of the host', { left: leftAs({ ...NOTHING, files: 4 }) }],
+      ['its Collection', { pages, left: leftAs({ hasData: false, files: 3, isListed: true, isThere: true }) }],
+    ]) {
+      const net = network(`rest-${what.length}`);
+      await net.run(0, { pages });
+      assert.deepEqual((await net.run(1, given)).index.things, [], what);
+    }
+  });
+
+  test('a listing or an answer that fails, comes late or lacks a part takes no Thing off', async () => {
+    const pages = { [urlOf(ID)]: typed() };
+    const others = { listing: folders(MOVING), hosted: { [MOVING]: 1 } };
+    const fails = async () => { throw new Error('HTTP 503'); };
+    const late = () => new Promise(() => {});
+    const cases = [
+      ['the listing lacks it and its data is there', { ...others, left: leftAs(DATA) }],
+      ['its folder gives no answer', { ...others, left: leftAs(fails) }], ['its folder answers late', { ...others, left: leftAs(late) }],
+      ['the store cannot be opened', { ...others, left: fails }], ['the store opens late', { ...others, left: late }],
+      ['the Collection is there and not listed', { ...others, left: leftAs({ ...NOTHING, isThere: true }) }],
+      ['the Collection is listed and not there', { ...others, left: leftAs({ ...NOTHING, files: 1, isListed: true }) }],
+      ['only one listing has the folder', { left: leftAs(NOTHING) }], ['only the other one has it', { ...others, left: leftAs({ ...NOTHING, files: 2 }) }],
+      // Without a usable listing of the store no folder is asked for.
+      ['no listing', { listing: fails, left: leftAs(NOTHING) }], ['a late listing', { listing: late, left: leftAs(NOTHING) }], ['an empty one', { listing: folders(), left: leftAs(NOTHING) }],
+      ['one with none of our own', { listing: folders('00000000-0000-4000-8000-000000000001'), hosted: { [MOVING]: 1 }, left: leftAs(NOTHING) }],
+    ];
+    // Asked of the part that decides, since a whole build for each takes long.
+    const history = { things: new Map([[ID, { id: ID, entry: null, collection: urlOf(ID) }]]) };
+    for (const [what, given] of cases) {
+      const { entries, gone } = await deskThings(history, [], { place: () => STORE, used: () => none, unlisted: () => [], lists: () => ({ hosted: given.hosted ?? {}, moving: {} }), ms: 30, listing: folders(ID), ...given });
+      assert.ok(entries.some(({ id }) => id === ID), what);
+      assert.equal(gone.size, 0, what);
+    }
+    // And two of them in the build, where its Collection gives no answer either. It is linked with what was known and its 30 days begin.
+    for (const n of [1, 9]) {
+      const net = network(`kept-${n}`);
+      await net.run(0, { pages });
+      assert.equal((await net.run(1, { pages, ...cases[n][1] })).thing.status, 'valid', cases[n][0]);
+      const { thing } = await net.run(2, cases[n][1]);
+      assert.deepEqual([thing?.title, thing?.status, thing?.stale], ['New sensor 3f2b9c1e', 'unreachable', true], cases[n][0]);
+    }
+  });
+
+  test('a Thing with an entry leaves too when its data and its Collection are gone, and comes back with them', async () => {
+    const pages = { [urlOf(ID)]: example(ID), [urlOf(MOVING)]: typed(MOVING) };
+    const used = () => ({ ended: [], taken: [ID, MOVING] });
+    const net = network('entry-gone', { things: Object.fromEntries([ID, MOVING].map((id) => [id, `collection: ${urlOf(id)}\ncontact: octocat\n`])) });
+    const both = { pages, used, listing: folders(ID, MOVING) };
+    const first = await net.run(0, both);
+    assert.deepEqual(first.index.things.map((t) => t.title).sort(), [`${BAD} title`, example(ID).title].sort());
+    const gone = { used, pages: { [urlOf(MOVING)]: typed(MOVING) }, listing: folders(MOVING), left: leftAs((folder) => (folder === `thing=${ID}` ? NOTHING : DATA)) };
+    for (const n of [1, 2]) {
+      const { index, texts } = await net.run(n, gone);
+      assert.deepEqual(index.things.map((t) => t.id), [MOVING], String(n));
+      assert.ok(!texts.includes(ID), String(n));
+    }
+    // With its Collection there it stays, since an entry can come before the first data.
+    const empty = await net.run(3, { ...both, left: leftAs({ hasData: false, files: 1, isListed: true, isThere: true }) });
+    assert.equal(empty.index.things.length, 2);
+    // No answer keeps it, with what went wrong.
+    const silent = await net.run(4, { ...gone, left: leftAs(async () => { throw new Error('HTTP 503'); }) });
+    assert.deepEqual([silent.thing.entry, silent.thing.status, silent.thing.stale], [`things/${ID}.yaml`, 'unreachable', true]);
+    // The store of another owner is not asked.
+    const other = 'https://store.example/net';
+    const away = network('entry-away', { things: { [ID]: `collection: ${urlOf(ID, other)}\ncontact: octocat\n` } });
+    const asked = [];
+    const { thing } = await away.run(0, { pages: { [urlOf(ID, other)]: example(ID) }, listing: folders(MOVING), left: leftAs((folder) => { asked.push(folder); return NOTHING; }) });
+    assert.deepEqual([thing.status, asked], ['valid', []]);
+  });
+
+  test('only a full and equal answer says that the data of a Thing was deleted', () => {
+    const answers = [true, false];
+    const isGone = [];
+    for (const hasData of [...answers, undefined]) for (const files of [0, 2]) for (const isListed of answers) for (const isThere of answers) for (const isFolder of answers) for (const hasEntry of answers) {
+      // An empty folder lists no Collection.
+      if (files === 0 && isListed) continue;
+      if (isDeleted({ hasData, files, isListed, isThere }, { isFolder, hasEntry })) isGone.push([files, isListed, isThere, isFolder, hasEntry].map(Number).join(' '));
+    }
+    // files, isListed, isThere, isFolder, hasEntry
+    assert.deepEqual(isGone, ['0 0 0 0 1', '0 0 0 0 0', '2 1 1 1 0', '2 0 0 1 1', '2 0 0 1 0']);
   });
 
   test('without a listing the Things of the last index are looked at, and a person still takes one out', async () => {

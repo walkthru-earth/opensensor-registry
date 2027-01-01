@@ -94,7 +94,7 @@ All files of a sensor have its UUID. So one public place with your name next to 
 | Where | What it shows | To keep your name out |
 | --- | --- | --- |
 | The request | The form shows your GitHub name | Ask by mail, and take a yes back or ask for a removal by mail too |
-| The Collection and its `README.md` on the store, and the pages and Catalogs that are made from them | The site name, the organisation, the description and the link that you type into the app. The app needs an organisation, and it is the name that others have to give when they use the data | The pages show a neutral name for a Thing from the desk until [an entry](#the-public-list) is there, and the store has yours from the start. Type a name that is not yours, before the first upload. It can be a made up one. For `up.source_url` take `https://registry.opensensor.space/#<uuid>` |
+| The Collection and its `README.md` on the store, and the pages and Catalogs that are made from them | The site name, the organisation, the description and the link that you type into the app. The app needs an organisation, and it is the name that others have to give when they use the data | The pages and [the root Catalog of the store](store-catalogs.md#the-names-in-the-root) show a neutral name until [an entry](#the-public-list) is there. The Collection and the Catalogs in the folder of the Thing have yours from the start. Type a name that is not yours, before the first upload. It can be a made up one. For `up.source_url` take `https://registry.opensensor.space/#<uuid>` |
 | Each data file | The **Deployment ID** and the serial number of a sensor, when you type them into the app. A finished file never changes, so they stay in it | Leave both empty before the first file is made. A change counts for new files only |
 | The entry in the registry | The contact, which is a GitHub name or an email address, and who opened the pull request | Choose **Continue without an account** in [the form](https://registry.opensensor.space/admin/), or ask in the mail that a maintainer adds the entry. Both write `guest: true` and no contact |
 | The list of those who said yes | The UUID and the time | Nothing to do. It has no name |
@@ -346,8 +346,8 @@ You need a login at source.coop with write access to the product, the AWS CLI, a
 before you go on, and keep the `/` at the end of each address.
 
 1. **The entry.** When there is a `things/<uuid>.yaml`, delete it in a pull request and merge it. The Thing leaves the
-   network pages, `index.json` and the Catalog of the registry with that build. When there is none, add the UUID to `gateway/unlisted.json` in place of it, merge that and start the daily workflow
-   by hand. Both keep it out of [the list](#the-public-list). **Wait until this run of the daily workflow has ended**, its job `store`
+   network pages, `index.json` and the Catalog of the registry with that build. When there is none, it leaves [the list](#the-public-list) by itself with the first run after step 4. To take it off before that, add the UUID to `gateway/unlisted.json`, merge that and start the daily workflow
+   by hand. **Wait until the run of the daily workflow that this started has ended**, its job `store`
    too, and that no other one runs. `gh run list --workflow daily.yml --limit 5` shows them. A plan from before would write Catalogs of the Thing again.
    Then [deploy the Worker](#its-deploy-and-its-limits) from that `main`, so the Thing [stays ended](#what-stays-ended).
 2. **Sign in.** This gives a session to this terminal only.
@@ -373,7 +373,7 @@ before you go on, and keep the `/` at the end of each address.
    npm run store-catalog -- https://data.source.coop/walkthru-earth/opensensor-space/dev --drop <uuid>
    npm run store-catalog -- https://data.source.coop/walkthru-earth/opensensor-space/dev --drop <uuid> --upload
    ```
-6. **Check.** Both `aws s3 ls "$STORE/thing=<uuid>/"` and the same for `_probe` show nothing. The addresses of `collection.json` and of one data file
+6. **Check.** Start the daily workflow by hand after step 5 and wait until it has ended, its job `store` too. It writes the three files at the root of the product again. Then both `aws s3 ls "$STORE/thing=<uuid>/"` and the same for `_probe` show nothing. The addresses of `collection.json` and of one data file
    answer 404. The root `catalog.json` does not have the UUID. The three files at the root of the product above it,
    `catalog.json`, `README.md` and `AGENTS.md`, do not have it either. When this was the last Thing they still do, see [network-copy.md](network-copy.md#when-it-is-written).
    **When only the files of one place go and not the whole folder**, delete `thumbnail.png` of the Thing too. The `bbox` of its Collection still has the old place, so no new picture is drawn and the old one would stay.
@@ -456,7 +456,7 @@ For a Thing of the database, with or without an entry. Run it in `gateway/`, aft
 - **When it is not known if the change was made**, the answer of the database got lost. Run the same command again, that is safe. It says `already` when the first one had worked.
 - **A warning about the checkout** means that `hosted.json` here can be older than the one on `main`. The command still did what it says. Pull `main` and run it again, since a Thing with a line in the file there goes on.
 - **Hold when you are not sure.** Nothing is lost, and it takes up to an hour until a board that waited goes on.
-- **Hold and end stop the upload and nothing else.** The files stay, and the Thing stays in the [public list](#the-public-list) for as long as its files are good, since the list never asks the gateway. Both commands for production say so. When it has to leave the list too, add it to `gateway/unlisted.json` as [the table there](#the-public-list) says. For a Thing with an entry delete the entry in a pull request.
+- **Hold and end stop the upload and nothing else.** The files stay, and the Thing stays in the [public list](#the-public-list) for as long as its data is there and passes the check, since the list never asks the gateway. Both commands for production say so. It leaves by itself [when its data is deleted](#when-the-data-is-deleted). When it has to leave the list and its data stays, add it to `gateway/unlisted.json` as [the table there](#the-public-list) says. For a Thing with an entry delete the entry in a pull request.
 - **Full changes nothing else.** A hold stays, and a warning says so. Nothing makes a full Thing new again.
 - **An end cannot be taken back.** Only [a new key](#a-new-key) goes on.
 - **A Thing that is also in the list of the other side** obeys as any other, and a warning says that nothing was done over there. So look at the side when a board goes on.
@@ -468,11 +468,11 @@ A Thing that got its place from [the desk](desk.md) has no entry. The daily buil
 
 - **It comes in with its first check that is good and complete.** That is the check of an entry, so it needs its Collection, and it also reads the rows of each file, as [the daily report](#the-daily-report) does. Before that it is in no file, also with a fault. Later it has the same [30 days](output.md#the-30-days) as the others, and then it leaves and comes back when it is good again.
 - **Its name is neutral**, `New sensor` and the first eight characters of its UUID. Nothing that its owner typed is in a file of the network. Of an error or a warning only the number of the rule is there, or `OST-...` when it has none. The log of the build is public and has no more, and it does not name a Thing that is not in the list yet. [This command](#what-is-wrong-with-a-thing-in-the-list) shows the rest. `entry` is `null` in `index.json`.
-- **This hides nothing.** The Collection, its guides and the Catalogs in the store have the name and the organisation from the start, and the list links to the Collection.
+- **This hides nothing.** The Collection, its guides and the Catalogs in the folder of the Thing have the name from the start, and the list links to the Collection. [The root Catalog of the store](store-catalogs.md#the-names-in-the-root) has the same neutral name as the list.
 - **A Thing that moves is not in it**, since the desk is for one that stays in one place.
 - **These are never added**, a Thing that has or ever had an entry or a line in `gateway/hosted.json`. One with an entry is in the list by that. One whose entry was taken out stays out.
 - They are checked after all entries, with the time that is left, and those in the list come before those that are not in it yet. Without time each one stays as the last index has it. No fault of this stops the build.
-- When the store gives no listing, the Things of the last index are looked at. This is also so for a listing with none of our own Things in it, which are those in `gateway/hosted.json` and those with an entry in the shared store, and for one with no Thing at all while the last index has some of these.
+- When the store gives no usable listing, the Things of the last index are looked at and [none is taken off](#when-the-data-is-deleted). This is also so for a listing with none of our own Things in it, which are those in `gateway/hosted.json` and those with an entry in the shared store, and for one with no Thing at all while the last index has some of these.
 
 | A maintainer wants to | How |
 | --- | --- |
@@ -480,6 +480,24 @@ A Thing that got its place from [the desk](desk.md) has no entry. The daily buil
 | Take it out of the list | Add the UUID to `gateway/unlisted.json` in a pull request, one in each line and in their order. It leaves with the next run of the daily workflow, and **Run workflow** starts one at once. The upload and the files go on. To end those see [Hold, free and end a Thing](#hold-free-and-end-a-thing) |
 
 Write no name and no reason into `gateway/unlisted.json`, the commit or the pull request, since the past of this repository is public.
+
+#### When the data is deleted
+
+A Thing of the shared store stays in the list for as long as its data is there and passes the check. An end of its upload changes nothing, and no new file is needed. **When its data is deleted it leaves with the next run, and nobody has to take it out.**
+
+The run asks the store about the folder of each Thing in the list. It takes one off only when all of this is so.
+
+- The listing of the whole store came in time and has one of our own Things.
+- The listing of the folder came too, the store says that it is whole, and no Parquet file is in it.
+- Both listings agree on whether the folder is there.
+- That listing and a direct read agree on whether `collection.json` is there. Only a 404 says that it is not.
+
+Every other answer keeps the Thing in the list, such as an error, a late answer or one that lacks a part. The log says how many Things got an error or no answer in time. A Thing whose Collection cannot be read at the same time has its [30 days](output.md#the-30-days) from then on, as each Thing that fails.
+
+- **A file of the host does not count**, such as the map preview or a Catalog of a year.
+- **For a Thing with an entry `collection.json` has to be gone too**, since it can have an entry before its first data. It is then in no file of the network, also not with an error. The log of the build names its file in `things/`, which a maintainer can take out in a pull request. This is for an entry with this store only.
+- **The link in the root `catalog.json` of the store stays** until step 5 of [the removal](#take-the-files-of-one-thing-down).
+- When the data comes back, the Thing does too.
 
 #### What is wrong with a Thing in the list
 

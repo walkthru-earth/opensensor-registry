@@ -63,6 +63,9 @@ export const targetError = ({ bucket, prefix }, { development = false, copy = fa
   return `${why}. ${inside[0] === tests.product ? 'For a test add --development' : `Give ${right.join(' or ')}`}`;
 };
 
+// Whether an address is a folder of production, for one that addressOf took.
+export const isProduction = (address, places = PLACES) => inAccount(`${address.bucket}/${address.prefix}`, places.account) !== undefined && !targetError(address, {}, places);
+
 export const storesOf = (side, places = PLACES) => places[side].folders.map((folder) => `https://data.${SERVICE}/${places.account}/${places[side].product}/${folder}`);
 
 // Why an entry may not be in the public list, or undefined. The run of development asks the same for its own side. An address that
