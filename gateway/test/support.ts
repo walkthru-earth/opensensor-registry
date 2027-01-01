@@ -137,7 +137,7 @@ export const startSource = async () => {
   await new Promise<void>((ready) => { server.listen(0, '127.0.0.1', ready); });
   const { port } = server.address() as { port: number };
   const env: Env = {
-    HOSTNAME: HOST, UPSTREAM: `http://127.0.0.1:${port}`, BUCKET: 'walkthru-earth', PREFIX: 'opensensor-space/dev', REGION: 'us-west-2', SETTINGS_CHECK: '',
+    HOSTNAME: HOST, UPSTREAM: `http://127.0.0.1:${port}`, BUCKET: 'walkthru-earth', PREFIX: 'opensensor-space/dev', REGION: 'us-west-2', SETTINGS_CHECK: '', NEW_FILES: '2000', NEW_MIB: '64', DAY_MIB: '512',
     ROLE_ARN: 'arn:aws:iam::walkthru-earth--gateway:role/FullAccess', MASTER_SECRET: MASTER, SOURCE_KEY,
     LIMITER: { limit: async ({ key }) => { limit.keys.push(key); return { success: limit.success }; } },
   };
@@ -147,7 +147,7 @@ export const startSource = async () => {
   // What the Worker hands to fetch, since Node.js adds a cache-control of its own to a request with If-None-Match.
   const handed: Request[] = [];
   const fetcher: typeof fetch = (url, init) => { handed.push(new Request(url as string, init)); return fetch(url, init); };
-  const outside: Outside = { fetcher, clock: () => clock.now, memory: {}, hosted: { [THING]: VERSION }, moving: {} };
+  const outside: Outside = { fetcher, clock: () => clock.now, memory: {}, hosted: { [THING]: VERSION }, moving: {}, random: () => 0.5 };
   const send = async (name: string, change?: Change) => handle(await boardPut(name, change), env, outside);
   const uploads = () => got.filter(({ path }) => path !== '/.sts');
   const close = () => new Promise<void>((done) => { server.close(() => done()); server.closeAllConnections(); });

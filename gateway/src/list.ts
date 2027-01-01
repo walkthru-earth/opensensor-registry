@@ -1,29 +1,64 @@
-// The list of hosted Things in the database, docs/hosting.md#the-list-in-the-database. Only a Thing that is not in hosted.json is looked
-// up here, so a board with a line there never waits for the database.
+// The list of hosted Things in the database, docs/hosting.md#the-list-in-the-database, with what each one may do. Only a Thing that is not
+// in hosted.json is looked up here, so a board with a line there never waits for the database and has none of these limits.
 import { UUID, versionOf } from './keys.ts';
 
 // The part of D1 that is used.
 export type Database = { prepare(query: string): { bind(...values: unknown[]): { first(): Promise<Record<string, unknown> | null> } } };
+// How much a Thing may send, as texts of wrangler.toml.
+export type Allowance = { NEW_FILES?: string; NEW_MIB?: string; DAY_MIB?: string };
+export type State = 'new' | 'full' | 'hold' | 'ended';
+export type Place = { version: number; state: State; day: number; dayBytes: number };
 
-// A board waits 30 seconds for an answer, and source.ts takes up to 25 of them.
-export const LOOK_UP_MS = 2000;
+// A board waits 30 seconds for an answer. There are at most two questions for a file, and source.ts takes up to 25 seconds.
+export const ANSWER_MS = 2000;
+// One file in so many is written down, for so many. A count for each one would use up the writes of a day.
+export const COUNTED = 32;
+const DAY_MS = 24 * 60 * 60_000;
+const MIB = 1024 * 1024;
+// A smaller file counts as one of this size, so that many tiny ones are not free.
+export const LEAST = 4096;
+
 // The line of the gateway comes back also when there is none of the Thing, so a database that is not ready is no empty list.
-const LOOK_UP = 'SELECT gateway.host, things.version FROM gateway LEFT JOIN things ON things.id = ?1';
+const LOOK_UP = `SELECT gateway.host, things.version, things.stopped, things.valid, things.day, things.day_bytes
+  FROM gateway LEFT JOIN things ON things.id = ?1`;
+// The count and the limit are one question, so many files at once cannot pass it together. A Thing that is no longer new has no line here.
+const COUNT_NEW = `UPDATE things SET files = files + ?3, bytes = bytes + ?4
+  WHERE id = ?1 AND version = ?2 AND valid = 0 AND stopped IS NULL AND files + ?3 <= ?5 AND bytes + ?4 <= ?6 RETURNING files`;
+const COUNT_DAY = 'UPDATE things SET day_bytes = CASE day WHEN ?2 THEN day_bytes ELSE 0 END + ?3, day = ?2 WHERE id = ?1 RETURNING day';
 
-const inTime = <T>(work: Promise<T>) => {
+const ask = async (database: Database, query: string, ...values: unknown[]) => {
+  const answer = database.prepare(query).bind(...values).first();
   let timer: ReturnType<typeof setTimeout>;
-  const late = new Promise<never>((_, fail) => { timer = setTimeout(() => fail(new Error('the database is too slow')), LOOK_UP_MS); });
-  return Promise.race([work, late]).finally(() => clearTimeout(timer));
+  const late = new Promise<never>((_, fail) => { timer = setTimeout(() => fail(new Error('the database is too slow')), ANSWER_MS); });
+  return Promise.race([answer, late]).finally(() => clearTimeout(timer));
 };
 
-// The version of the key, or undefined for a Thing that has no place. It throws when the database does not say, which is never the fault of
-// the board.
-export const placeOf = async (database: Database | undefined, host: string, thing: string) => {
+// The place of a Thing, or undefined when it has none. It throws when the database does not say, which is never the fault of the board.
+export const placeOf = async (database: Database | undefined, host: string, thing: string): Promise<Place | undefined> => {
   if (!database || !UUID.test(thing)) return undefined;
-  const line = await inTime(database.prepare(LOOK_UP).bind(thing).first());
+  const line = await ask(database, LOOK_UP, thing);
   if (line?.host !== host) throw new Error('this is not the database of this gateway');
   if (line.version === null) return undefined;
   const version = versionOf({ [thing]: line.version as number }, thing);
-  if (!version) throw new Error('the database has no version');
-  return version;
+  const { stopped, valid, day, day_bytes: dayBytes } = line;
+  const isRight = [null, 'hold', 'ended'].includes(stopped as string | null) && (valid === 0 || valid === 1) && Number.isSafeInteger(day) && Number.isSafeInteger(dayBytes);
+  if (!version || !isRight) throw new Error('the database has a line that cannot be read');
+  return { version, state: stopped as 'hold' | 'ended' | null ?? (valid ? 'full' : 'new'), day: day as number, dayBytes: dayBytes as number };
+};
+
+const numberOf = (text: string | undefined) => {
+  if (!/^[1-9]\d{0,8}$/.test(text ?? '')) throw new Error('an allowance is missing or wrong');
+  return Number(text);
+};
+
+// Whether a file that is good may go in now. It is asked last, so that only such a file counts. It throws as placeOf does.
+export const mayStore = async (database: Database, { version, state, day, dayBytes }: Place, thing: string, { bytes, isNew }: { bytes: number; isNew: boolean }, allowance: Allowance, now: number, random: () => number) => {
+  const [files, all, most] = [numberOf(allowance.NEW_FILES), numberOf(allowance.NEW_MIB) * MIB, numberOf(allowance.DAY_MIB) * MIB];
+  const size = Math.max(bytes, LEAST);
+  if (state === 'new') return await ask(database, COUNT_NEW, thing, version, isNew ? 1 : 0, size, files, all) !== null;
+  const today = Math.floor(now / DAY_MS);
+  if (day === today && dayBytes >= most) return false;
+  // A count that fails is no reason to refuse a file of a Thing that was valid before.
+  if (random() * COUNTED < 1) await ask(database, COUNT_DAY, thing, today, size * COUNTED).catch(() => console.error('a count failed'));
+  return true;
 };

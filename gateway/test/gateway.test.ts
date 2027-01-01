@@ -935,7 +935,7 @@ test('no file is more than one day ahead, and no Collection more than the end of
 
 test('the Worker that is deployed uses the real list, the real clock and the real fetch', async () => {
   const read = (name: string) => JSON.parse(readFileSync(new URL(`../${name}.json`, import.meta.url), 'utf8'));
-  assert.deepEqual({ ...OUTSIDE, memory: undefined }, { fetcher: fetch, clock: Date.now, hosted: read('hosted'), moving: read('moving'), memory: undefined });
+  assert.deepEqual({ ...OUTSIDE, memory: undefined }, { fetcher: fetch, clock: Date.now, hosted: read('hosted'), moving: read('moving'), random: Math.random, memory: undefined });
   const source = await start();
   // A Thing of the tests is not in the list, and nothing goes out for it.
   assert.deepEqual(await codeOf(await worker.fetch(await boardPut(OVERWRITE, { date: amzDate(Date.now()) }), source.env)), [403, 'InvalidAccessKeyId']);

@@ -6,7 +6,7 @@ import moving from '../moving-dev.json' with { type: 'json' };
 import { handle, type Env } from './index.ts';
 import type { Outside } from './outside.ts';
 
-export const DEVELOPMENT: Outside = { fetcher: fetch, clock: Date.now, memory: {}, hosted, moving };
+export const DEVELOPMENT: Outside = { fetcher: fetch, clock: Date.now, memory: {}, hosted, moving, random: Math.random };
 
 const { account, development: { product, folders }, archive } = places;
 const mayWrite = ({ BUCKET, PREFIX }: Env) => BUCKET === account && folders.some((folder) => !archive.includes(folder) && PREFIX === `${product}/${folder}`);

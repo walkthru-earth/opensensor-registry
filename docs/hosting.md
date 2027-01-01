@@ -191,6 +191,7 @@ In this order. Each answer has the form of an S3 store, and the app shows its co
 | Signed with a key of a Thing in `gateway/hosted.json`, or else in [the database](#the-list-in-the-database) | 403 `AccessDenied` or `InvalidAccessKeyId`, and 503 when the database does not say |
 | The region, and a time at most 15 minutes away | 400 `AuthorizationHeaderMalformed`, 403 `RequestTimeTooSkewed` |
 | The signature over the path as it was sent and the signed headers | 403 `SignatureDoesNotMatch` |
+| A Thing of the database that is [on hold](#the-four-states) | 503 `ServiceUnavailable` |
 | At most 20 files in 60 seconds for each Thing [3] | 429 `SlowDown` |
 | The path is one exact name that a board writes for its own Thing | 403 `AccessDenied` |
 | `If-None-Match: *` on a Parquet file, a File Item and the first test file, and on no other | 400 `InvalidRequest` |
@@ -198,6 +199,7 @@ In this order. Each answer has the form of an S3 store, and the app shows its co
 | The size, below | 411, 413 `EntityTooLarge`, and 400 `ObjectNotAccepted` for a data file or a File Item that is too large |
 | The body is whole and has the signed SHA-256 | 408, 400 `XAmzContentSHA256Mismatch` |
 | The content, below | 400 with a code of its own |
+| [The allowance](#the-four-states) of a Thing of the database | 429 `SlowDown`, and 503 when the database does not say |
 
 | Name | Most | Content |
 | --- | --- | --- |
@@ -371,9 +373,30 @@ A second list of hosted Things is in a small database at Cloudflare, D1, for Thi
 - **`gateway/hosted.json` comes first.** A Thing with a line there is never looked up in the database, so it does not wait for it and no fault of it can hold it up.
 - **For every other key the Worker asks once for each file**, by the UUID. So a change of the list counts from the next file on, with no deploy.
 - **When the database gives no answer in 2 seconds, or a wrong one, the answer is 503.** The board waits and loses nothing. An empty list gives a key that is in no list the same 403 as before.
-- One line has the UUID and the version of the key. It has no key, no name and no address. The key is made from the master secret, the UUID and the version, as for a line of the file.
+- One line has the UUID, the version of the key, [the state](#the-four-states) and rough counts. It has no key, no name and no address. The key is made from the master secret, the UUID and the version, as for a line of the file.
 - **A version only rises, and a line is never deleted or replaced**, so an old key never works again. A new key is a change of the line. The tables themselves refuse the rest.
 - **Each side has its own database**, with the name of its Worker. Inside is the host name that it belongs to. A deploy stops at the database of the other side, and the Worker answers 503 and takes nothing from it.
+
+### The four states
+
+A Thing in the database has one of them. A Thing in `hosted.json` has none of these limits and states. **Nothing sets a state yet**, the daily workflow and a maintainer come later.
+
+| State | In the line | What it may send | Above that, or else |
+| --- | --- | --- | --- |
+| New | `valid` is 0 | 2,000 files or 64 MiB in all, until its first valid day | 429 `SlowDown`. The board waits and keeps its files |
+| Full | `valid` is 1 | 512 MiB in a day, in UTC | The same, until the next day |
+| Hold | `stopped` is `hold` | Nothing | 503. The board waits and goes on by itself when the hold ends, as new or full as before |
+| Ended | `stopped` is `ended` | Nothing | 403 `InvalidAccessKeyId`. The board stops, and only a new key goes on |
+
+- A change counts from the next file on.
+- **Only a file that passed each other check counts.** Each try counts, also one that source.coop did not take or had already. A Collection, a guide and the second test file replace one that is there, so they count by their bytes only. **Each file counts as at least 4 KiB**, so very small ones are not free.
+- **For a new Thing each file is counted before it is written**, so many at once cannot pass the limit together. When that fails the answer is 503.
+- For a full Thing one file in 32 is counted, for 32 of them. So the sum of a day is rough, and the daily workflow has [the exact one](#a-thing-with-too-much-data). When that fails the file goes in all the same.
+- 2,000 files are about 10 days of a board, with a Parquet file and a File Item for each 15 minutes. A board sends its Collection only when no other file waits. So a card with more than that has sent no Collection when it starts to wait, and **the check
+  that makes a Thing full must work without one**.
+- The numbers are `NEW_FILES`, `NEW_MIB` and `DAY_MIB` in `gateway/wrangler.toml`, for both sides. A change needs a deploy. One that is missing or wrong is a 503 for the Things of the database alone.
+
+### Its deploy and its limits
 
 `npm run deploy` makes the database when there is none, adds the tables that are missing from `gateway/migrations/`, and then deploys. `npm run deploy:dev` does the same for development. So there is no step of its own.
 It needs the same sign in as a deploy. With more than one account at Cloudflare, set `CLOUDFLARE_ACCOUNT_ID` to the one that has the domain.
@@ -384,9 +407,10 @@ It needs the same sign in as a deploy. With more than one account at Cloudflare,
   is empty, so each Thing that was only in the old one needs a new line and a new key.
 
 *Check.* The output of the deploy has the line `The database opensensor-gateway is ready for` with the host name.
-*Way back.* Take the block `[[d1_databases]]` out of `gateway/wrangler.toml` in a pull request and deploy. Then `hosted.json` is the whole list, and each Thing that is only in the database gets a 403 and stops. The database stays as it is.
+*Way back.* Take the block `[[d1_databases]]` out of `gateway/wrangler.toml` in a pull request and deploy. Then `hosted.json` is the whole list, and each Thing that is only in the database gets a 403 and stops. The database stays as it is. Some tests want the block and fail without it. They are `each side has a database of its own` and `a deploy makes its database once` in `npm test`, and the one of production in `npm run test:local`. So the check of that pull request is red, and that is expected.
+*Way back to the version without states.* Only while no Thing in the database has a state. That version reads none, so a Thing on hold or ended could upload again.
 
-**Limits.** The free plan has 5 million rows read a day [15], and by its query one file reads two, which was not measured there. When they are used up, a Thing in the database waits until midnight UTC, and one in `hosted.json` notices nothing. The database can go back to any minute of the last 7 days [16]. That brings
+**Limits.** The free plan has 100,000 rows written a day [15]. A new Thing writes one for each file and a full one for one file in 32. It also has 5 million rows read a day [15]. By the numbers of the local D1 one file reads four at most, which was not measured at Cloudflare. **When one of the two is used up, no question gets an answer until midnight UTC** [15], so each Thing in the database waits with a 503, also a full one. One in `hosted.json` notices nothing. Both limits are for the whole account, so the database of development uses them too. The database can go back to any minute of the last 7 days [16]. That brings
 an older version back too, so give each Thing whose key was changed since then another new one.
 
 ## Owner setup
