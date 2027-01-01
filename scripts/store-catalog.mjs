@@ -18,7 +18,7 @@ import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { guardedStore, planErrors } from './lib/plan-guard.mjs';
-import { isArchive, isDevelopment } from './lib/places.mjs';
+import { isArchive, targetError } from './lib/places.mjs';
 import { checkout } from './lib/spec.mjs';
 import { complain, say } from './lib/text.mjs';
 
@@ -68,8 +68,9 @@ const LAN = new BlockList();
 for (const [net, bits] of [['127.0.0.0', 8], ['10.0.0.0', 8], ['172.16.0.0', 12], ['192.168.0.0', 16]]) LAN.addSubnet(net, bits);
 export const mayUseHttp = (host) => host === 'localhost' || host === '[::1]' || (isIPv4(host) && LAN.check(host));
 
-// Where a store is. Credentials never come from here, so an address that could hold one is refused.
-export const addressOf = (text, { endpoint, region, upload, development = false }) => {
+// Where a store is. copy is for the copy of the network Catalog, whose place is another one. Credentials never come from here, so an
+// address that could hold one is refused.
+export const addressOf = (text, { endpoint, region, upload, development = false, copy = false }) => {
   if (/(^|\/)thing=[^/]*\/*$/.test(text)) throw new UsageError('a store is the folder above the thing= folders');
   if (!/^[a-z0-9]+:\/\//i.test(text)) {
     if (upload) throw new UsageError('--upload needs an object store. For a folder, copy the output into it');
@@ -91,9 +92,8 @@ export const addressOf = (text, { endpoint, region, upload, development = false 
   const prefix = ((s3 ? s3[2] : web[4]) ?? '').replace(/\/+$/, '');
   // Here, since both the plan and the upload ask for each address.
   if (isArchive({ bucket, prefix })) throw new UsageError('this is the archive, and nothing here may list or write it');
-  if (isDevelopment({ bucket, prefix }) !== development) {
-    throw new UsageError(development ? '--development goes with the product of development only' : 'this is the product of development, so a run of production may not use it. For a test add --development');
-  }
+  const misplaced = targetError({ bucket, prefix }, { development, copy });
+  if (misplaced) throw new UsageError(misplaced);
   return {
     bucket,
     prefix,
