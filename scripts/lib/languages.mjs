@@ -1,4 +1,4 @@
-// The texts of the network page, the page for guests and the page of the desk in each language, docs/languages.md. ready.mjs of intake/ runs this
+// The texts of the network page, the page for guests and the two pages of the desk in each language, docs/languages.md. ready.mjs of intake/ runs this
 // too, so it needs no package.
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
@@ -12,7 +12,7 @@ export const LIST = 'index.json';
 const COMPLETE = ['en', 'ar-EG'];
 // A language gets a folder of its own on the site, and these are taken. Each could be a language tag.
 const TAKEN = ['admin', 'brand'];
-const GROUPS = ['shared', 'network', 'guest', 'desk'];
+const GROUPS = ['shared', 'network', 'guest', 'desk', 'moving'];
 const LIMIT = 1000;
 
 const isObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);

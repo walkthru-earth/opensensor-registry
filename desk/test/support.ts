@@ -6,7 +6,7 @@ import type { Env as GatewayEnv } from '../../gateway/src/index.ts';
 import { startDatabase } from '../../gateway/test/database.ts';
 import { HOST as GATEWAY, startSource } from '../../gateway/test/support.ts';
 import { handle, proofOf, type Env } from '../src/index.ts';
-import { NOTICE } from '../src/notice.ts';
+import { NOTICE, TRIPS_NOTICE } from '../src/notice.ts';
 
 export const HOST = 'place.example.org';
 export const TURNSTILE = 'canary-turnstile-secret';
@@ -61,6 +61,8 @@ export const start = async (more: Partial<Env> = {}, isOpen = 1) => {
   // What the app puts into the link for one Thing.
   const linkOf = async (thing = THING, receipt = RECEIPT) => ({ proof: await proofOf(thing, receipt), end: thing.slice(-4) });
   const pass = async (change: object = {}, headers: Record<string, string> = { origin: `https://${HOST}` }) => send('/v1/pass', { ...await linkOf(), notice: NOTICE, token: 'canary-token', ...change }, { headers });
+  const trips = async (change: object = {}, headers: Record<string, string> = { origin: `https://${HOST}` }) => send('/v1/moving-pass', { ...await linkOf(), notice: TRIPS_NOTICE, token: 'canary-token', ...change }, { headers });
+  const moving = (change: object = {}) => send('/v1/moving', { thing: THING, receipt: RECEIPT, ...change });
   const key = (change: object = {}) => send('/v1/key', { thing: THING, receipt: RECEIPT, ...change });
-  return { source, sqlite, env, gatewayEnv, limit, state, asked, inner, send, linkOf, pass, key };
+  return { source, sqlite, env, gatewayEnv, limit, state, asked, inner, send, linkOf, pass, key, trips, moving };
 };

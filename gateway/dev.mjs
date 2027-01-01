@@ -2,7 +2,7 @@
 //   node dev.mjs check                 bundles it and sends nothing
 //   node dev.mjs deploy                npm run deploy:dev, after ready.mjs --dev. It makes the database ready first, database.mjs
 //   node dev.mjs open                  npm run desk:open:dev, the switch of the desk of development, docs/desk.md
-//   node dev.mjs close                 npm run desk:close:dev, and pause and resume the same way
+//   node dev.mjs close                 npm run desk:close:dev, and pause, resume, trips-open and trips-close the same way
 //   node dev.mjs places <n>            npm run desk:places:dev -- <n>
 //   node dev.mjs hold <uuid>           npm run desk:hold:dev -- <uuid>, and free, end, full, moving, moving-end and moving-back the same way
 //   node dev.mjs delete                npm run delete:dev, which asks first
@@ -32,6 +32,8 @@ const tasks = {
   'moving-back': [],
   pause: [],
   resume: [],
+  'trips-open': [],
+  'trips-close': [],
   delete: name === undefined && ['delete'],
   secret: ['MASTER_SECRET', 'SOURCE_KEY'].includes(name) && ['secret', 'put', name],
 };

@@ -148,7 +148,7 @@ const take = async (request: Request, env: Env, { fetcher, clock, memory, hosted
   if (until !== undefined) {
     await drop(request);
     // Without this the board could lose its place while it waits, so it hears a fault and tries again soon.
-    if (place && env.THINGS && !await markTried(env.THINGS, place, thing).then(() => true, () => false)) return unanswered();
+    if (place && env.THINGS && !await markTried(env.THINGS, place, thing, clock()).then(() => true, () => false)) return unanswered();
     return refuse(429, 'ObjectTooEarly', 'This file may come later', `<NotBefore>${new Date(until).toISOString().replace('.000Z', 'Z')}</NotBefore>`);
   }
   if (!/^[0-9a-f]{64}$/.test(payload)) return refuse(400, 'InvalidRequest', 'The SHA-256 of the body is missing');
