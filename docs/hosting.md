@@ -271,14 +271,14 @@ cache-control: no-store
 | `NotBefore` | The first moment at which this file may come. Always UTC, whole seconds and 20 characters, `YYYY-MM-DDTHH:MM:SSZ`, and there once. The example is for each file of 2027-01-03. No header repeats it |
 | `Message` | For people. Its text can change |
 
-A Parquet file, its File Item and the Collection can get it. The Collection gets it after all its other checks, when the day of its `updated` may not come yet. A file from before the time of the yes never gets it. `README.md`, `AGENTS.md` and the test files never get it.
+**Only a Parquet file and its File Item get it.** A file from before the time of the yes never does. `README.md`, `AGENTS.md`, the Collection and the test files never do either. A board writes its guides and its Collection from the files that it has sent, so they name nothing that is not public yet. And a board that hears a 429 for the Collection alone tries again every 30 seconds, since its two guides went in just before.
 
 **A board that does not know the code** waits as for any other 429, and tries again after 30 seconds and then after longer and longer times, up to one hour. It loses no file and marks none as refused. That is about 30 tries a day, worked out from the code of the firmware and not measured. But it sends its Collection only when no file waits, so the Collection falls behind.
 
 **A board that knows it** does this.
 
 1. It leaves out this file and each one whose 15 minutes start at the same time or later, until `NotBefore`. Older files still go. This is no error, so it starts no longer wait.
-2. When nothing else is left, it sends its two guides and its Collection, if they are due. When the Collection itself gets the answer, only these three wait.
+2. When nothing else is left, it sends its two guides and its Collection, if they are due.
 3. After `NotBefore` it waits a random time of up to 30 minutes more, and then goes on. So not all boards come at the same moment.
 4. It keeps this in memory only. After a restart, a new target or `up.retry` it tries once and hears it again.
 5. When `NotBefore` is missing, cannot be read, is over already or is more than 3 days away, the answer is any other 429.

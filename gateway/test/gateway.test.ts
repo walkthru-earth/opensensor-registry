@@ -448,13 +448,13 @@ test('with a yes all files of the Thing wait until 24 hours after the end of the
   // Also one with a fault, since nothing of it was looked at, and one that is too large. Nothing is written for any of them.
   assert.deepEqual(await answerTo(PARQUET, 'damaged'), early('2026-10-28T00:00:00Z'));
   assert.deepEqual(await answerTo(PARQUET, Buffer.alloc(300 * 1024)), early('2026-10-28T00:00:00Z'));
-  for (const updated of ['2026-10-26T23:14:50.123Z', '2026-10-26T00:00:00Z']) assert.deepEqual(await answerTo(COLLECTION, says(updated)), early('2026-10-28T00:00:00Z'));
   assert.equal(source.got.length, 0);
 
   // The day before is over for long enough, from the time of the yes on and before it. What is from before the yes never waits.
   for (const name of files) for (const [day, time] of [[25, '2345'], [25, '1200'], [25, '1145']] as const) assert.equal((await answerTo(at(name, day, time), bodyOf(name)))[0], 200, `${name} ${day} ${time}`);
-  for (const updated of ['2026-10-25T23:59:59.999Z', '2026-10-25T11:59:50Z']) assert.equal((await answerTo(COLLECTION, says(updated)))[0], 200, updated);
-  // The guides and the test of the place say nothing about a day.
+  // What a board writes from the files that are there never waits, so no round of it can begin again and again. The last file can be a new one when it
+  // went up before the wait was on. The test of the place says nothing about a day.
+  for (const updated of ['2026-10-25T23:59:59.999Z', '2026-10-27T08:59:50Z']) assert.equal((await answerTo(COLLECTION, says(updated)))[0], 200, updated);
   for (const name of [COLLECTION.replace('collection.json', 'README.md'), COLLECTION.replace('collection.json', 'AGENTS.md'), CREATE, OVERWRITE]) assert.equal((await answerTo(name, 'x'))[0], 200, name);
   // To the millisecond, by the clock of the gateway.
   source.clock.now = Date.UTC(2026, 9, 28) - 1;
@@ -462,7 +462,6 @@ test('with a yes all files of the Thing wait until 24 hours after the end of the
   assert.deepEqual(await answerTo(PARQUET, parquet('moving'), date), early('2026-10-28T00:00:00Z'));
   source.clock.now += 1;
   for (const name of files) assert.equal((await answerTo(name, bodyOf(name, 'moving'), date))[0], 200, name);
-  assert.equal((await answerTo(COLLECTION, says('2026-10-26T23:14:50Z'), date))[0], 200);
 });
 
 test('the wait changes no other answer, and holds only for a Thing with a yes and where it is on', async () => {
