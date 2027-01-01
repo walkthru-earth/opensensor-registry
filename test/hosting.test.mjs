@@ -1,7 +1,7 @@
 // A place for a Thing that has no store. Nothing here reads the network. The Worker itself is tested in gateway/test/.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
@@ -9,9 +9,11 @@ import YAML from 'yaml';
 import { kindOf, movingSince } from '../gateway/src/files.ts';
 import { checkOf, secretOf } from '../gateway/src/keys.ts';
 import { allowMoving, checkLine, hostThing as realHostThing } from '../scripts/host-thing.mjs';
-import { parseEntry } from '../scripts/lib/entry.mjs';
-import { HOSTED_DEV_FILE, boardSettings, checkKeyFile, endedVersions, folderOf, futureVersions, MOVING_DEV_FILE, lateYeses, listsOf, movingError, nextQuarter, nextVersion, onBothSides, readDevSettings, readHosted, readMaster, readMoving, readSettings, strangersOf, textOf, usedThings } from '../scripts/lib/hosting.mjs';
+import { parseEntry, readEntry } from '../scripts/lib/entry.mjs';
+import { HOSTED_DEV_FILE, boardSettings, checkKeyFile, endedVersions, folderOf, futureVersions, MOVING_DEV_FILE, lateYeses, listsOf, movingError, nextQuarter, nextVersion, onBothSides, readDevSettings, readHosted, readMaster, readMoving, readSettings, strangersOf, textOf } from '../scripts/lib/hosting.mjs';
+import { doubtOf, usedThings } from '../scripts/lib/used.mjs';
 import { MAX_FILES, MAX_STORED } from '../scripts/lib/plan-guard.mjs';
+import { PLACES, addressError } from '../scripts/lib/places.mjs';
 import { ROOT, checkout } from '../scripts/lib/spec.mjs';
 import { addressOf } from '../scripts/store-catalog.mjs';
 
@@ -372,16 +374,19 @@ test('a version that was used before is refused, however it comes back', () => {
   for (const lists of bad) assert.deepEqual(endedVersions(historyOf(...lists).root), [A], JSON.stringify(lists));
 });
 
-test('each Thing that had a key or an entry stays ended, and one with an entry is only taken', () => {
-  const [ENTRY, GONE, BOTH] = [1, 2, 3].map((n) => `11111111-2222-4333-8444-00000000000${n}`);
+const IN_STORE = (id, folder = 'opensensor-space/dev') => `collection: https://data.source.coop/walkthru-earth/${folder}/thing=${id}/collection.json\ncontact: yharby\n`;
+test('each Thing that had a key stays ended, and one that had an entry is only taken, with a doubt when the entry speaks against a place', () => {
+  const [ENTRY, GONE, BOTH, AWAY, BACK, LOST, NEXT, BROKEN] = [1, 2, 3, 4, 5, 6, 7, 8].map((n) => `11111111-2222-4333-8444-00000000000${n}`);
   const { root, git, commit } = historyOf({ [A]: 5 }, { [A]: 7, [B]: 1 }, 'broken', { [B]: 1 });
   mkdirSync(join(root, 'things'));
-  for (const name of [ENTRY, GONE, BOTH, 'README', 'not-a-uuid']) writeFileSync(join(root, `things/${name}.yaml`), 'x');
+  const write = (name, text = IN_STORE(name)) => writeFileSync(join(root, `things/${name}.yaml`), text);
+  for (const name of [ENTRY, GONE, BOTH, 'README', 'not-a-uuid']) write(name);
   commit({ [B]: 1, [BOTH]: 9 });
   git('rm', '-q', `things/${GONE}.yaml`);
   commit({ [B]: 1 });
-  const ended = [[A, 7], [B, 1], [BOTH, 9], [GONE, 1]].sort();
-  assert.deepEqual(usedThings('production', root), { ended, taken: [ENTRY] });
+  const ended = [[A, 7], [B, 1], [BOTH, 9]].sort();
+  const [OUT, AGAIN, ELSEWHERE] = ['its entry was taken out', 'its entry was taken out once and came back', 'its entry names another store than the one of production'];
+  assert.deepEqual(usedThings('production', root), { ended, taken: [ENTRY, GONE], doubts: { [GONE]: OUT } });
   // A file that only moved on a branch counts, and the list of development for its own side alone.
   git('checkout', '-q', '-b', 'side');
   writeFileSync(join(root, 'gateway/hosted-dev.json'), textOf({ [ENTRY]: 3 }));
@@ -389,12 +394,84 @@ test('each Thing that had a key or an entry stays ended, and one with an entry i
   commit({ [B]: 1 });
   git('checkout', '-q', 'main');
   git('merge', '-q', '--no-ff', '-m', 'x', 'side');
-  assert.deepEqual(usedThings('production', root), { ended, taken: [ENTRY] });
-  assert.deepEqual(usedThings('development', root), { ended: [...ended, [ENTRY, 3]].sort(), taken: [] });
+  assert.deepEqual(usedThings('production', root), { ended, taken: [ENTRY, GONE], doubts: { [GONE]: OUT } });
+  assert.deepEqual(usedThings('development', root), { ended: [...ended, [ENTRY, 3]].sort(), taken: [GONE], doubts: { [GONE]: OUT } });
+  // An entry that names a store of its owner, one that cannot be read, and one that came back also when no deploy saw it gone.
+  write(AWAY, `collection: https://example.org/thing=${AWAY}/collection.json\ncontact: yharby\n`);
+  write(BROKEN, 'collection: [\n');
+  write(NEXT, IN_STORE(NEXT, 'opensensor-space/things'));
+  write(BACK);
+  commit({ [B]: 1 });
+  git('rm', '-q', `things/${BACK}.yaml`);
+  commit({ [B]: 1 });
+  write(BACK);
+  commit({ [B]: 1 });
+  const found = usedThings('production', root);
+  assert.match(found.doubts[BROKEN], new RegExp(`^things/${BROKEN}\\.yaml cannot be read, not valid YAML`));
+  const doubts = { [GONE]: OUT, [AWAY]: ELSEWHERE, [BACK]: AGAIN, [BROKEN]: found.doubts[BROKEN] };
+  assert.deepEqual(found, { ended, taken: [ENTRY, GONE, AWAY, BACK, NEXT, BROKEN].sort(), doubts });
+  // One that a merge took out, which no commit of its own shows.
+  write(LOST);
+  commit({ [B]: 1 });
+  git('checkout', '-q', '-b', 'old');
+  write('OLD');
+  commit({ [B]: 1 });
+  git('checkout', '-q', 'main');
+  commit({ [B]: 1 });
+  git('merge', '-q', '--no-ff', '--no-commit', 'old');
+  git('rm', '-q', `things/${LOST}.yaml`);
+  git('commit', '-q', '-m', 'x');
+  assert.equal(git('rev-list', '--merges', '--count', 'HEAD~1..HEAD').trim(), '1');
+  assert.deepEqual(usedThings('production', root), { ended, taken: [ENTRY, GONE, AWAY, BACK, LOST, NEXT, BROKEN].sort(), doubts: { ...doubts, [LOST]: OUT } });
+  // No entry is in the store of development.
+  assert.equal(usedThings('development', root).doubts[NEXT], 'its entry names another store than the one of development');
   // A checkout without its past would forget some, so nothing is deployed from it.
   const shallow = join(scratch, 'shallow-used');
   assert.equal(spawnSync('git', ['clone', '-q', '--depth', '1', `file://${root}`, shallow]).status, 0);
   assert.throws(() => usedThings('production', shallow), /no full history/);
+});
+
+test('the guide for the app names each setting of both places and both desks, and each command of a maintainer', () => {
+  const guide = readFileSync(join(ROOT, 'docs/desk.md'), 'utf8');
+  const sides = [readSettings(), { ...readSettings(), ...readDevSettings() }].map((settings) => boardSettings('<uuid>', settings));
+  const textFor = (key, value) => (key === 'up.s3.key_id' ? 'The UUID' : `\`${value}\``);
+  for (const [i, [key, value]] of sides[0].entries()) {
+    assert.equal(sides[1][i][0], key);
+    assert.ok(guide.includes(`| \`${key}\` | ${textFor(key, value)} | ${textFor(key, sides[1][i][1])} |\n`), key);
+  }
+  assert.equal(guide.match(/^\| `up\.[a-z0-9_.]+` \|/gm).length, sides[0].length);
+  assert.ok(guide.includes(`| The desk | \`https://${PLACES.production.desk.host}\` | \`https://${PLACES.development.desk.host}\` |`));
+  const { scripts } = JSON.parse(readFileSync(join(ROOT, 'gateway/package.json'), 'utf8'));
+  const named = ['hosting', 'desk'].flatMap((name) => [...readFileSync(join(ROOT, `docs/${name}.md`), 'utf8').matchAll(/npm run (desk:[a-z:]+)/g)].map(([, script]) => script));
+  assert.deepEqual([...new Set(named)].sort(), Object.keys(scripts).filter((script) => script.startsWith('desk:')).sort());
+});
+
+test('a deploy reads each form of an entry as the check of a pull request does, and has no doubt about one that it takes', () => {
+  const place = `walkthru-earth/opensensor-space/dev/thing=${A}/collection.json`;
+  const url = `https://data.source.coop/${place}`;
+  const of = (value) => `collection: ${value}\ncontact: someone\n`;
+  const taken = {
+    plain: of(url), 'space before the colon': `collection : ${url}\ncontact: x\n`, 'two spaces in front': `  collection: ${url}\n  contact: x\n`, 'flow form': `{collection: "${url}", contact: x}\n`,
+    JSON: JSON.stringify({ collection: url, contact: 'x' }), 'JSON with lines': JSON.stringify({ collection: url, contact: 'x' }, null, 2), 'folded': `collection: >-\n  ${url}\ncontact: x\n`, literal: `collection: |-\n  ${url}\ncontact: x\n`,
+    'next line': `collection:\n  ${url}\ncontact: x\n`, 'quoted on the next line': `collection:\n  "${url}"\ncontact: x\n`, tag: `collection: !!str ${url}\ncontact: x\n`, 'question mark': `? collection\n: ${url}\ncontact: x\n`,
+    'document start': `---\n${of(url)}`, 'start on one line': `--- {collection: "${url}", contact: x}\n`, BOM: `\ufeff${of(url)}`, CRLF: of(url).replaceAll('\n', '\r\n'), 'contact first': `contact: x\n${`collection: ${url}\n`}`,
+    'no last line end': `contact: x\ncollection: ${url}`, comment: `collection: ${url} # my sensor\ncontact: x\n`, escape: of(`"${url.replace('/thing', '\\/thing')}"`), 'notes in front': `notes: "x\n\n  collection: https://example.org/collection.json"\n${of(url)}`,
+    'capital host': of(url.replace('data.source', 'Data.Source')), port: of(url.replace('.coop/', '.coop:443/')), 'dot folder': of(url.replace('/dev/', '/./dev/')), 'up folder': of(url.replace('/dev/', '/things/../dev/')), 'folder things': of(url.replace('/dev/', '/things/')),
+  };
+  // The check refuses these two, so they are on no main.
+  const refused = { percent: of(url.replace('thing=', 'thing%3D')), 'two slashes': of(url.replace('/dev/', '/dev//')) };
+  assert.equal(Object.keys({ ...taken, ...refused }).length, 28);
+  const folder = mkdtempSync(join(scratch, 'forms-'));
+  const check = (text) => {
+    writeFileSync(join(folder, `${A}.yaml`), text);
+    const { entry, errors } = readEntry(folder, `${A}.yaml`);
+    return errors[0] ?? addressError(A, entry.collection);
+  };
+  for (const [name, text] of Object.entries(taken)) assert.deepEqual([check(text), doubtOf(A, text)], [undefined, undefined], name);
+  for (const [name, text] of Object.entries(refused)) assert.ok(check(text) && doubtOf(A, text), name);
+  // A store of its own, with the shared one in the notes or in a comment.
+  for (const text of [`notes: "x\n  \n  collection: ${url}\n  y"\n${of(`https://example.org/thing=${A}/collection.json`)}`, `${of('https://example.org/collection.json')}# collection: ${url}\n`, of(url.replace(A, B))]) assert.match(doubtOf(A, text), /another store/);
+  for (const name of readdirSync(join(ROOT, 'things'))) assert.equal(doubtOf(name.slice(0, -5), readFileSync(join(ROOT, 'things', name), 'utf8')), undefined, name);
 });
 
 test('no version was ever later than now, since the desk makes its own from the time', () => {

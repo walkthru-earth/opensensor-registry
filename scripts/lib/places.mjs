@@ -90,3 +90,7 @@ export const storeError = (collection, side = 'production', places = PLACES) => 
   if (!isOurs || (glob.startsWith(`s3://${account}/${places[side].product}/`) && !inside.some((name) => archive.includes(name)))) return undefined;
   return `the Collection names a store in the account ${account} that is not the one of ${side}. A test Thing has no entry, see docs/environments.md`;
 };
+
+// Whether an address is exactly a place for this Thing in the shared store of one side. addressError compares the same way, and a test holds the two
+// together.
+export const isPlaceOf = (id, url, side = 'production', places = PLACES) => storesOf(side, places).some((store) => new URL(url).href === `${store}/thing=${id}/collection.json`);

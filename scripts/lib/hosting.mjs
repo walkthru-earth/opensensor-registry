@@ -69,7 +69,7 @@ export const nextVersion = (old = 0, now = Date.now()) => Math.max(Number(new Da
 
 // The list as each commit left it, with the time of the commit, the oldest first. The past is the one of the branch, with one step for
 // each merge, so on main the time is the one of the merge. A commit that took the file away, or that broke it, has no line in use.
-const pastOf = (root, path, ref = 'HEAD') => {
+export const pastOf = (root, path, ref = 'HEAD') => {
   const git = (...args) => execFileSync('git', ['-C', root, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
   if (git('rev-parse', '--is-shallow-repository').trim() !== 'false') throw new Error('this checkout has no full history, so the versions cannot be compared');
   return git('log', '--first-parent', '--reverse', '--format=%H %ct', ref, '--', path).split('\n').filter(Boolean).map((line) => {
@@ -105,20 +105,13 @@ export const endedVersions = (root, path = 'gateway/hosted.json') => {
 export const futureVersions = (root, path = 'gateway/hosted.json', now = Date.now()) => (
   [...new Set(pastOf(root, path).flatMap(({ list }) => Object.keys(list).filter((id) => list[id] > nextVersion(0, now))))].sort());
 
-// The Things that had a place or an entry, for the database of one side, docs/hosting.md#what-stays-ended. `ended` are those that hosted.json has or
-// ever had, and those whose entry was taken out, each with its highest version. `taken` have an entry now. One of these can have its place from the
-// desk, so its line only has to be there. Development also knows those of production.
-export const usedThings = (side = 'production', root = ROOT) => {
-  const git = (...args) => execFileSync('git', ['-C', root, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 2 ** 28 }).split('\n');
-  const highest = new Map();
-  const add = (id, version) => highest.set(id, Math.max(version, highest.get(id) ?? 1));
-  for (const path of ['gateway/hosted.json', ...(side === 'development' ? ['gateway/hosted-dev.json'] : [])]) {
-    for (const { list } of pastOf(root, path)) for (const [id, version] of Object.entries(list)) if (UUID.test(id) && Number.isSafeInteger(version)) add(id, version);
-  }
-  const idsOf = (lines) => new Set(lines.map((line) => /^things\/(.+)\.yaml$/.exec(line)?.[1]).filter((id) => UUID.test(id ?? '')));
-  const now = idsOf(git('ls-tree', '--name-only', 'HEAD', 'things/'));
-  for (const id of idsOf(git('log', '--format=', '--name-only', '--no-renames', 'HEAD', '--', 'things'))) if (!now.has(id)) add(id, 1);
-  return { ended: [...highest].sort(), taken: [...now].filter((id) => !highest.has(id)).sort() };
+// Whether a checkout is main as it is on GitHub, with its lists as they were committed. undefined when GitHub does not say in 5 seconds.
+export const isOnMain = (root = ROOT) => {
+  const git = (...args) => execFileSync('git', ['-C', root, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 5000, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } }).trim();
+  try {
+    const [main] = git('ls-remote', 'origin', 'refs/heads/main').split(/\s/);
+    return main ? main === git('rev-parse', 'HEAD') && git('status', '--porcelain', '--', 'gateway/hosted.json', 'gateway/hosted-dev.json') === '' : undefined;
+  } catch { return undefined; }
 };
 
 // The Things whose yes counts from before the commit that brought it, or from before now when it is in no commit yet. Such a yes would let in

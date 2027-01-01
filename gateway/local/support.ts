@@ -7,7 +7,8 @@ import { after } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { getPlatformProxy } from 'wrangler';
 import { prepareDatabase, setDesk, taskOf } from '../database.mjs';
-import { devConfig, readDatabase, readSettings, usedThings } from '../../scripts/lib/hosting.mjs';
+import { devConfig, readDatabase, readSettings } from '../../scripts/lib/hosting.mjs';
+import { usedThings } from '../../scripts/lib/used.mjs';
 
 const here = fileURLToPath(new URL('..', import.meta.url));
 export const open = (side: 'production' | 'development') => {
@@ -23,9 +24,10 @@ export const open = (side: 'production' | 'development') => {
     writeFileSync(config, JSON.stringify({ ...dev, main: join(here, 'src/dev.ts'), d1_databases: [{ ...dev.d1_databases[0], migrations_dir: join(here, '.dev', dev.d1_databases[0].migrations_dir) }] }));
   }
   // The step of a deploy, here with the local database in place of the one of the account.
-  const sideOf = (owner: string) => ({ name, host: owner, config, where: ['--local', '--persist-to', folder], env: { ...process.env, WRANGLER_SEND_METRICS: 'false', WRANGLER_HIDE_BANNER: 'true' } });
+  const sideOf = (owner: string) => ({ name, host: owner, config, kind: side, where: ['--local', '--persist-to', folder], env: { ...process.env, WRANGLER_SEND_METRICS: 'false', WRANGLER_HIDE_BANNER: 'true' } });
   const prepare = (owner = host, used = usedThings(side)) => prepareDatabase({ ...sideOf(owner), used });
-  const turn = (task: string, number?: string, owner = host) => setDesk(taskOf(task, number)!, sideOf(owner));
+  // needs is what the change reads of this repository, for a test with its own Things.
+  const turn = (task: string, value?: string, owner = host, needs: object = {}) => setDesk(taskOf(task, value)!, { ...sideOf(owner), ...needs });
   const database = async () => {
     const proxy = await getPlatformProxy<{ THINGS: any }>({ configPath: config, persist: { path: join(folder, 'v3') }, envFiles: [] });
     ends.push(() => proxy.dispose());
