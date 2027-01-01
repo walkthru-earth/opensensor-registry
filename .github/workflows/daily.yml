@@ -19,7 +19,8 @@
 #                      own last index.json there, to know how long a Thing has
 #                      been failing. Without it nothing is published. When the
 #                      site gives any fault but 404 for it the build stops,
-#                      and nothing is published either
+#                      and nothing is published either, but for a run that is
+#                      started by hand with without_last_index
 #   FORM_SIGN_IN       true when the sign in of the form works. The page then
 #                      links to the form
 #   FORM_GUEST         true when the form without an account works. The start page
@@ -41,6 +42,11 @@ on:
     branches: [main]
     paths: ["things/**"]
   workflow_dispatch:
+    inputs:
+      without_last_index:
+        description: Go on also when the last index.json cannot be read. What only it knows is lost for good, see docs/output.md first
+        type: boolean
+        default: false
 
 permissions: {}
 
@@ -64,6 +70,9 @@ jobs:
       pages: write # To publish the site
       id-token: write # To sign in to the store and to Pages
     uses: ./.github/workflows/publish.yml
+    with:
+      # Only a person who starts the run by hand can set it. It is false for the schedule and for a merge.
+      without_last_index: ${{ github.event_name == 'workflow_dispatch' && inputs.without_last_index }}
 
   # Once a day is enough, so not after each merge. It has a limit on the Things
   # and on its time, and those that waited longest come first.

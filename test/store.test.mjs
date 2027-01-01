@@ -1440,6 +1440,13 @@ globalThis.fetch = async (url, ...more) => (url === 'https://net.example.org/ind
   assert.match(stdout, /^::error title=History::the last index\.json could not be read in 3 tries, HTTP 503/m);
   assert.doesNotMatch(stdout, /Written to/);
   assert.equal(index(), before);
+  // Only the word true lets it go on. GitHub gives false for a run that nobody set it for.
+  for (const word of ['false', '', '1']) assert.equal(run('build.mjs', { ...env, ANSWER: '503', WITHOUT_LAST_INDEX: word }).status, 1, word);
+  assert.equal(index(), before);
+  const lost = run('build.mjs', { ...env, ANSWER: '503', WITHOUT_LAST_INDEX: 'true' });
+  assert.equal(lost.status, 0, lost.stderr);
+  assert.match(lost.stdout, /^::warning title=History::the last index\.json could not be read in 3 tries, HTTP 503\. This run was started to go on without it/m);
+  assert.equal(JSON.parse(index()).history.status, 'unavailable');
 });
 
 test('without time the build says in its log what it did not read, and the validate command fails', () => {

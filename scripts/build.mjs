@@ -13,7 +13,7 @@
 // With --dev <folder> it is about a folder of development, docs/environments.md. It has no entries, so the Things are those that lie in
 // the folder, and the site has no address, no history and no form.
 // A Thing that fails does not fail the build, since the store of one owner must not stop the network. A Catalog that is not valid does, and so does a last
-// index.json that gives any fault but 404, docs/output.md#the-30-days. Nothing is written then.
+// index.json that gives any fault but 404, docs/output.md#the-30-days. Nothing is written then. WITHOUT_LAST_INDEX, when true, lets it go on in that case too.
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
@@ -37,7 +37,7 @@ import { usedThings } from './lib/used.mjs';
 // The font and the pictures that the page and the form both use.
 const BRAND = join(ROOT, 'brand');
 
-export const build = async ({ things, out, admin, brand = BRAND, languages = LANGUAGES, now, site, form = false, guest = false, desk = async () => ({ entries: [] }), options }) => {
+export const build = async ({ things, out, admin, brand = BRAND, languages = LANGUAGES, now, site, form = false, guest = false, mayLose = false, desk = async () => ({ entries: [] }), options }) => {
   const hasAdmin = existsSync(admin);
   const changed = [...brandErrors(brand), ...(hasAdmin ? adminErrors(admin) : [])];
   if (changed.length > 0) throw new Error(changed.join(', '));
@@ -45,7 +45,7 @@ export const build = async ({ things, out, admin, brand = BRAND, languages = LAN
   const spec = await loadSpec();
   await selfTest(spec);
   // First, since it says which Things were read longest ago. It throws when it cannot be read, and then no Thing is read and out stays as it is.
-  const history = await loadHistory(site, options);
+  const history = await loadHistory(site, { ...options, mayLose });
   const entries = entryNames(things).map((name) => readEntry(things, name));
   const given = { shuffle: now, lastRead: (entry) => lastRead(entry, history, now), ...options };
   const end = Date.now() + (options?.budgetMs ?? BUDGET_MS);
@@ -208,7 +208,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   };
   const index = isDev ? await buildDevelopment() : await build({
     things: join(ROOT, 'things'), out, admin: join(ROOT, 'admin'), now,
-    site: siteOf(process.env.SITE_URL), form: process.env.FORM_SIGN_IN === 'true', guest: process.env.FORM_GUEST === 'true',
+    site: siteOf(process.env.SITE_URL), form: process.env.FORM_SIGN_IN === 'true', guest: process.env.FORM_GUEST === 'true', mayLose: process.env.WITHOUT_LAST_INDEX === 'true',
     desk: deskThings,
   }).catch((e) => {
     if (!(e instanceof HistoryUnread)) throw e;

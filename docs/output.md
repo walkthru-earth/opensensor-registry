@@ -75,9 +75,39 @@ at the address in the repository variable `SITE_URL`. No other place has it.
 | --- | --- |
 | An index | It goes on, and `history.status` in the new `index.json` is `loaded` |
 | 404 in each of 3 tries | It goes on with a warning, and the status is `missing`. This is normal on the first run. Things that fail on that day have no last known data and are not in `catalog.json` until they pass. A Thing that this run does not read in time is not in it until a run reads it |
-| Anything else after 3 tries, such as 503, no answer or a page that is no index | **The build stops before it reads a Thing, and the run is red.** Nothing is published, so the page, the Catalogs of the shared store and the copy stay as they are. The next daily run tries again. To go on sooner start the run again when the site answers. An entry that was merged shows up then |
+| Anything else after 3 tries, such as 503, no answer or a page that is no index | **The build stops before it reads a Thing, and the run is red.** Nothing is published, so the page, the Catalogs of the shared store and the copy stay as they are. The next daily run tries again. To go on sooner start the run again when the site answers. An entry that was merged shows up then. When it does not get better, see [below](#when-the-last-index-cannot-be-read) |
 
 With no `SITE_URL` the status is `off`, and no site is published.
+
+### When the last index cannot be read
+
+For a maintainer, when each run stops with `the last index.json could not be read`. The words after it say why. Open `index.json` on the site too.
+
+| What is wrong | What to do |
+| --- | --- |
+| The site is slow or down | Wait, and start the run again |
+| The host name, its certificate or `SITE_URL` is wrong | Set that right, and start the run again. Nothing is lost |
+| **The published file is broken itself.** It opens, and it is cut short or is no index | Start one run that goes on without it, as below. Only a new site can replace the file |
+
+Use the last way for the last line only, since **what is lost does not come back**.
+
+- It is no longer known since when a Thing fails, and its last title and place are gone. One that fails on that day leaves `catalog.json` until it passes.
+- A Thing in the shared store that fails and sends nothing any more never passes again, so it leaves `catalog.json` for good.
+- A Thing that this run has no time for is not linked until a run reads it.
+- A mark of a store and the notes in `catalogs_late` start again.
+
+No file of a Thing and no entry changes. Things that pass stay as they are.
+
+1. Keep a copy of the broken file, since it can still show which Things were listed. `curl -sS -o ~/last-index.json https://registry.opensensor.space/index.json`
+2. Open **Actions**, **Daily**, **Run workflow** on `main`, and tick the box about the last `index.json`. Or run this.
+
+   ```sh
+   gh workflow run daily.yml -R walkthru-earth/opensensor-registry --ref main -f without_last_index=true
+   ```
+
+*Check.* `history.status` in the new `index.json` is `unavailable`, and the next run says `loaded`. The job `Store` can be red in that one run, since [the copy](network-copy.md#when-it-is-written) stays as it is when a Thing would leave it for this reason.
+
+The box is off in each new run, and the schedule and a merge never set it. When the file can be read after all, the run uses it and nothing is lost.
 
 No workflow deletes a file in `things/`. The output is not committed, because `last_checked` changes every
 day and a commit would need a job that can write to this repository.

@@ -45,7 +45,7 @@ write holds only while the file is still the one that the plan read.
 | --- | --- |
 | The build fails, its Catalog is not valid, or the site gives any fault but 404 for the last `index.json` | Nothing is published at either address |
 | The Catalog links no Thing | The copy stays as it is, and the job `store` fails |
-| The site has no last `index.json`, which is a 404, and a Thing that still has an entry would leave the copy for that reason | The same |
+| The site has no last `index.json`, which is a 404, or [the run went on without it](output.md#when-the-last-index-cannot-be-read), and a Thing that still has an entry would leave the copy for that reason | The same |
 | A file at the root is not from here | The same, in each run until a person takes that file away |
 | The store does not answer, or a file changed after the plan | The same |
 | The plan of the copy cannot be handed from one job to the other | The same |
@@ -55,7 +55,7 @@ write holds only while the file is still the one that the plan read.
 In each case the run is red. The shared store and the page do not wait for the copy. All its steps come after theirs, and none of them can end the job `build`.
 The next good run mends the copy, with these exceptions.
 
-- **A site that lost its `index.json` is noticed for one run only.** The run after a 404 also publishes a new `index.json`, which has forgotten since when a Thing fails and its
+- **A site that lost its `index.json` is noticed for one run only.** The run after a 404, or one that went on without the file, also publishes a new `index.json`, which has forgotten since when a Thing fails and its
   last known title. The next run reads that one. So a Thing that still fails then leaves both addresses before its 30 days are over, and that run is green. It is
   back once it passes. This comes from the build, see [the 30 days](output.md#the-30-days), and not from the copy.
 - **The last Thing stays listed.** When the only linked Thing is removed, the build links none, so the root keeps its title and address and each run is red. When the removal is

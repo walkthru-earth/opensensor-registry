@@ -35,8 +35,9 @@ const readIndex = async (site, options) => {
 
 // Gives { status, message, generated, things }. Only a site that says 404 in each try has no last index, and the run goes on. The message goes into the
 // log and into the new index.json, so that is never silent. Any other fault is tried again too, also an answer that is no index, and then it
-// throws HistoryUnread, so the run stops and the published site stays.
-export const loadHistory = async (site, options = {}) => {
+// throws HistoryUnread, so the run stops and the published site stays. With mayLose a person said that the run goes on all the same. An index that can be
+// read is used then too, so that never takes away more than it must.
+export const loadHistory = async (site, { mayLose = false, ...options } = {}) => {
   const none = (status, message) => ({ status, message, things: new Map() });
   if (!site) return none('off', 'SITE_URL is not set, so no earlier index was read');
   const { tries = 3, waitMs = 2000 } = options;
@@ -51,7 +52,9 @@ export const loadHistory = async (site, options = {}) => {
     if (left > 0) await new Promise((done) => { setTimeout(done, waitMs); });
   }
   if (fault === undefined) return none('missing', 'the site has no index.json. This is normal on the first run, and later it means the history is lost');
-  throw new HistoryUnread(`the last index.json could not be read in ${tries} tries, ${fault}. The build stops here, so what is published stays as it is. Start the run again when the site answers`);
+  const what = `the last index.json could not be read in ${tries} tries, ${fault}`;
+  if (mayLose) return none('unavailable', `${what}. This run was started to go on without it, so what only that file knew is lost`);
+  throw new HistoryUnread(`${what}. The build stops here, so what is published stays as it is. Start the run again when the site answers. When it does not get better, see docs/output.md#when-the-last-index-cannot-be-read`);
 };
 
 // A time of the last index that is not after limit, written again in the short form, or null.
