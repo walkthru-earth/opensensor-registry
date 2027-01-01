@@ -9,10 +9,9 @@ Source Cooperative finds the Things of all owners.
 | `https://registry.opensensor.space/catalog.json` | The network Catalog. This is the canonical one | The job `deploy` |
 | `<root>/catalog.json`, `README.md`, `AGENTS.md` | The copy | The job `store` |
 | `<root>/dev/` | The shared store, with a root Catalog of its own | The job `store`, [store-catalogs.md](store-catalogs.md) |
-| `<root>/_archive/` | Old data that is not in use. No Catalog links it | Nothing here |
 
 In these docs **the shared store** is `dev/`, and **the root** is that of the product above it. `dev/` is a folder for development. The
-[hosted Things](hosting.md) keep their files there until a public folder opens. Then `dev/` and `_archive/` leave the product.
+[hosted Things](hosting.md) keep their files there until a public folder opens. Then `dev/` leaves the product.
 
 ## How the Catalogs relate
 
@@ -47,7 +46,7 @@ write holds only while the file is still the one that the plan read.
 | The build fails, or its Catalog is not valid | Nothing is published at either address |
 | The Catalog links no Thing | The copy stays as it is, and the job `store` fails |
 | The last `index.json` was not read, and a Thing that still has an entry would leave the copy for that reason | The same |
-| A file at the root is not from here | The same, unless `_archive/air-quality-archive/` has a file of that name with the same bytes |
+| A file at the root is not from here | The same, in each run until a person takes that file away |
 | The store does not answer, or a file changed after the plan | The same |
 | The plan of the copy cannot be handed from one job to the other | The same |
 | Only `deploy` fails | The copy is new and the page is the one of the last run. The run is red |
@@ -64,8 +63,8 @@ The next good run mends the copy, with these exceptions.
 - **An old answer can hide a change for one run.** When the store answers a read with an old file that is the same as the new one, the plan counts it as
   unchanged and the run is green. The next true answer mends it. Any other old answer ends in a write that the store refuses.
 
-`store-upload.mjs --network-copy` takes only the three names at the root. So `dev/`, `_archive/` and any
-other folder are out of reach, whatever a plan says.
+`store-upload.mjs --network-copy` takes only the three names at the root. So `dev/` and any other folder
+are out of reach, whatever a plan says.
 
 ## What the validators say
 
@@ -92,7 +91,7 @@ leaves the root alone with a notice.
    node scripts/network-copy.mjs https://data.source.coop/walkthru-earth/opensensor-space
    ```
 
-   The files are in `artifacts/network-copy/`. A root with files of somebody else gives an error here. Copy them into the archive first.
+   The files are in `artifacts/network-copy/`. A root with files of somebody else gives an error here. Keep a copy of them in another place, then delete them by hand.
 2. Set the variable. The next run of the daily workflow writes the copy.
 
    ```sh

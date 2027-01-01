@@ -58,22 +58,27 @@ Things. The gateway of development writes only into the folders for Things and a
 - type the folder in each command by hand that writes or deletes, such as `.../opensensor-space-dev/dev/`, and look at `--dryrun` first
 - never delete the product to clean up. Delete the files of one folder.
 
-**Compare it** before step 8 of [the switch](#the-switch) deletes an old folder. This is a second look beside the lists of the copy itself. It only reads, takes no sign in and needs about ten minutes. Run it in an empty folder outside of the repository, since it leaves its lists there.
+These folders are gone from production since 2027-01-01. Their files are here and in the second copy, and nowhere else is a copy to rely on.
+
+| Deleted folder | Files | Where they are now |
+| --- | --- | --- |
+| `enviroplus/` | 46,529 | `archive/enviroplus/` |
+| `enviroplus-health/` | 44,225 | `archive/enviroplus-health/` |
+| `openaq/` | 2,700 | `archive/air-quality-archive/openaq/` |
+| `_archive/`, a first copy of a part of the old data | 16,047 | The same paths in `archive/` |
+
+**Compare the rest** before step 8 of [the switch](#the-switch) deletes an old folder. This is a second look beside the lists of the copy itself. It only reads, takes no sign in and needs less than a minute. Run it in an empty folder outside of the repository, since it leaves its lists there.
 
 ```bash
 list() { aws s3api list-objects-v2 --no-sign-request --endpoint-url https://data.source.coop --region us-west-2 --bucket walkthru-earth \
   --prefix "$1/" --query 'Contents[].[Key,Size,ETag]' --output text > raw.txt && sed "s|^$1/||" raw.txt | LC_ALL=C sort > "$2" && [ -s "$2" ] && ! grep -qx None "$2"; }
 compare() { list "opensensor-space/$1" old.txt && list "opensensor-space-dev/$2" new.txt || { echo "$1 STOP, a list is empty or was cut short"; return 1; }
   LC_ALL=C comm -23 old.txt new.txt > "missing-$1.txt"; echo "$1 has $(wc -l < old.txt) files, and $(wc -l < "missing-$1.txt") are not in $2"; }
-compare _archive archive
-compare enviroplus archive/enviroplus
-compare enviroplus-health archive/enviroplus-health
-compare openaq archive/air-quality-archive/openaq
 compare openaq-aggregates archive/air-quality-archive/openaq-aggregates
 compare share archive/share
 ```
 
-*Check.* Each of the six lines ends with 0 files that are not there, and none says STOP. The archive has more files than `_archive/`, since the other folders are in it too. A file counts as missing when its name, size or ETag differs. The ETag also differs
+*Check.* Each of the two lines ends with 0 files that are not there, and none says STOP. A file counts as missing when its name, size or ETag differs. The ETag also differs
 when a file was sent in parts, so download both and compare them.
 *Way back.* While the old folder is still there, copy what `missing-<folder>.txt` names again.
 
@@ -238,7 +243,7 @@ npm run build -- --dev dev
 
 ## The switch
 
-It moves production from `dev/` to `things/`. Do the steps in this order, on one day, and stop at the first check that fails. Until step 8 nothing is deleted.
+It moves production from `dev/` to `things/`. Do the steps in this order, on one day, and stop at the first check that fails. Before step 8 no step deletes a file.
 
 **Choose first what happens to the boards that write to `dev/`.**
 
@@ -289,7 +294,7 @@ A Parquet file and a File Item have only relative links, so a move does not chan
 7. **Look at [who may write](#who-may-write) again**, once every Thing in our product has a line in `gateway/hosted.json` and sends its files through the gateway. Then take away what is not in the table.
    *Check.* A next file of each board arrives. *Way back.* The same command with `=write`.
 8. **Clean up**, only after a clear yes to the exact list and number of files, and only when nothing reads the old folders any more. The app has the folder for hosted Things in its code, so
-   its release with `things/` comes before a place for anyone else. The folders are `dev/`, `_archive/`, `enviroplus/`, `enviroplus-health/`, `openaq/`, `openaq-aggregates/` and `share/`.
+   its release with `things/` comes before a place for anyone else. The folders that are left are `dev/`, `openaq-aggregates/` and `share/`, and each waits for a yes of its own.
    - All but `dev/` go only when [the comparison](#the-archive) finds nothing missing and the second copy outside of the store is checked too.
    - `dev/` has no copy in the archive. In way A the boards send what is on their cards to `things/`, and in way B nothing of it. So first keep a copy outside of the store of each file that is not in `things/`, or say yes to its loss.
 
