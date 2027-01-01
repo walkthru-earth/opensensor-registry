@@ -22,7 +22,7 @@ END;
 
 -- REPLACE takes a line away without the next trigger.
 CREATE TRIGGER things_version_stays BEFORE INSERT ON things
-WHEN EXISTS (SELECT 1 FROM things WHERE id = NEW.id AND version > NEW.version)
+WHEN EXISTS (SELECT 1 FROM things WHERE id = NEW.id AND version >= NEW.version)
 BEGIN
   SELECT RAISE(ABORT, 'a version only rises');
 END;

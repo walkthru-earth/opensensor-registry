@@ -176,7 +176,7 @@ test('the tables keep a version that only rises, and each line for good', () => 
   const { sqlite } = startDatabase(HOST);
   const add = (id: string, version: unknown, how = 'INSERT') => sqlite.prepare(`${how} INTO things (id, version) VALUES (?, ?)`).run(id, version as number);
   add(OTHER, VERSION);
-  for (const how of ['INSERT', 'INSERT OR REPLACE', 'REPLACE']) assert.throws(() => add(OTHER, VERSION - 1, how), /rises|UNIQUE/, how);
+  for (const how of ['INSERT', 'INSERT OR REPLACE', 'REPLACE', 'INSERT OR IGNORE']) for (const version of [VERSION - 1, VERSION]) assert.throws(() => add(OTHER, version, how), /rises/, how);
   for (const change of [`UPDATE things SET version = ${VERSION - 1}`, `UPDATE things SET id = '${THING}'`, 'UPDATE things SET version = 0', "UPDATE things SET version = 'x'", 'DELETE FROM things']) assert.throws(() => sqlite.exec(change), undefined, change);
   for (const [id, version] of [[THING.toUpperCase(), 1], [THING.slice(1), 1], [`${THING} `, 1], [THING, 0], [THING, 1.5], [THING, null]]) assert.throws(() => add(id as string, version), undefined, `${id} ${version}`);
   sqlite.exec(`UPDATE things SET version = ${VERSION + 1}`);
