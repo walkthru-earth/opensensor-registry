@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { after, test } from 'node:test';
 import { handle, type Env } from '../src/index.ts';
 import { secretOf } from '../src/keys.ts';
-import { COUNTED, LEAST, type Database } from '../src/list.ts';
+import { COUNTED, LEAST, NEW_DAY, NEW_PAIR, type Database } from '../src/list.ts';
 import { readDevSettings, readSettings } from '../../scripts/lib/hosting.mjs';
 import { startDatabase } from './database.ts';
 import { COLLECTION, CREATE, HOST, ITEM, MASTER, NOW, OTHER, OVERWRITE, PARQUET, THING, VERSION, amzDate, boardPut, collection, item, parquet, startSource, type Change } from './support.ts';
@@ -25,7 +25,7 @@ const body = parquet('', `{"thing":{"id":"${OTHER}","mobility":"fixed"}}`);
 const start = async (fields: Record<string, string | number | null> = {}, more: Partial<Env> = {}) => {
   const source = await startSource();
   all.push(source);
-  const { sqlite, database } = startDatabase(HOST);
+  const { sqlite, database, asked } = startDatabase(HOST);
   const line: Record<string, string | number | null> = { id: OTHER, version: VERSION, ...fields };
   sqlite.prepare(`INSERT INTO things (${Object.keys(line).join(', ')}) VALUES (${Object.keys(line).map(() => '?').join(', ')})`).run(...Object.values(line));
   const env: Env = { ...source.env, THINGS: database, ...more };
@@ -35,7 +35,7 @@ const start = async (fields: Record<string, string | number | null> = {}, more: 
   };
   const set = (text: string) => sqlite.exec(`UPDATE things SET ${text}`);
   const now = () => ({ ...sqlite.prepare('SELECT files, bytes, day, day_bytes FROM things').get() });
-  return { source, env, send, set, now };
+  return { source, env, sqlite, asked, send, set, now };
 };
 const [GOOD, WAIT, LATER, STOP] = [[200, undefined], [429, 'SlowDown'], [503, 'ServiceUnavailable'], [403, 'InvalidAccessKeyId']];
 const at = (n: number) => PARQUET.replace('2300', `2300_${String(n).padStart(2, '0')}`);
@@ -124,6 +124,39 @@ test('a new Thing can send so many bytes, to the last one', async () => {
   const { send, now } = await start({ bytes: 64 * MIB - 2 * LEAST });
   assert.deepEqual([await send(at(11)), await send(at(12)), await send(at(13)), await send(OVERWRITE)], [GOOD, GOOD, WAIT, WAIT]);
   assert.deepEqual(now(), { files: 2, bytes: 64 * MIB, day: 0, day_bytes: 0 });
+});
+
+test('a new Thing changes the database so many times in a day and no more, and a pair stays whole', async () => {
+  const { source, send, set, sqlite, asked } = await start();
+  const count = () => { const { new_day: day, new_changes: changes } = sqlite.prepare('SELECT new_day, new_changes FROM things WHERE id = ?').get(OTHER) as Record<string, number>; return [day, changes]; };
+  const line = () => ({ ...sqlite.prepare('SELECT * FROM things WHERE id = ?').get(OTHER) });
+  assert.deepEqual([await send(at(11)), await send(at(11)), await send(OVERWRITE), count()], [GOOD, [412, 'PreconditionFailed'], GOOD, [DAY, 3]]);
+  // The last one that counts is a data file. Its File Item still follows, also after some lost answers, and nothing else goes in.
+  set(`new_changes = ${NEW_DAY - 1}`);
+  assert.deepEqual(await send(at(12)), GOOD);
+  const before = line();
+  const stored = source.got.length;
+  for (const name of [at(11), at(13), OVERWRITE, GUIDE, CREATE]) assert.deepEqual(await send(name), WAIT, name);
+  assert.deepEqual([line(), source.got.length], [before, stored]);
+  assert.deepEqual([await send(itemOf(at(12)), ITEMS), count()], [GOOD, [DAY, NEW_DAY + 1]]);
+  for (let n = 1; n < NEW_PAIR; n += 1) assert.deepEqual(await send(n % 2 ? at(12) : itemOf(at(12)), n % 2 ? {} : ITEMS), [412, 'PreconditionFailed']);
+  const end = line();
+  for (const [name, change] of [[at(12), {}], [itemOf(at(12)), ITEMS]] as [string, Change][]) assert.deepEqual(await send(name, change), WAIT);
+  assert.deepEqual([line(), count()], [end, [DAY, NEW_DAY + NEW_PAIR]]);
+  // Many at once cannot pass it together.
+  set(`new_changes = ${NEW_DAY - 3}`);
+  const answers = await Promise.all(Array.from({ length: 12 }, (_, n) => send(at(n + 20))));
+  assert.deepEqual([answers.filter(([status]) => status === 200).length, count()], [3, [DAY, NEW_DAY]]);
+  // The next day in UTC starts again, and a full Thing has none of this.
+  const ms = NOW - (NOW % 86_400_000) + 86_400_000;
+  source.state.minutes = 48 * 60;
+  source.clock.now = ms;
+  assert.deepEqual([await send(at(40), { date: amzDate(ms) }), count()], [GOOD, [DAY + 1, 1]]);
+  set(`new_changes = ${NEW_DAY + NEW_PAIR}, valid = 1`);
+  asked.length = 0;
+  assert.deepEqual([await send(at(41), { date: amzDate(ms) }), count()], [GOOD, [DAY + 1, NEW_DAY + NEW_PAIR]]);
+  assert.equal(asked.filter((query) => query.startsWith('UPDATE')).length, 0);
+  for (const wrong of ['new_day = -1', 'new_changes = NULL']) assert.throws(() => set(wrong));
 });
 
 test('a small file counts as 4 KiB and a larger one as what it is', async () => {
@@ -245,5 +278,5 @@ test('both gateways have the same allowances, and the docs name them', () => {
   assert.deepEqual(numbers(readSettings()), ['2000', '64', '512']);
   assert.deepEqual(numbers(readDevSettings()), numbers(readSettings()));
   const docs = readFileSync(new URL('../../docs/hosting.md', import.meta.url), 'utf8');
-  for (const text of ['2,000 files or 64 MiB', '512 MiB in a day', `one file in ${COUNTED}`]) assert.ok(docs.includes(text), text);
+  for (const text of ['2,000 files or 64 MiB', '512 MiB in a day', `one file in ${COUNTED}`, `${NEW_DAY.toLocaleString('en')} files of a new Thing`]) assert.ok(docs.includes(text), text);
 });
