@@ -28,7 +28,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          # A step below compares gateway/hosted.json with its past.
+          # A step below compares the lists of gateway/ with their past.
           fetch-depth: 0
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: npm test
@@ -39,7 +39,7 @@ jobs:
         working-directory: intake
         env:
           WRANGLER_SEND_METRICS: "false"
-      # No key of a hosted board may come back, docs/hosting.md.
+      # No key of a hosted board may come back, and no yes of a Thing that moves, docs/hosting.md.
       - run: node gateway/ready.mjs --list
       # The Worker in gateway/, the same way.
       - run: npm ci --ignore-scripts --no-audit --no-fund

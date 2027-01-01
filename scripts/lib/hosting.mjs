@@ -1,9 +1,11 @@
 // The Things in the shared place at Source Cooperative, docs/hosting.md. gateway/hosted.json lists them with the version of their key, and
 // gateway/wrangler.toml says where their files go. The Worker in gateway/ uses the same two files. The gateway of development has a list
-// of its own, gateway/hosted-dev.json, and its settings are in places.json, docs/environments.md.
+// of its own, gateway/hosted-dev.json, and its settings are in places.json, docs/environments.md. gateway/moving.json and
+// gateway/moving-dev.json say since when a Thing of the same side may publish files from a time when it moves.
 import { execFileSync } from 'node:child_process';
 import { lstatSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, relative, sep } from 'node:path';
+import { QUARTER_MS, movingSince } from '../../gateway/src/files.ts';
 import { UUID, checkOf, versionOf } from '../../gateway/src/keys.ts';
 import { PLACES } from './places.mjs';
 import { ROOT } from './spec.mjs';
@@ -11,20 +13,51 @@ import { ROOT } from './spec.mjs';
 export { UUID };
 export const HOSTED_FILE = join(ROOT, 'gateway/hosted.json');
 export const HOSTED_DEV_FILE = join(ROOT, 'gateway/hosted-dev.json');
+export const MOVING_FILE = join(ROOT, 'gateway/moving.json');
+export const MOVING_DEV_FILE = join(ROOT, 'gateway/moving-dev.json');
 const SETTINGS_FILE = join(ROOT, 'gateway/wrangler.toml');
 
 export const textOf = (hosted) => `${JSON.stringify(Object.fromEntries(Object.entries(hosted).sort(([a], [b]) => (a < b ? -1 : 1))), null, 2)}\n`;
 
 // One line for each Thing in the order of the UUIDs, so a pull request shows exactly what it changes.
-export const readHosted = (file = HOSTED_FILE) => {
+const readList = (file, isRight, what) => {
   const text = readFileSync(file, 'utf8');
-  const hosted = JSON.parse(text);
-  if (typeof hosted !== 'object' || hosted === null || Array.isArray(hosted)) throw new Error(`${basename(file)} is not an object`);
-  for (const id of Object.keys(hosted)) if (!UUID.test(id) || !versionOf(hosted, id)) throw new Error(`${basename(file)} has a line that is no UUID with a version, ${id}`);
-  if (textOf(hosted) !== text) throw new Error(`${basename(file)} is not written as host-thing.mjs writes it, or names a Thing twice`);
-  return hosted;
+  const list = JSON.parse(text);
+  if (typeof list !== 'object' || list === null || Array.isArray(list)) throw new Error(`${basename(file)} is not an object`);
+  for (const id of Object.keys(list)) if (!UUID.test(id) || !isRight(list, id)) throw new Error(`${basename(file)} has a line that is no UUID with ${what}, ${id}`);
+  if (textOf(list) !== text) throw new Error(`${basename(file)} is not written as host-thing.mjs writes it, or names a Thing twice`);
+  return list;
 };
+export const readHosted = (file = HOSTED_FILE) => readList(file, versionOf, 'a version');
 
+export const timeText = (ms) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, 'Z');
+// The time in the form of moving.json. A yes counts from the start of a quarter of an hour, where the window of a file starts too. So no file
+// from before it goes in, and each file from then on does.
+export const nextQuarter = (now) => timeText(Math.ceil(now / QUARTER_MS) * QUARTER_MS);
+// A new yes counts from a day later, so that its pull request can be merged before that time. lateYeses refuses it after that, and so no
+// yes ever reaches back to a trip that is on a card already.
+export const LEAD_MS = 24 * 60 * 60_000;
+// The Worker reads the time with the same function. One that is further in the future is a mistake, and no earlier one could follow it, see
+// endedVersions.
+export const readMoving = (file = MOVING_FILE, now = Date.now()) => readList(file, (moving, id) => {
+  let since;
+  try { since = movingSince(moving, id); } catch { return false; }
+  return since < now + LEAD_MS + QUARTER_MS && timeText(since) === moving[id];
+}, 'the time of a yes, a quarter of an hour that is at most a day ahead');
+
+// Both lists of one side. A yes on one side never counts on the other.
+export const listsOf = (side = 'production') => (side === 'development'
+  ? { hosted: readHosted(HOSTED_DEV_FILE), moving: readMoving(MOVING_DEV_FILE) } : { hosted: readHosted(), moving: readMoving() });
+// The Things with a yes that are not hosted, so that the end of a key ends the yes too.
+export const strangersOf = ({ hosted, moving }) => Object.keys(moving).filter((id) => !Object.hasOwn(hosted, id));
+
+// Why a hosted Thing may not be shown, or undefined. It is a rule about the shared place and not about the data, so it is here and not in
+// the validator. A Thing in the store of its owner is no matter of this.
+export const movingError = (id, collection, { hosted, moving }) => (
+  collection['opensensor:mobility'] === 'moving' && Object.hasOwn(hosted, id) && !Object.hasOwn(moving, id)
+    ? 'the Thing moves, and the shared place has no yes of its owner for that, see docs/hosting.md#a-sensor-that-moves' : undefined);
+
+// Writes any of the four lists.
 export const writeHosted = (hosted, file = HOSTED_FILE) => {
   writeFileSync(`${file}.new`, textOf(hosted), { flag: 'wx' });
   renameSync(`${file}.new`, file);
@@ -34,28 +67,63 @@ export const writeHosted = (hosted, file = HOSTED_FILE) => {
 // that has ended never works again.
 export const nextVersion = (old = 0, now = Date.now()) => Math.max(Number(new Date(now).toISOString().replace(/\D/g, '').slice(0, 14)), old + 1);
 
-// The Things whose version in the list is not a new one. A line may come or change only with a version above each one the
-// Thing had before, or an ended key would work again, as after a pull request is taken back. The past is the one of the
-// branch that is checked out, with one step for each merge.
-export const endedVersions = (root, path = 'gateway/hosted.json') => {
+// The list as each commit left it, with the time of the commit, the oldest first. The past is the one of the branch, with one step for
+// each merge, so on main the time is the one of the merge. A commit that took the file away, or that broke it, has no line in use.
+const pastOf = (root, path, ref = 'HEAD') => {
   const git = (...args) => execFileSync('git', ['-C', root, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
   if (git('rev-parse', '--is-shallow-repository').trim() !== 'false') throw new Error('this checkout has no full history, so the versions cannot be compared');
+  return git('log', '--first-parent', '--reverse', '--format=%H %ct', ref, '--', path).split('\n').filter(Boolean).map((line) => {
+    const [commit, seconds] = line.split(' ');
+    let list = {};
+    try { list = JSON.parse(git('show', `${commit}:${path}`)); } catch { /* none */ }
+    return { at: Number(seconds) * 1000, list };
+  });
+};
+
+// The Things whose version in the list is not a new one. A line may come or change only with a version above each one the
+// Thing had before, or an ended key would work again, as after a pull request is taken back. The time of a yes follows the same
+// rule, so files from before a yes was taken back cannot come in later.
+export const endedVersions = (root, path = 'gateway/hosted.json') => {
   const [highest, ended] = [new Map(), new Set()];
+  const rankOf = (version) => (typeof version === 'string' ? Date.parse(version) : version);
   let last = {};
-  for (const commit of git('log', '--first-parent', '--reverse', '--format=%H', '--', path).split('\n').filter(Boolean)) {
-    let hosted = {};
-    // A commit that took the file away, or that broke it, has no key in use.
-    try { hosted = JSON.parse(git('show', `${commit}:${path}`)); } catch { /* none */ }
+  for (const { list: hosted } of pastOf(root, path)) {
     for (const id of Object.keys(last)) if (!Object.hasOwn(hosted, id)) ended.delete(id);
     for (const [id, version] of Object.entries(hosted)) {
       if (Object.hasOwn(last, id) && last[id] === version) continue;
-      if (version > (highest.get(id) ?? 0)) ended.delete(id);
+      const [rank, before] = [rankOf(version), highest.get(id) ?? 0];
+      if (rank > before) ended.delete(id);
       else ended.add(id);
-      highest.set(id, Math.max(version, highest.get(id) ?? 0));
+      highest.set(id, Math.max(rank, before));
     }
     last = hosted;
   }
   return [...ended].sort();
+};
+
+// The Things whose yes counts from before the commit that brought it, or from before now when it is in no commit yet. Such a yes would let in
+// the trips that a card has already, and nobody can take them back. A line of main that a branch got by a merge has a later commit there, so
+// what counts for it is its own commit on main. Never move or rename the file without a change here, or each line counts as a new one.
+export const lateYeses = (root, path = 'gateway/moving.json', now = Date.now()) => {
+  const lateIn = (past) => {
+    const late = new Set();
+    let last = {};
+    for (const { at, list } of past) {
+      for (const id of Object.keys(last)) if (!Object.hasOwn(list, id)) late.delete(id);
+      for (const [id, time] of Object.entries(list)) {
+        if (Object.hasOwn(last, id) && last[id] === time) continue;
+        if (Date.parse(time) >= at) late.delete(id);
+        else late.add(id);
+      }
+      last = list;
+    }
+    return { late, last };
+  };
+  const { late, last } = lateIn([...pastOf(root, path), { at: now, list: JSON.parse(readFileSync(join(root, path), 'utf8')) }]);
+  if (late.size === 0) return [];
+  let main = { late: new Set(), last: {} };
+  try { main = lateIn(pastOf(root, path, 'origin/main')); } catch { /* A checkout with no origin has nothing to compare with. */ }
+  return [...late].filter((id) => main.last[id] !== last[id] || main.late.has(id)).sort();
 };
 
 // The [vars] of the Worker, which are plain texts.

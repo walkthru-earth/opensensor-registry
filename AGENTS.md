@@ -19,8 +19,8 @@ builds a network Catalog. Read [README.md](README.md) first.
 | `brand/` | The logo, icons and fonts of the pages and the form, [docs/brand.md](docs/brand.md). `intake/public/` has copies, so change both |
 | `intake/public/lang/` | The texts of the network page and the page for guests, one file for each language, read by `scripts/lib/languages.mjs`, [docs/languages.md](docs/languages.md) |
 | `intake/` | The Cloudflare Worker with the page that opens a pull request for a person without a GitHub account, [docs/guest.md](docs/guest.md). TypeScript, with its own lock file |
-| `gateway/` | A second Cloudflare Worker, which takes the uploads of Things without a store and writes them to source.coop, [docs/hosting.md](docs/hosting.md). TypeScript, with its own lock file. `hosted.json` is the list of those Things. `dev.mjs`, `hosted-dev.json` and `src/development.ts` are the same Worker for tests, [docs/environments.md](docs/environments.md#the-gateway-of-development) |
-| `scripts/host-thing.mjs`, `scripts/lib/hosting.mjs` | Add a Thing to that list and write the key of its board |
+| `gateway/` | A second Cloudflare Worker, which takes the uploads of Things without a store and writes them to source.coop, [docs/hosting.md](docs/hosting.md). TypeScript, with its own lock file. `hosted.json` is the list of those Things, and `moving.json` of those that may publish trips. `dev.mjs`, `hosted-dev.json`, `moving-dev.json` and `src/development.ts` are the same Worker for tests, [docs/environments.md](docs/environments.md#the-gateway-of-development) |
+| `scripts/host-thing.mjs`, `scripts/lib/hosting.mjs` | Add a Thing to that list and write the key of its board, and write down the yes of one that moves |
 | `docs/checks.md`, `docs/output.md`, `docs/setup.md` | The limits of the checks and how a mark ends, the fields of `index.json`, and the setup of the repository. README has the short form |
 | `test/`, `intake/test/`, `gateway/test/` | All tests, `npm test` |
 
@@ -129,9 +129,18 @@ Rules that hold in every repo.
   A new name needs a pattern of its own in `files.ts`, and no name of `HOST_FILE` may match one.
 - A fault that is not the board's own is 503 there, never 401, 403 or 404, since a board stops on those. No key, token, UUID or fetched text goes into its log, and
   no secret or text of source.coop into an answer. `SETTINGS_CHECK` finds a wrong secret or setting before any other check.
+- `ObjectNotAccepted` with 400 is final, since a board passes over the file and does not offer it again by itself. The spec has it in "Refused files". `passedOver` in `files.ts` names the faults, which are
+  the date, the mobility, the size and a footer of a data file that is damaged or of another Thing, and the size alone of a File Item. A Collection, a guide and a probe never get it, nor does a fault of a key, a license, an address,
+  the number of requests or a transfer. Tests check it.
+  A file that is refused for its date or size is read first, up to `DROPPED_BYTES`, since a board reads no answer before it has sent all. That limit stays above the largest file of the firmware.
+- A moving file goes in only when the owner said yes and its window starts at or after the time in `gateway/moving.json` of the same side. That time is the start of a quarter of an hour, so no
+  window is partly before it. A line that cannot be read is a 503 and never a refusal. A data file that does not say if the Thing moves is refused. That file holds UUIDs and times and
+  never who asked or how. It is written by `scripts/host-thing.mjs --moving` only, a time is always later than each one before and never earlier than the commit that brings it to main, and each Thing in it is in the list of keys of its side.
+  `movingError` marks a hosted Thing that moves with no line. The notice in the form and in [docs/hosting.md](docs/hosting.md#a-sensor-that-moves) says the risks and never promises that a home is hidden.
+  [Which names become public](docs/hosting.md#which-names-become-public) names every place where a name can stand next to the UUID. Keep it complete, and never send a person who asked by mail to a public form or to an entry with a contact.
 - The day of a file may be one day ahead and `updated` of a Collection two, since it is the end of the last file. `files.ts` and `plan-guard.mjs` have the same limits.
 - Source Cooperative hosts the files of the shared store. Walkthru.Earth runs that place and the upload service, gives the keys and does removals. Never write that Walkthru.Earth hosts files. Tests check it.
-- The sizes in `files.ts` are what a board can write, and a file above them stops the board, so follow the firmware. `MAX_FILES` and `MAX_STORED` in `plan-guard.mjs` are the limit of one Thing in a shared store.
+- The sizes in `files.ts` are what a board can write, and a data file above them is refused for good, so follow the firmware. `MAX_FILES` and `MAX_STORED` in `plan-guard.mjs` are the limit of one Thing in a shared store.
 - A file must never cost the other Things their session at source.coop. Only 401, 403 and a 400 with exactly the code `ExpiredToken` end it, and a forced sign in waits 10 seconds. Any other 400 is the fault of one file.
 - `readDevSettings` in `scripts/lib/hosting.mjs` is the one check that keeps the commands for development away from the Worker and the host of production. Each of them goes through it, nothing of production does, and
   the name in `gateway/package.json` is never the one of a Worker. Tests check it.
@@ -153,7 +162,7 @@ Rules that hold in every repo.
   `intake/public/guest.js`.
 - The page for guests changes its language in place. A text of a language file reaches the page as a text node only,
   and the choice is not stored.
-- An email address may stand only in `contact` of an entry. Never print a contact on
+- An email address may stand only in `contact` of an entry. The one exception is the public address of Walkthru.Earth, on the page and in the guide for guests and for a Thing that moves. Never print a contact on
   a page or in `index.json`. Tests use example.org. No keys and no signed URLs.
 - Plain short English with no long dashes. Say what was tested and what was not.
 
@@ -182,7 +191,6 @@ Not built, on purpose.
   Portolan specification asks. A moving Thing has no cell and no Collection names a
   country, so the grouping needs a decision first.
 - List the shared store by month. The listings of `store-catalog.mjs` have 30 minutes, about 25 years of data of all Things together.
-- A hosted place for a Thing that moves. It is fixed sensors only for now, and `gateway/src/files.ts` refuses the others.
 - Remove `tools/upload_catalog.*` and its test from opensensor-space-firmware. The test is here now, `test/store-catalog.test.mjs`.
 - An issue that mentions the contact after some failed days. It needs `issues: write`.
 - A proof file beside `collection.json` that names the GitHub user.
