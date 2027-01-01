@@ -89,6 +89,8 @@ const setState = ({ task, id }, { where = ['--remote'], kind = 'production', hos
   if (line.id !== id) throw new Error(`${nothing}. There is no such place on this side. The database of ${at}, does not have ${id}. Look at each digit, and at the side${also && `. ${also}`}`);
   if (!isDone(line)) throw new Error(`nothing was changed, since ${id} has ended at ${at}, and that stays so. Only a new key goes on, docs/hosting.md#a-new-key${also && `. ${also}`}`);
   say(isDone(before) ? `Nothing was changed. ${id} ${WORDS[task][1]} at ${at}` : `${id} ${WORDS[task][0]} at ${at}, from the next file on`);
+  // The list is made from the folders in the store and never asks here.
+  if (kind === 'production' && ['hold', 'end'].includes(task)) say('Its files stay, and so does its place in the public list when it has one. To take it out of the list, docs/hosting.md#the-public-list');
   if (task === 'full' && line.stopped === 'hold') complain(`warning, ${id} is still on hold, so its board waits until it is free`);
   if (also) complain(`warning, ${also}`);
 };

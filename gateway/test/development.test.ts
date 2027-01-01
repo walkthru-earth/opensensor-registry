@@ -264,6 +264,8 @@ test('the switch of the desk moves for its own side alone, with one question and
       const { status, stdout, calls: asked } = run(script, task, ENTRY);
       assert.deepEqual([status, asked.length, states()], [0, 1, { [name]: { [ENTRY]: state } }]);
       assert.ok(stdout.includes(`${ENTRY} ${said} at ${side}`), stdout);
+      // Only production has a public list.
+      assert.equal(/public list .* docs\/hosting\.md#the-public-list/.test(stdout), name === SIDES[1][1] && ['hold', 'end'].includes(task), `${name} ${task}`);
     }
     for (const task of ['hold', 'free', 'full']) assert.match(quiet(run(script, task, ENTRY).stderr), /^nothing was changed, since .* has ended at /);
     // One with no place, as after a wrong digit, gets no line and no word that sounds like done.

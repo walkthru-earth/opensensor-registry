@@ -130,12 +130,17 @@ export const planPreviews = async (things, { read, picture, spec, deadline = Inf
   return plan;
 };
 
+// The error of the parser repeats what it read, and the log is public.
+const jsonOf = (body) => {
+  try { return JSON.parse(body); } catch { throw new Error('a document is no JSON'); }
+};
+
 // Reads a document of the plan, or the published one. A store that says 404 has none.
 export const readerOf = (address, plan, options = {}) => async (path, deadline) => {
   const local = join(plan, path);
-  if (existsSync(local)) return JSON.parse(readFileSync(local, 'utf8'));
+  if (existsSync(local)) return jsonOf(readFileSync(local, 'utf8'));
   try {
-    return JSON.parse(await fetchDocument(`${address}/${path}`, { limits: { ...LIMITS, bytes: MAX_BYTES }, tries: 2, deadline, ...options }));
+    return jsonOf(await fetchDocument(`${address}/${path}`, { limits: { ...LIMITS, bytes: MAX_BYTES }, tries: 2, deadline, ...options }));
   } catch (e) {
     if (e instanceof Unreachable && e.message === 'HTTP 404') return undefined;
     throw e;

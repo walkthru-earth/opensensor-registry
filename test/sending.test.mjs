@@ -183,7 +183,7 @@ test('the log says why a Thing is not decided, and nothing about a good one', ()
   const one = { id: ID, status: 'valid', errors: [], warnings: ['the board was sending its newest file'], late: false, isWaiting: false };
   assert.deepEqual(linesOf(one), [`not checked yet ${THING}`, '  the board was sending its newest file']);
   assert.deepEqual(linesOf({ ...one, result: 'good', isWaiting: true }), [`good ${THING}, with no Collection yet`]);
-  assert.deepEqual(linesOf({ ...one, result: 'faults', status: 'invalid', errors: ['x'] }), [`faults ${THING}`, '  invalid, x']);
+  assert.deepEqual(linesOf({ ...one, result: 'faults', status: 'invalid', errors: ['x'] }), [`faults ${THING}`, '  invalid, OST-..., with no more in this log']);
   assert.deepEqual(linesOf({ ...one, late: true, warnings: [] }), [`no time ${THING}`]);
 });
 

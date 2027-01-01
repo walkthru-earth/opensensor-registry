@@ -456,6 +456,7 @@ For a Thing of the database, with or without an entry. Run it in `gateway/`, aft
 - **When it is not known if the change was made**, the answer of the database got lost. Run the same command again, that is safe. It says `already` when the first one had worked.
 - **A warning about the checkout** means that `hosted.json` here can be older than the one on `main`. The command still did what it says. Pull `main` and run it again, since a Thing with a line in the file there goes on.
 - **Hold when you are not sure.** Nothing is lost, and it takes up to an hour until a board that waited goes on.
+- **Hold and end stop the upload and nothing else.** The files stay, and the Thing stays in the [public list](#the-public-list) for as long as its files are good, since the list never asks the gateway. Both commands for production say so. When it has to leave the list too, add it to `gateway/unlisted.json` as [the table there](#the-public-list) says. For a Thing with an entry delete the entry in a pull request.
 - **Full changes nothing else.** A hold stays, and a warning says so. Nothing makes a full Thing new again.
 - **An end cannot be taken back.** Only [a new key](#a-new-key) goes on.
 - **A Thing that is also in the list of the other side** obeys as any other, and a warning says that nothing was done over there. So look at the side when a board goes on.
@@ -465,19 +466,31 @@ For a Thing of the database, with or without an entry. Run it in `gateway/`, aft
 
 A Thing that got its place from [the desk](desk.md) has no entry. The daily build finds it by its folder in the public store and puts it into the network page, `index.json`, the Catalog and its copy by itself.
 
-- **It comes in with its first check that is good and complete.** That is the check of an entry, so it needs its Collection. Before that it is in no file, also with a fault. Later it has the same [30 days](output.md#the-30-days) as the others, and then it leaves and comes back when it is good again.
-- **Its name is neutral**, `New sensor` and the first eight characters of its UUID. Nothing that its owner typed is in a file of the network. Of an error or a warning only the number of the rule is there, and the log of the build has the rest. `entry` is `null` in `index.json`.
+- **It comes in with its first check that is good and complete.** That is the check of an entry, so it needs its Collection, and it also reads the rows of each file, as [the daily report](#the-daily-report) does. Before that it is in no file, also with a fault. Later it has the same [30 days](output.md#the-30-days) as the others, and then it leaves and comes back when it is good again.
+- **Its name is neutral**, `New sensor` and the first eight characters of its UUID. Nothing that its owner typed is in a file of the network. Of an error or a warning only the number of the rule is there, or `OST-...` when it has none. The log of the build is public and has no more, and it does not name a Thing that is not in the list yet. [This command](#what-is-wrong-with-a-thing-in-the-list) shows the rest. `entry` is `null` in `index.json`.
 - **This hides nothing.** The Collection, its guides and the Catalogs in the store have the name and the organisation from the start, and the list links to the Collection.
 - **A Thing that moves is not in it**, since the desk is for one that stays in one place.
 - **These are never added**, a Thing that has or ever had an entry or a line in `gateway/hosted.json`. One with an entry is in the list by that. One whose entry was taken out stays out.
-- They are checked after all entries, with the time that is left. Without time each one stays as the last index has it. When the store gives no listing, the Things of the last index are looked at. No fault of this stops the build.
+- They are checked after all entries, with the time that is left, and those in the list come before those that are not in it yet. Without time each one stays as the last index has it. No fault of this stops the build.
+- When the store gives no listing, the Things of the last index are looked at. This is also so for a listing with none of our own Things in it, which are those in `gateway/hosted.json` and those with an entry in the shared store, and for one with no Thing at all while the last index has some of these.
 
 | A maintainer wants to | How |
 | --- | --- |
 | Show its own name | Look at the title and the organisation in its Collection. Then add the entry `things/<uuid>.yaml` with the address of the Collection and `guest: true` in a pull request. Only a maintainer does this, since nothing here proves whose sensor it is. The name is there when the build after the merge is done |
 | Take it out of the list | Add the UUID to `gateway/unlisted.json` in a pull request, one in each line and in their order. It leaves with the next run of the daily workflow, and **Run workflow** starts one at once. The upload and the files go on. To end those see [Hold, free and end a Thing](#hold-free-and-end-a-thing) |
 
-Write no name and no reason into that file, the commit or the pull request, since the past of this repository is public.
+Write no name and no reason into `gateway/unlisted.json`, the commit or the pull request, since the past of this repository is public.
+
+#### What is wrong with a Thing in the list
+
+The log of a run is public. The job `hosted` names the rule, its title, how often and the first file, and leaves out the message, since that can repeat a text of the owner. To see all of it run this at the top of the repository. It only reads the public store, and needs no sign in.
+
+```sh
+npm run setup
+node .cache/opensensor-validator/$(node -p "require('./spec.json').validator.commit")/bin/cli.mjs --mode deep --max-files 200 --max-months 3 https://data.source.coop/walkthru-earth/opensensor-space/dev/thing=<uuid>/collection.json
+```
+
+It looks at the newest 200 files, as the build does. Some of its errors are only a warning here, see [the table](../README.md#the-check-of-the-store). What it prints can have texts of the owner in it, so do not copy them into an issue or a pull request.
 
 ### The daily report
 

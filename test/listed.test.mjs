@@ -8,7 +8,7 @@ import { after, describe, test } from 'node:test';
 import YAML from 'yaml';
 import { build, deskThings } from '../scripts/build.mjs';
 import { readHosted } from '../scripts/lib/hosting.mjs';
-import { UNLISTED_FILE, deskEntries, foldersOfIndex, neutralTitle, readUnlisted, shownOf, unlistedText } from '../scripts/lib/listed.mjs';
+import { UNLISTED_FILE, deskEntries, foldersOfIndex, isListing, neutralTitle, readUnlisted, shownOf, unlistedText } from '../scripts/lib/listed.mjs';
 import { ROOT, loadSpec } from '../scripts/lib/spec.mjs';
 import { copyOf, guidesOf } from '../scripts/network-copy.mjs';
 import { checkOnce } from './quick.mjs';
@@ -46,14 +46,14 @@ const network = (name, { things = {}, form } = {}) => {
   let last;
   return {
     at, out,
-    run: async (n, { pages = {}, store = good, listing = folders(ID), used = () => none, unlisted = () => [], place = () => STORE, budgetMs, desk } = {}) => {
+    run: async (n, { pages = {}, store = good, listing = folders(ID), used = () => none, unlisted = () => [], hosted = {}, place = () => STORE, budgetMs, desk } = {}) => {
       const answers = { ...Object.fromEntries(Object.entries(pages).map(([url, doc]) => [url, JSON.stringify(doc)])), ...(last ? { [`${SITE}/index.json`]: last } : {}) };
       const asked = [];
       const fetcher = async (url) => { asked.push(url); return url in answers ? new Response(answers[url]) : new Response('', { status: 404 }); };
       const index = await build({
         things: at, out, admin: join(scratch, 'none'), now: day(n), site: SITE, form,
-        desk: desk ?? ((history) => deskThings(history, { place, listing, used, unlisted, ms: 50 })),
-        options: { fetcher, waitMs: 0, store: async () => store, checkCollection: checkOnce, budgetMs },
+        desk: desk ?? ((history, own) => deskThings(history, own, { place, listing, used, unlisted, lists: () => ({ hosted, moving: {} }), ms: 50 })),
+        options: { fetcher, waitMs: 0, store: async (url, _, { mode }) => (typeof store === 'function' ? store(url, mode) : store), checkCollection: checkOnce, budgetMs },
       });
       last = readFileSync(join(out, 'index.json'), 'utf8');
       const texts = readdirSync(out, { recursive: true }).filter((path) => /\.(json|html|md)$/.test(path)).map((path) => readFileSync(join(out, path), 'utf8')).join('\n');
@@ -68,7 +68,7 @@ describe('the public list', { concurrency: 3 }, () => {
   test('a Thing of the desk is in the list with a neutral name, and no text of its owner is in any file', async () => {
     const { thing, texts, page, arabic, catalog, index } = await network('neutral').run(0, { pages: { [urlOf(ID)]: typed() }, store: { ...good, warnings: [`OST-LNK-002 ${BAD}`, `OST-LNK-002 again ${BAD}`, `${BAD} and no rule`] } });
     assert.deepEqual([thing.entry, thing.title, thing.status, thing.collection], [null, 'New sensor 3f2b9c1e', 'valid', urlOf(ID)]);
-    assert.deepEqual(thing.warnings, ['OST-LNK-002', 'see the log of the build']);
+    assert.deepEqual(thing.warnings, ['OST-LNK-002', 'OST-...']);
     assert.match(thing.grid_code, /^H3-88/);
     assert.deepEqual(childrenOf({ catalog }), [[urlOf(ID), 'New sensor 3f2b9c1e']]);
     assert.doesNotMatch(texts, new RegExp(BAD, 'i'));
@@ -119,7 +119,7 @@ describe('the public list', { concurrency: 3 }, () => {
     for (const n of [1, 29, 30]) {
       const { thing, texts } = await net.run(n, { pages, store: bad });
       assert.deepEqual([thing.status, thing.stale, thing.title], ['invalid', true, 'New sensor 3f2b9c1e'], String(n));
-      assert.deepEqual([thing.errors, thing.store_mark.errors], [['OST-PAR-001', 'see the log of the build'], ['OST-PAR-001', 'see the log of the build']]);
+      assert.deepEqual([thing.errors, thing.store_mark.errors], [['OST-PAR-001', 'OST-...'], ['OST-PAR-001', 'OST-...']]);
       assert.doesNotMatch(texts, new RegExp(BAD, 'i'));
     }
     for (const n of [31, 32]) assert.deepEqual((await net.run(n, { pages, store: bad })).index.things, [], String(n));
@@ -130,7 +130,7 @@ describe('the public list', { concurrency: 3 }, () => {
     const pages = { [urlOf(ID)]: typed() };
     for (const [what, given] of [
       ['unlisted', { pages, unlisted: () => [ID] }], ['its entry went', { pages, used: () => ({ ended: [], taken: [ID] }) }], ['in hosted.json', { pages, used: () => ({ ended: [[ID, 1]], taken: [] }) }],
-      ['its folder went', { pages, listing: folders() }], ['not known whom', { pages, unlisted: () => { throw new Error('x'); } }], ['no past', { pages, used: () => { throw new Error('no full history'); } }],
+      ['its folder went', { pages, listing: folders(MOVING), hosted: { [MOVING]: 1 } }], ['not known whom', { pages, unlisted: () => { throw new Error('x'); } }], ['no past', { pages, used: () => { throw new Error('no full history'); } }],
     ]) {
       const net = network(`out-${what.replaceAll(' ', '-')}`);
       assert.equal((await net.run(0, { pages })).index.things.length, 1);
@@ -170,6 +170,49 @@ describe('the public list', { concurrency: 3 }, () => {
     // Only what stands in the index as such a Thing of this store counts.
     const things = [{ id: ID, entry: null, collection: urlOf(ID) }, { id: MOVING, entry: null, collection: urlOf(MOVING, 'https://evil.example') }, { id: 'x', entry: 'things/x.yaml', collection: urlOf('x') }, { id: 'y', collection: urlOf('y') }];
     assert.deepEqual(foldersOfIndex({ things: new Map(things.map((t) => [t.id, t])) }, STORE), [`thing=${ID}`]);
+  });
+
+  test('a listing with none of our own Things is no listing, and the Things of the last index stay', async () => {
+    const pages = { [urlOf(ID)]: typed() };
+    const other = 'https://store.example/net';
+    const [NEW, OLD] = ['00000000-0000-4000-8000-000000000001', '00000000-0000-4000-8000-000000000002'];
+    const last = { things: new Map([[ID, { id: ID, entry: null, collection: urlOf(ID) }]]) };
+    const ownIn = (store) => [{ id: MOVING, entry: { collection: urlOf(MOVING, store) } }, { id: 'x', errors: ['no entry'] }];
+    for (const [given, isGood] of [
+      // Nothing at all, when we have a Thing of our own there or the last index has one of the desk.
+      [{ folders: [] }, false], [{ folders: ['_probe', 'openaq'] }, false], [{ folders: [], history: { things: new Map() } }, true],
+      [{ folders: [], history: { things: new Map() }, hosted: { [MOVING]: 1 } }, false],
+      // One of ours has to be in it, by hosted.json or by an entry with this store.
+      [{ folders: [`thing=${NEW}`], hosted: { [MOVING]: 1 } }, false], [{ folders: [`thing=${NEW}`], entries: ownIn(STORE) }, false], [{ folders: [`thing=${NEW}`], entries: ownIn(other) }, true],
+      [{ folders: [`thing=${MOVING}`], hosted: { [MOVING]: 1, [OLD]: 1 } }, true],
+    ]) assert.equal(isListing({ store: STORE, hosted: {}, entries: [], history: last, ...given }), isGood, JSON.stringify(given));
+    const net = network('empty', { things: { [MOVING]: `collection: ${urlOf(MOVING)}\ncontact: octocat\n` } });
+    const given = { pages, used: () => ({ ended: [], taken: [MOVING] }) };
+    assert.equal((await net.run(0, { ...given, listing: folders(ID, MOVING) })).thing.status, 'valid');
+    const { thing } = await net.run(1, { ...given, listing: folders(NEW) });
+    assert.deepEqual([thing.status, thing.last_checked], ['valid', day(1)]);
+    // A network with no Thing yet has an empty store.
+    assert.deepEqual((await network('empty-new').run(0, { listing: folders() })).index.things, []);
+  });
+
+  test('their rows are read too, and those of an entry are not', async () => {
+    const other = 'https://store.example/net';
+    const modes = {};
+    const store = (url, mode) => { modes[url] = mode; return mode === 'deep' ? { status: 'invalid', errors: ['OST-PQT-001 a page'], warnings: [], complete: true } : good; };
+    const { index } = await network('deep', { things: { [MOVING]: `collection: ${urlOf(MOVING, other)}\ncontact: octocat\n` } }).run(0, { pages: { [urlOf(MOVING, other)]: example(MOVING), [urlOf(ID)]: typed() }, store });
+    assert.deepEqual(modes, { [urlOf(MOVING, other)]: undefined, [urlOf(ID)]: 'deep' });
+    assert.deepEqual(index.things.map((t) => [t.id, t.status]), [[MOVING, 'valid']]);
+  });
+
+  test('those in the list have their turn before those that are in no list yet', async () => {
+    const net = network('turns');
+    const pages = { [urlOf(ID)]: typed() };
+    await net.run(0, { pages });
+    const faulty = Array.from({ length: 30 }, (_, n) => `00000000-0000-4000-8000-0000000000${n + 10}`);
+    for (const n of [1, 2]) {
+      const { asked } = await net.run(n, { pages, listing: folders(...faulty, ID) });
+      assert.equal(asked.filter((url) => url.startsWith(STORE))[0], urlOf(ID), String(n));
+    }
   });
 
   test('the entries come first, and these Things get the time that is left', async () => {
