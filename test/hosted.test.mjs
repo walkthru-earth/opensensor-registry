@@ -141,22 +141,19 @@ test('the store is asked about a folder with no Collection only when the pinned 
   }
 });
 
-test('a folder with no Collection is looked at alone, and a fault a second time', async () => {
+test('a folder with no Collection is looked at alone', async () => {
   const id = A;
   const entry = { name: `${id}.yaml`, id, entry: { collection: `${STORE}/thing=${id}/collection.json` }, errors: [] };
   const said = (collection, files) => ({ status: 'valid', errors: files === 'fault' ? ['canary'] : [], warnings: [], reported: true, read: true, complete: true, missed: false, folder: folderOf({ collection, files }) });
-  const run = async (status, answers, more = {}) => {
+  const run = async (status, answers) => {
     let asked = 0;
     const look = async (url) => { assert.equal(url, entry.entry.collection); asked += 1; return answers.shift(); };
-    const checked = await checkFolder(entry, {}, { look, waitMs: 1, fetcher: async () => new Response('{}', { status }), ...more });
+    const checked = await checkFolder(entry, {}, { look, waitMs: 1, fetcher: async () => new Response('{}', { status }) });
     return [resultOf(checked), asked, checked.errors.join()];
   };
   assert.deepEqual(await run(404, [said('missing', 'good')]), ['good', 1, '']);
-  assert.deepEqual(await run(404, [said('missing', 'fault'), said('missing', 'good')]), ['good', 2, ''], 'the file was on its way');
-  assert.deepEqual(await run(404, [said('missing', 'fault'), said('missing', 'fault')]), ['faults', 2, 'canary']);
-  // After a slow look there is no second one, and the fault counts.
-  assert.deepEqual(await run(404, [said('missing', 'fault'), said('missing', 'good')], { againMs: -1 }), ['faults', 1, 'canary']);
-  assert.ok(LIMITS.againMs > 0 && LIMITS.againMs < LIMITS.thingMs / 2);
+  // A second look is a matter of checkThings, test/sending.test.mjs.
+  assert.deepEqual(await run(404, [said('missing', 'fault')]), ['faults', 1, 'canary']);
   assert.deepEqual((await run(404, [said('missing', 'none')])).slice(0, 2), [undefined, 1]);
   // A store that is away, and the validator of today, say nothing about it. Neither does one that saw a Collection, since that was not checked here.
   for (const answer of [{ status: 'unreachable', errors: [], warnings: [], reported: true }, said('incomplete', 'good'), said('pass', 'good')]) assert.equal((await run(404, [answer]))[0], undefined);

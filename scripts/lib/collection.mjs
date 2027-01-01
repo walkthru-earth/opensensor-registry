@@ -13,7 +13,7 @@ import { withCell } from './facts.mjs';
 import { OutOfTime, Unreachable, fetchDocument } from './fetch.mjs';
 import { listsOf, movingError } from './hosting.mjs';
 import { addressError, storeError } from './places.mjs';
-import { checkStore, notChecked, placeOf } from './store.mjs';
+import { checkStore, notChecked, placeOf, unlessOnItsWay } from './store.mjs';
 
 // A check can take the square of the length of a list, so a document of 1 MiB could run for hours. The largest known
 // Collection has about 1500 values, and 50 in its longest list. A document that stays under these numbers and is still
@@ -102,7 +102,7 @@ export const checkCollection = async (id, url, doc, spec, limits) => {
 // A fault of the check itself is ours and never marks the Thing.
 const storeOf = async (store, url, spec, options, collection) => {
   try {
-    return await store(url, spec, { deadline: options?.deadline, thumbnail: collection.assets?.thumbnail?.href });
+    return unlessOnItsWay(await store(url, spec, { deadline: options?.deadline, thumbnail: collection.assets?.thumbnail?.href }), options);
   } catch (e) {
     return notChecked(e.message, true);
   }
@@ -163,6 +163,8 @@ export const checkThing = async (entry, spec, options) => {
 };
 
 export const BUDGET_MS = 10 * 60_000;
+// How long after the first round the Things that were just sending are looked at again. All of them wait together, so many cost no more than one.
+export const AGAIN_MS = 45_000;
 const PARALLEL = 8;
 
 // Checks all entries, a few at a time. No read of a Collection goes on after the budget. The checks of one read just
@@ -171,8 +173,10 @@ const PARALLEL = 8;
 // in time is a warning.
 // lastRead gives for an entry when it last had its turn, in ms, and the one that waits longest comes first. shuffle is a text
 // that is another one in each run. It sets the order of those that were last read at the same time.
+// A Thing that was just sending, see onItsWay in store.mjs, gets a second look after all had their first, and that one counts. When there is no time
+// for it the first one stays, which sets no mark.
 // check is checkThing, or one that looks at a Thing in another way and never throws either.
-export const checkThings = async (entries, spec, { budgetMs = BUDGET_MS, shuffle, lastRead = () => 0, check = checkThing, ...options } = {}) => {
+export const checkThings = async (entries, spec, { budgetMs = BUDGET_MS, shuffle, lastRead = () => 0, check = checkThing, againMs = AGAIN_MS, ...options } = {}) => {
   const deadline = Date.now() + budgetMs;
   // Read here, so that a fault in our own lists stops the run and marks no Thing.
   const lists = options.lists ?? listsOf(options.side);
@@ -180,9 +184,19 @@ export const checkThings = async (entries, spec, { budgetMs = BUDGET_MS, shuffle
   const rank = ({ name, id }) => (shuffle ? createHash('sha256').update(`${shuffle} ${name ?? id}`).digest('hex') : '');
   const order = [...entries.entries()].map(([at, entry]) => ({ at, entry, read: lastRead(entry), rank: rank(entry) }));
   order.sort((a, b) => a.read - b.read || (a.rank < b.rank ? -1 : Number(a.rank > b.rank)));
-  const queue = order.values();
-  await Promise.all(Array.from({ length: PARALLEL }, async () => {
-    for (const { at, entry } of queue) results[at] = await check(entry, spec, { ...options, lists, deadline });
-  }));
+  const round = async (some, work) => {
+    const queue = some.values();
+    await Promise.all(Array.from({ length: PARALLEL }, async () => { for (const one of queue) await work(one); }));
+  };
+  const look = (entry, seen) => check(entry, spec, { ...options, lists, deadline, seen });
+  await round(order, async ({ at, entry }) => { results[at] = await look(entry); });
+  const sending = order.filter(({ at }) => results[at].store?.onItsWay);
+  if (sending.length > 0 && Date.now() + againMs < deadline) {
+    await new Promise((done) => { setTimeout(done, againMs); });
+    await round(sending, async ({ at, entry }) => {
+      const second = await look(entry, results[at].store.onItsWay);
+      if (second.status !== 'unread' && second.store?.missed !== true) results[at] = second;
+    });
+  }
   return results;
 };

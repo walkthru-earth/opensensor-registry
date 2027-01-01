@@ -9,7 +9,7 @@ import { after, test } from 'node:test';
 import YAML from 'yaml';
 import { BUDGET_MS, CHECK_LIMITS } from '../scripts/lib/collection.mjs';
 import { ROOT, loadSpec } from '../scripts/lib/spec.mjs';
-import { MAX_ITEMS, PREVIEW, cellsOf, drawingOf, planPreviews, readerOf, thingsOf } from '../scripts/previews.mjs';
+import { MAX_ITEMS, PREVIEW, cellsOf, drawingOf, inOrder, pictureOf, planPreviews, readerOf, thingsOf } from '../scripts/previews.mjs';
 import { PLAN_FILE, loadSpec as loadStoreSpec, savePlan } from '../scripts/store-catalog.mjs';
 import { HOST_FILE, PREVIEW_FILE, upload } from '../scripts/store-upload.mjs';
 
@@ -189,6 +189,39 @@ test('a document of the plan comes before the published one, and a missing one i
   await assert.rejects(read('down.json'), /HTTP 503/);
 });
 
+test('the read of the present picture has an end and a size, and a store with no usable ETag keeps its file', async () => {
+  const good = storeOf(many(A, 20));
+  const [{ body }] = (await plan(good)).writes;
+  const etag = etagOf(body);
+  const answer = (bytes, tag = etag) => async () => new Response(bytes, { headers: tag ? { etag: tag } : {} });
+  const from = (fetcher) => pictureOf(STORE, { fetcher, waitMs: 1 });
+  assert.deepEqual(await from(answer(body))(PATH), { body, etag });
+  assert.equal(await from(async () => new Response('', { status: 404 }))(PATH), undefined);
+  const notes = async (fetcher, options) => {
+    const { writes, notes: [note] } = await planPreviews([THING], { read: good.read, picture: from(fetcher), spec, ...options });
+    assert.deepEqual(writes, []);
+    return note;
+  };
+  assert.match(await notes(answer(Buffer.alloc(300 * 1024))), /is larger than 262144 bytes/);
+  assert.match(await notes(async () => new Response('', { status: 503 })), /HTTP 503/);
+  const moved = Buffer.concat([body, Buffer.from('x')]);
+  for (const tag of [null, 'W/"x"', '--debug']) assert.match(await notes(answer(moved, tag)), /gave no ETag/, tag);
+  // A store that never answers this one read costs the time of its Thing and no more.
+  const silent = (url, { signal }) => new Promise((_, fail) => { signal.addEventListener('abort', () => fail(signal.reason)); });
+  const start = Date.now();
+  assert.match(await notes(silent, { deadline: start + 300 }), /time for this run was used up/);
+  assert.ok(Date.now() - start < 5_000);
+});
+
+test('the order is another one on each run and has each Thing once', () => {
+  const things = Array.from({ length: 30 }, (_, n) => `thing=${n}`);
+  const orders = ['a', 'b', 'a'].map((seed) => inOrder(things, seed));
+  assert.deepEqual(orders[0], orders[2]);
+  assert.notDeepEqual(orders[0], orders[1]);
+  for (const order of orders) assert.deepEqual([...order].sort(), [...things].sort());
+  assert.match(readFileSync(join(ROOT, 'scripts/previews.mjs'), 'utf8'), /const things = inOrder\(thingsOf\(root\), new Date\(\)\.toISOString\(\)\);/);
+});
+
 test('only the map preview of a Thing is uploaded, as a picture and with its condition', async () => {
   const out = join(scratch, 'out');
   const store = await loadStoreSpec(spec.folder);
@@ -201,6 +234,11 @@ test('only the map preview of a Thing is uploaded, as a picture and with its con
   assert.equal(upload(out, STORE, (args) => calls.push(args.join(' ')), PREVIEW_FILE), 2);
   assert.ok(calls[0].includes(` --key net/${PATH} `) && calls[0].endsWith(' --content-type image/png --cache-control no-cache --if-none-match *'), calls[0]);
   assert.ok(calls[1].endsWith(` --if-match ${etagOf('old')}`), calls[1]);
+  // A refused one does not keep the others back, and the step still says that it failed.
+  const sent = [];
+  const refuse = (args) => { sent.push(args[args.indexOf('--key') + 1]); if (sent.length === 1) throw Object.assign(new Error('x'), { stderr: 'PreconditionFailed' }); };
+  assert.throws(() => upload(out, STORE, refuse, PREVIEW_FILE), /^Error: 1 of 2 files, thing=\S+ was not uploaded, PreconditionFailed$/);
+  assert.deepEqual(sent, all.map(({ path }) => `net/${path}`));
   // The other uploads take no picture, and this one takes nothing else.
   assert.throws(() => upload(out, STORE, () => assert.fail()), /not a name a catalog host may write/);
   assert.ok(!HOST_FILE.test(PATH));

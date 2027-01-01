@@ -147,18 +147,22 @@ This changes nothing online. The pictures go into `artifacts/previews/`.
   the Thing was only for a short time between two stays in one other cell can be missing, when the others fill the `bbox` without it.
 - **Only a Thing with `opensensor:mobility` `fixed` gets one.** For one that moves each File Item would have to be read each day, and that is
   not built. `OST-FIL-001` stays a warning there.
-- It is written when there is none yet or when the cells change. A file with this name that is not from here stays.
+- It is written when there is none yet or when the cells change. A file with this name that is no PNG of 256 x 256 pixels in RGB stays. One that is gets replaced, whoever made it.
+- **The picture of a Thing that came back to an old place can change with no move.** The run looks at some of the files, and with new ones at others. So a short stay that the `bbox` does not need can be in the
+  picture on one day and not on the next one. Each cell in it is always one that a File Item names.
+- **An old picture stays when no new one can be drawn**, such as when the Thing moves now. See [the steps for a removal](hosting.md#take-the-files-of-one-thing-down).
 - `store-upload.mjs --previews` takes this one name and no other, so no document of a board is in its reach.
 - It comes after the Catalogs and the copy of the network Catalog, and a fault of it is a warning in the run and nothing more. One Thing with a
-  fault does not stop the others.
+  fault does not stop the others, also not in the upload. The order is another one on each run, so slow Things never keep the same others waiting.
 - The run of [development](environments.md) makes no pictures.
 
 Tested on 2027-01-01 from a computer. A dry run against the public store made the pictures of both stations. One of them moved once, and a read of
-all its 885 File Items named the same two cells. **Not tested.** An upload to source.coop, which the first daily run with this does.
+all its 885 File Items named the same two cells. The daily run
+of that day then wrote both to source.coop, and the next plan had nothing to do.
 
 ## Turn the daily store step on
 
-`.github/workflows/daily.yml` runs once a day at 02:41 UTC, and once when a change
+`.github/workflows/daily.yml` runs once a day at 02:50 UTC, and once when a change
 in `things/` is merged. Its jobs for the page and the store are in `publish.yml`, which only it starts. GitHub can delay or drop a
 scheduled run [4]. The workflow leaves the store alone until these steps are done once, and
 the rest runs without them. No key is stored.
