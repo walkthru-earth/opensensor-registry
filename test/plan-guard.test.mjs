@@ -315,7 +315,7 @@ test('the daily plan ends in time while the listing of one Thing goes on', { tim
 });
 
 test('the daily run gives its listings less time than its step', () => {
-  const { jobs } = YAML.parse(readFileSync(join(ROOT, '.github/workflows/daily.yml'), 'utf8'));
+  const { jobs } = YAML.parse(readFileSync(join(ROOT, '.github/workflows/publish.yml'), 'utf8'));
   const step = jobs.build.steps.find((s) => s.run?.includes('store-catalog.mjs'));
   assert.ok(Number(/--minutes (\d+)/.exec(step.run)[1]) + 10 <= step['timeout-minutes']);
   for (const text of ['0', '1.5', '-1', 'x', '']) assert.equal(spawnSync(process.execPath, [SCRIPT, scratch, `--minutes=${text}`]).status, 2, text);

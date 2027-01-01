@@ -461,10 +461,10 @@ For a Thing of the database, with or without an entry. Run it in `gateway/`, aft
 
 ### The daily report
 
-Each day the jobs `hosted` and `report` of the daily workflow look at the files of the Things in the shared store, also of those with no entry, and tell the gateway what they found. They are apart from the jobs for the page and the Catalogs, and none of those waits for them.
+Each day the jobs `hosted` and `report` of the daily workflow look at the files of the Things in the shared store, also of those with no entry, and tell the gateway what they found. They are apart from the jobs for the page and the Catalogs, and none of those waits for them, also not in the next run.
 
 1. **The list** is made of the folders in the public store and of `gateway/hosted.json`. The run never asks the gateway which Things it has. A Thing of the database that sent no file has no folder, and there is nothing to look at.
-2. **The check** is the one of the daily build, and it also reads the rows of each file, which is the deep mode of opensensor-validator. It gives `good` for a Thing with at least one good data file and one good File Item, no file with a fault, a Collection that is right or not there yet, and no gap. A gap is a file or a listing that the check should have read in full and did not, and it is never counted as a fault. It gives `faults` for one with a file or a Collection that breaks a rule, after a second look, since a file can be on its way during the first one. Everything else is `not checked yet` and is not reported, such as a store that gave no answer or a run with a gap. **A Collection that is missing is not there yet and no fault.** opensensor-validator says what a folder without one has.
+2. **The check** is the one of the daily build, and it also reads the rows of each file, which is the deep mode of opensensor-validator. It gives `good` for a Thing with at least one good data file and one good File Item, no file with a fault, a Collection that is right or not there yet, and no gap. A gap is a file or a listing that the check should have read in full and did not, and it is never counted as a fault. It gives `faults` for one with a file or a Collection that breaks a rule, after a second look, since a file can be on its way during the first one. When the first look took more than 20 seconds there is no second one, so one day with a fault alone says little. Everything else is `not checked yet` and is not reported, such as a store that gave no answer or a run with a gap. **A Collection that is missing is not there yet and no fault.** opensensor-validator says what a folder without one has.
 3. **The report** has the time of the check and the result of each Thing. It goes to `POST /v1/report` of the gateway.
 
 | Result | What the gateway changes |
@@ -482,7 +482,7 @@ Each day the jobs `hosted` and `report` of the daily workflow look at the files 
 - **A report never comes after a newer one**, by the time when its checks began. One that is more than a day old is refused too.
 - When the keys of GitHub cannot be read, the report is refused with a 503 and tried again. **Uploads go on as before.** They share no limit, no memory and no wait with the report.
 
-**The limits of one run.** 150 Things, 10 minutes in all and 90 seconds for one Thing. **Those that waited longest come first.** So with many folders each Thing gets its turn later, and nobody can take the turn of the others. The file `hosted-check` of the run has the time of each last turn for the next one and is kept for 14 days. When it is gone, all have waited as long.
+**The limits of one run.** 150 Things, 10 minutes in all and 90 seconds for one Thing. **Those that waited longest come first**, and a new Thing waits since the run that saw it first. So it comes after all that had a turn before, and many new folders take no time from those. Each one still gets its turn. The file `hosted-check` of the run has the time since when each one waits for the next one and is kept for 14 days. When it is gone, all have waited as long.
 
 *Check.* The job `report` says `The gateway took the report`. It says that the gateway takes no report yet when the Worker there is from before this part, and that is no fault. How many days with faults a Thing has is in the database.
 

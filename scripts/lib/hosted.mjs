@@ -7,7 +7,7 @@ import { UUID } from './hosting.mjs';
 
 // What one run looks at, and how long. A Thing that was left out waits longest the next time. The time of one Thing keeps a slow or a large folder
 // from using up that of the others.
-export const LIMITS = { things: 150, budgetMs: 10 * 60_000, thingMs: 90_000, graceMs: 10_000, sizesMs: 60_000 };
+export const LIMITS = { things: 150, budgetMs: 10 * 60_000, thingMs: 90_000, graceMs: 10_000, againMs: 20_000, sizesMs: 60_000 };
 const THING = /^thing=(.{36})$/;
 
 // The Things of this place. The names of the folders are public, and a Thing of the database with no file has no folder and nothing to look at. What
@@ -21,12 +21,18 @@ export const thingsOf = ({ folders, hosted, entries }) => {
   };
 };
 
-// The ones that waited longest, and among those that waited as long another order on each run. turns is from the run before.
+// The ones that waited longest, and among those that waited as long another order on each run. turns is from the run before, and says for each Thing
+// since when it waits. That is its last turn, or for one with no turn yet the run that saw it first. So a new folder comes after all that had a turn
+// before, and many new ones take no time from those. Each one still has its turn, since it waits longer with each run.
+const turnIn = (turns, id) => (Object.hasOwn(turns, id) ? turns[id] : Number.MAX_SAFE_INTEGER);
 export const nextOf = (things, turns, seed, most = LIMITS.things) => {
   const rank = new Map(things.map((id) => [id, createHash('sha256').update(`${seed} ${id}`).digest('hex')]));
-  const turnOf = (id) => (Object.hasOwn(turns, id) ? turns[id] : 0);
-  return [...things].sort((a, b) => turnOf(a) - turnOf(b) || (rank.get(a) < rank.get(b) ? -1 : 1)).slice(0, most);
+  return [...things].sort((a, b) => turnIn(turns, a) - turnIn(turns, b) || (rank.get(a) < rank.get(b) ? -1 : 1)).slice(0, most);
 };
+
+// The turns for the next run. One that had no time keeps its place in the line. Each other one goes to its end, also when the check said nothing, or it
+// would take a place each day. One that was seen only now is before those of this run.
+export const turnsAfter = (things, turns, had, at) => Object.fromEntries(things.map((id) => [id, had.includes(id) ? at : Math.min(turnIn(turns, id), at - 1)]));
 
 // good, faults, or undefined when the check says neither, such as for a store that gave no answer or a run that left a gap. folderOf in store.mjs
 // says it. Without its word, such as for a Collection that was wrong before its files had their turn, the status of the check decides.

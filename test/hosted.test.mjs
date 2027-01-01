@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { after, test } from 'node:test';
 import YAML from 'yaml';
 import { checkFolder, checkHosted } from '../scripts/check-hosted.mjs';
-import { LIMITS, nextOf, reportOf, resultOf, sendReport, thingsOf, turnsOf, waitingOf } from '../scripts/lib/hosted.mjs';
+import { LIMITS, nextOf, reportOf, resultOf, sendReport, thingsOf, turnsAfter, turnsOf, waitingOf } from '../scripts/lib/hosted.mjs';
 import { readSettings } from '../scripts/lib/hosting.mjs';
 import { PLACES } from '../scripts/lib/places.mjs';
 import { ROOT, validatorCheckout } from '../scripts/lib/spec.mjs';
@@ -28,21 +28,47 @@ test('the list is made of the public folders and hosted.json, and a Thing with n
 
 test('those that waited longest come first, so many folders of one person only take their turn', () => {
   const things = Array.from({ length: 500 }, (_, n) => idOf(n));
-  const mine = idOf(499);
   let turns = {};
-  const had = [];
+  const had = Object.fromEntries(things.map((id) => [id, []]));
   for (let day = 1; day <= 8; day += 1) {
     const chosen = nextOf(things, turns, String(day), 150);
     assert.equal(chosen.length, 150);
-    if (chosen.includes(mine)) had.push(day);
-    turns = { ...turns, ...Object.fromEntries(chosen.map((id) => [id, day])) };
+    for (const id of chosen) had[id].push(day);
+    turns = turnsAfter(things, turns, chosen, day * 86_400);
   }
-  // 500 Things in parts of 150, so each has a turn at least each fourth day.
-  assert.ok(had.length >= 2 && had[0] <= 4 && had[1] - had[0] <= 4, `${had}`);
+  // 500 Things in parts of 150, so each has a turn at least each fourth day, also the ones with no turn on the first day.
+  for (const days of Object.values(had)) assert.ok(days.length >= 2 && days[0] <= 4 && days[1] - days[0] <= 4, `${days}`);
   assert.deepEqual(nextOf([A, B, C], { [A]: 30, [B]: 10, [C]: 20 }, 'x', 2), [B, C]);
-  assert.deepEqual(nextOf([A, B], { [A]: 30, constructor: 1 }, 'x', 1), [B]);
+  assert.deepEqual(nextOf([A, B], { [A]: 30, constructor: 1 }, 'x', 1), [A], 'a new one comes after those that had a turn');
   // Those that waited as long come in another order each time.
   assert.ok(new Set(Array.from({ length: 30 }, (_, n) => nextOf([A, B, C], {}, String(n), 1)[0])).size > 1);
+  assert.deepEqual(turnsAfter([A, B, C], { [A]: 5, [B]: 5, [D]: 5 }, [A], 100), { [A]: 100, [B]: 5, [C]: 99 }, 'a Thing with no folder is forgotten');
+});
+
+test('many new folders that use all of their time cannot keep the others from their turn', () => {
+  // 100 Things that need 30 seconds, and each day 60 new ones that need all of their 90. With the new ones first nobody else would have a turn.
+  const honest = Array.from({ length: 100 }, (_, n) => idOf(n));
+  const all = [...honest];
+  let turns = turnsAfter(honest, {}, honest, 1);
+  const last = Object.fromEntries(honest.map((id) => [id, 0]));
+  const counts = [];
+  for (let day = 1; day <= 14; day += 1) {
+    for (let n = 0; n < 60; n += 1) all.push(idOf(1000 + 60 * day + n));
+    // Eight at the same time, as in checkThings. One that ends after the time of the run keeps its place.
+    const free = Array(8).fill(0);
+    const had = [];
+    for (const id of nextOf(all, turns, String(day))) {
+      const at = free.indexOf(Math.min(...free));
+      free[at] += honest.includes(id) ? 30_000 : LIMITS.thingMs;
+      if (free[at] <= LIMITS.budgetMs) had.push(id);
+    }
+    turns = turnsAfter(all, turns, had, day * 86_400);
+    const mine = had.filter((id) => honest.includes(id));
+    for (const id of mine) { assert.ok(day - last[id] <= 8, `${id} waited from day ${last[id]} to ${day}`); last[id] = day; }
+    counts.push(mine.length);
+  }
+  assert.equal(counts[0], 100, 'the new ones of a day come last');
+  for (const id of honest) assert.ok(last[id] >= 6, `${id} ${last[id]}`);
 });
 
 test('one run has a limit on the Things, on each of them and on its time, and it fits into its job and its report', () => {
@@ -119,15 +145,18 @@ test('a folder with no Collection is looked at alone, and a fault a second time'
   const id = A;
   const entry = { name: `${id}.yaml`, id, entry: { collection: `${STORE}/thing=${id}/collection.json` }, errors: [] };
   const said = (collection, files) => ({ status: 'valid', errors: files === 'fault' ? ['canary'] : [], warnings: [], reported: true, read: true, complete: true, missed: false, folder: folderOf({ collection, files }) });
-  const run = async (status, answers) => {
+  const run = async (status, answers, more = {}) => {
     let asked = 0;
     const look = async (url) => { assert.equal(url, entry.entry.collection); asked += 1; return answers.shift(); };
-    const checked = await checkFolder(entry, {}, { look, waitMs: 1, fetcher: async () => new Response('{}', { status }) });
+    const checked = await checkFolder(entry, {}, { look, waitMs: 1, fetcher: async () => new Response('{}', { status }), ...more });
     return [resultOf(checked), asked, checked.errors.join()];
   };
   assert.deepEqual(await run(404, [said('missing', 'good')]), ['good', 1, '']);
   assert.deepEqual(await run(404, [said('missing', 'fault'), said('missing', 'good')]), ['good', 2, ''], 'the file was on its way');
   assert.deepEqual(await run(404, [said('missing', 'fault'), said('missing', 'fault')]), ['faults', 2, 'canary']);
+  // After a slow look there is no second one, and the fault counts.
+  assert.deepEqual(await run(404, [said('missing', 'fault'), said('missing', 'good')], { againMs: -1 }), ['faults', 1, 'canary']);
+  assert.ok(LIMITS.againMs > 0 && LIMITS.againMs < LIMITS.thingMs / 2);
   assert.deepEqual((await run(404, [said('missing', 'none')])).slice(0, 2), [undefined, 1]);
   // A store that is away, and the validator of today, say nothing about it. Neither does one that saw a Collection, since that was not checked here.
   for (const answer of [{ status: 'unreachable', errors: [], warnings: [], reported: true }, said('incomplete', 'good'), said('pass', 'good')]) assert.equal((await run(404, [answer]))[0], undefined);
@@ -152,9 +181,15 @@ test('the check reports what it found and who had a turn, and one Thing never st
   const some = await checkHosted({ ...input, turns: { [A]: 5, [B]: 6, [C]: 7 }, limits: { ...LIMITS, things: 1 } });
   assert.deepEqual([some.turns, some.left], [{ [A]: at, [B]: 6, [C]: 7 }, 2]);
   assert.ok(asked.length > 0 && asked.every((url) => url.startsWith(`${STORE}/thing=${A}/`)), `${asked}`);
+  // Those that waited longest start first, and a new one comes last. Eight start at the same time.
+  asked.length = 0;
+  const many = Array.from({ length: 12 }, (_, n) => idOf(20 + n));
+  await checkHosted({ ...input, folders: many.map((id) => `thing=${id}`), hosted: {}, turns: Object.fromEntries(many.slice(1).map((id, n) => [id, 50 - n])), options: { ...input.options, fetcher: async (url) => { asked.push(/thing=([^/]+)/.exec(url)[1]); return new Response('', { status: 404 }); } } });
+  const order = [...new Set(asked)];
+  assert.deepEqual([order.slice(0, 8), order.at(-1)], [many.slice(4).reverse(), many[0]]);
   // With no time at all nobody loses the place.
   const none = await checkHosted({ ...input, turns: { [A]: 5 }, limits: { ...LIMITS, budgetMs: 0 } });
-  assert.deepEqual([none.turns, none.report.things, none.results.every(({ late }) => late)], [{ [A]: 5 }, [], true]);
+  assert.deepEqual([none.turns, none.report.things, none.results.every(({ late }) => late)], [{ [A]: 5, [B]: at - 1, [C]: at - 1 }, [], true]);
 });
 
 test('the log names a Thing that stands at its first allowance and is not good', { timeout: 20_000 }, async () => {

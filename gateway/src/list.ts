@@ -24,10 +24,11 @@ const LOOK_UP = `SELECT gateway.host, things.version, things.stopped, things.val
 // The count and the limit are one question, so many files at once cannot pass it together. A Thing that is no longer new has no line here.
 // The limit never ends between a data file and its File Item, or the check would find a fault each day and the Thing would never be full. So the two
 // files of the last name that counted always go in, also again after an answer that was lost. Each is written once, so that is one file more at most.
-// As many bytes again are the end of it, so that nobody can send the same file for ever.
+// As many bytes again are the end of it, so that nobody can send the same file for ever. What replaces a file, such as the Collection, adds none and
+// goes in after that one file more too.
 const COUNT_NEW = `UPDATE things SET files = files + ?3, bytes = bytes + ?4, pair = coalesce(?7, pair)
   WHERE id = ?1 AND version = ?2 AND valid = 0 AND stopped IS NULL
-  AND ((files + ?3 <= ?5 AND bytes + ?4 <= ?6) OR (pair = ?7 AND bytes + ?4 <= 2 * ?6)) RETURNING files`;
+  AND (((?3 = 0 OR files + ?3 <= ?5) AND bytes + ?4 <= ?6) OR (pair = ?7 AND bytes + ?4 <= 2 * ?6)) RETURNING files`;
 const COUNT_DAY = 'UPDATE things SET day_bytes = CASE day WHEN ?2 THEN day_bytes ELSE 0 END + ?3, day = ?2 WHERE id = ?1 RETURNING day';
 
 export const ask = async (database: Database, query: string, ...values: unknown[]) => {

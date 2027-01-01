@@ -201,7 +201,7 @@ test('the upload of the copy takes no name inside a folder', () => {
 });
 
 test('no fault of the copy holds up the Catalogs of the store or the page, and each one is seen', () => {
-  const { jobs } = YAML.parse(readFileSync(join(ROOT, '.github/workflows/daily.yml'), 'utf8'));
+  const { jobs } = YAML.parse(readFileSync(join(ROOT, '.github/workflows/publish.yml'), 'utf8'));
   const [build, store] = [jobs.build.steps, jobs.store.steps];
   const at = (steps, name) => steps.find((s) => s.name === name);
   const planned = at(build, 'Plan the copy of the network Catalog');

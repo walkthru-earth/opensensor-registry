@@ -54,7 +54,7 @@ const claimsOf = (token: string, host: string, { REPORT_REPOSITORY, REPORT_OWNER
   const { iat, nbf, exp } = claims;
   const seconds = Math.floor(now / 1000);
   // The name of a repository can change hands and its number cannot. The branch stands behind the last @.
-  const [, file, ref] = /^[^/@]+\/[^/@]+\/\.github\/workflows\/([^/@]+)@(.+)$/.exec(String(claims.workflow_ref)) ?? [];
+  const [, file, ref] = /^[^/@]+\/[^/@]+\/\.github\/workflows\/([^/@]+)@(.+)$/.exec(typeof claims.workflow_ref === 'string' ? claims.workflow_ref : '') ?? [];
   const isRight = alg === 'RS256' && typeof kid === 'string'
     && claims.iss === ISSUER && claims.aud === `https://${host}`
     && claims.repository_id === REPORT_REPOSITORY && claims.repository_owner_id === REPORT_OWNER
