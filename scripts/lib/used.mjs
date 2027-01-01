@@ -19,11 +19,12 @@ export const doubtOf = (id, text, side = 'production') => {
 };
 
 // `ended` are those that hosted.json has or ever had, each with its highest version. `taken` are all others that have or ever had an entry. They only
-// need a line. `doubts` says for some of these why their entry speaks against a place here, and then a person decides. Development also knows the
+// need a line. `listed` are those with a line in the file of this side now. `doubts` says for some of these why their entry speaks against a place here, and then a person decides. Development also knows the
 // Things of production.
 export const usedThings = (side = 'production', root = ROOT) => {
   const git = (...args) => execFileSync('git', ['-C', root, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 2 ** 28 });
   const highest = new Map();
+  const listed = Object.keys(pastOf(root, `gateway/${side === 'development' ? 'hosted-dev' : 'hosted'}.json`).at(-1)?.list ?? {}).filter((id) => UUID.test(id));
   for (const path of ['gateway/hosted.json', ...(side === 'development' ? ['gateway/hosted-dev.json'] : [])]) {
     for (const { list } of pastOf(root, path)) for (const [id, version] of Object.entries(list)) {
       if (UUID.test(id) && Number.isSafeInteger(version)) highest.set(id, Math.max(version, highest.get(id) ?? 1));
@@ -38,7 +39,7 @@ export const usedThings = (side = 'production', root = ROOT) => {
     const doubt = doubtOf(id, git('show', `HEAD:things/${id}.yaml`), side);
     if (doubt) doubts[id] = doubt;
   }
-  return { ended: [...highest].sort(), taken: [...new Set([...now, ...gone])].sort(), doubts };
+  return { listed, ended: [...highest].sort(), taken: [...new Set([...now, ...gone])].sort(), doubts };
 };
 
 // The public forms that ask for a UUID, by the id of a field or by its label. A point to agree to may name the UUID, since its text is no label of a

@@ -337,8 +337,16 @@ It writes a time into `gateway/moving.json` from which the yes counts, the first
 
 ### A new key
 
-`node scripts/host-thing.mjs <uuid> --master <file> --new-key` writes a new key and a higher version. The old key ends with the deploy. The
-board stops until its owner types the new one, and then sends what waited.
+`node scripts/host-thing.mjs <uuid> --master <file> --new-key` writes a new key and a higher version. The board stops until its owner types the new one, and then sends what waited. The script looks where the Thing has its place.
+
+| The Thing has | What the script changes | When the new key works |
+| --- | --- | --- |
+| A line in `gateway/hosted.json` | That line | After the deploy, and the old key ends with it |
+| A place in [the database](#the-list-in-the-database) | The version in its line there, with the sign in of a deploy. All else in the line stays, so its state, its yes for moving and its wait. One that had ended goes on | At once, and the old key ends at once |
+
+- **A Thing whose files wait by the database never gets a line in `gateway/hosted.json`**, since its wait would not count there. `npm run deploy` stops when it finds one and deploys nothing. Then take the line out in a pull request and deploy. Its place in the database goes on as before.
+- For a place in the database that [stays ended](#what-stays-ended) the script says why. Without `--new-key` it adds the Thing to `gateway/hosted.json`, and never do that by hand for one whose files wait.
+- When the answer of the database was lost, no key file stays. Run the same command again, which makes a newer key.
 
 ### End the key of one Thing
 
@@ -436,7 +444,7 @@ A second list of hosted Things is in a small database at Cloudflare, D1, for Thi
 
 **A Thing that was ended or removed stays so.** Each deploy reads the past of this repository and writes a line with the state `ended` for
 
-- each UUID that `hosted.json` has or ever had, also when it had a place from the desk,
+- each UUID that `hosted.json` has or ever had, also when it had a place from the desk, but for one [whose files wait by the database](#a-new-key), which never had a key that worked by the file,
 - each UUID that has or ever had an entry and that has no line yet. So the desk gives it no place.
 
 **A deploy never ends a place in use because of an entry.** It stops before it writes a line, and names each Thing with a place in use when
@@ -452,7 +460,7 @@ Nothing is deployed then, and each board goes on. Do one of these for each Thing
 | The entry is wrong | Correct it in a pull request and merge it. This does not help for one that was taken out once |
 | The place has to end, for good | [`npm run desk:end -- <uuid>`](#hold-free-and-end-a-thing) |
 | You are not sure, or the deploy has to end another key now | `npm run desk:hold -- <uuid>`. The board waits and loses nothing, and the deploy goes on and names it. Later free it or end it |
-| The entry was taken out by mistake and is back | End the place, and give the Thing [a new key](#a-new-key) |
+| The entry was taken out by mistake and is back | End the place, and give the Thing [a new key](#a-new-key). One whose files wait for a day gets none, and its board needs a reset, which gives it a new UUID |
 
 - **The board of a Thing in `hosted.json` notices nothing**, since the file comes first and the line is never read.
 - **A new key on purpose still works.** [`host-thing.mjs --new-key`](#a-new-key) puts a line into the file, and that one counts.
@@ -512,12 +520,21 @@ A Thing in the database has its yes for [moving](#a-sensor-that-moves) in its li
 | End it | `npm run desk:moving-end -- <uuid>` | `npm run desk:moving-end:dev -- <uuid>` |
 | Stop all files for now, trips too | `npm run desk:hold -- <uuid>` | `npm run desk:hold:dev -- <uuid>` |
 
-- **It begins with the next quarter of an hour**, by the clock of the database, and the command says when. Tell the owner that time. A moving file from before it is refused for good, so the sensor is set to Moving only after it. Running the command again says the same time and changes nothing.
+**Before each yes the person has to show that the board is theirs.** That holds until the page is built, also for a person who still has the phone.
+
+1. Send the person [the notice](#a-sensor-that-moves) and ask if each point is clear.
+2. Choose a random word, a new one for each request. Ask them to type it into the description of the sensor in the app, which needs the PIN of the board.
+3. Wait until the word is in `description` of the Collection in the public store. Then run the command.
+
+They can take the word out again after that. Without the word there is no yes, and a sensor with a new UUID is the other way.
+
+- **It begins with the next quarter of an hour**, by the clock of the database, and the command says when. A moving file from before it is refused for good. **So the owner sets the sensor to Moving 15 minutes after that time, or later**, which leaves room for a clock of the board that is behind. The command names that time too. Running it again says the same time and changes nothing.
 - **From then on [all files of the Thing wait](#files-that-come-too-early)**, whatever `MOVING_WAIT` says.
 - **The end leaves the wait.** Its fixed files go on waiting for a day, so nobody sees at once that the sensor is back. Files of a trip that are not public yet are refused when their time comes. What is public stays. The owner sets the sensor to Fixed, as in [Stop](#stop).
+- **The end never cuts a pair in two.** When a data file of a trip is in the store, its File Item goes in too, also after the end, by `moved` in the line. So the command can run at any time.
 - After an end the Collection may still say moving, since the last file that is public can be from a trip.
 - **A new yes after an end begins later again**, so nothing from the time between goes in.
-- **The first file that waits counts as the use of the key**, by `tried` in the line. So the desk does not give the place to another phone while the first files wait.
+- **The first file that waits counts as the use of the key**, by `tried` in the line. So the desk does not give the place to another phone while the first files wait. When it does go to another phone, with no file in a day, the yes ends and the wait stays.
 - The checks of these commands are the ones of [hold, free and end](#hold-free-and-end-a-thing), with the same words when there is no such place or when an answer was lost.
 
 #### Which Things have a yes
@@ -529,16 +546,6 @@ npx wrangler d1 execute opensensor-gateway --remote --command "SELECT id, dateti
 ```
 
 A Thing that the run names and that is not in this answer should not be there. Put it [on hold](#hold-free-and-end-a-thing) and look at its files. One whose `moves` is empty had a yes that has ended, and its Collection says moving until a fixed file went in.
-
-#### When the phone is lost
-
-The yes then needs another proof that the person has the board, since the receipt is gone. Before you run the command
-
-1. send the person [the notice](#a-sensor-that-moves) and ask if each point is clear,
-2. choose a random word and ask them to type it into the description of the sensor in the app, which needs the PIN of the board,
-3. wait until the word is in `description` of the Collection in the public store.
-
-They can take the word out again after that. Without the word there is no yes, and a sensor with a new UUID is the other way.
 
 ### The public list
 
@@ -664,6 +671,7 @@ It needs the same sign in as a deploy. With more than one account at Cloudflare,
 *Check.* The output of the deploy has the line `The database opensensor-gateway is ready for` with the host name.
 *Way back.* Take the block `[[d1_databases]]` out of `gateway/wrangler.toml` in a pull request and deploy. Then `hosted.json` is the whole list, and each Thing that is only in the database gets a 403 and stops. The database stays as it is. Some tests want the block and fail without it. They are `each side has a database of its own` and `a deploy makes its database once` in `npm test`, and the one of production in `npm run test:local`. So the check of that pull request is red, and that is expected.
 **What `0006_moving.sql` changes in the database.** It adds four empty fields to each line, `waits`, `moves`, `moves_notice` and `tried`, and two triggers. It changes no value that is there. A Thing in `hosted.json` is never looked up, so its board notices nothing. `npm run deploy` adds them before it deploys the Worker, and the Worker of before works with them, since it asks for its fields by name.
+`0007_pause.sql` adds `moved` to each line and `is_paused` to the line of the gateway, which is 0, in the same way.
 Deploy development first with `npm run deploy:dev`, write a yes down for a test there, and look for `ObjectTooEarly` from its board. Then deploy production.
 
 - *Way back.* [Go back to the version before](#go-back-to-the-version-before). The new fields stay and do nothing there. They are not taken out again, and the next deploy finds them.
@@ -671,7 +679,7 @@ Deploy development first with `npm run deploy:dev`, write a yes down for a test 
 
 *Way back to the version without states.* Only while no Thing in the database has a state. That version reads none, so a Thing on hold or ended could upload again.
 
-**Limits.** The free plan has 100,000 rows written a day [15]. A new Thing writes one for each file and a full one for one file in 32. It also has 5 million rows read a day [15]. By the numbers of the local D1 one file reads four at most, which was not measured at Cloudflare. **When one of the two is used up, no question gets an answer until midnight UTC** [15], so each Thing in the database waits with a 503, also a full one. One in `hosted.json` notices nothing. Both limits are for the whole account, so the database of development uses them too. The database can go back to any minute of the last 7 days [16]. That brings
+**Limits.** The free plan has 100,000 rows written a day [15]. A new Thing writes one for each file and a full one for one file in 32. Each data file of a trip writes one more. It also has 5 million rows read a day [15]. By the numbers of the local D1 one file reads four at most, which was not measured at Cloudflare. **When one of the two is used up, no question gets an answer until midnight UTC** [15], so each Thing in the database waits with a 503, also a full one. One in `hosted.json` notices nothing. Both limits are for the whole account, so the database of development uses them too. The database can go back to any minute of the last 7 days [16]. That brings
 an older version back too, so follow the steps below.
 
 ### Go back to the version before
@@ -690,7 +698,7 @@ For a deploy after which the boards get no file in. It needs no build and no cha
 
 - **Never go back over the end of a key.** A version from before it has the old line in its list, so the ended key works again. Then correct `main` and deploy. To hold the uploads until then, [stop all of them](#end-the-key-of-one-thing).
 - **Never go back to a version without states** once a Thing in the database has one, since it reads none.
-- **Put each Thing with a yes in the database on hold before you go back to a version from before `0006_moving.sql`**, since that one knows no yes and no wait. Free it when the new version runs again.
+- **Put each Thing with a wait in the database on hold before you go back to a version from before `0006_moving.sql`**, also one whose yes has ended, since that version knows no yes and no wait. [This question](#which-things-have-a-yes) finds them. Free each one when the new version runs again. A version from before `0007_pause.sql` does not know the pause, so use the hold there.
 - Do not delete the database and change no secret between the deploy and the way back.
 
 **What the board does after it.**
@@ -705,14 +713,26 @@ For a deploy after which the boards get no file in. It needs no build and no cha
 Before it goes back, write down which Things are on hold or ended and which have a yes for moving or had one. This shows all of them, in `gateway/`.
 
 ```sh
-npx wrangler d1 execute opensensor-gateway --remote --command "SELECT id, version, stopped, waits, moves FROM things WHERE stopped IS NOT NULL OR waits IS NOT NULL"
+npx wrangler d1 execute opensensor-gateway --remote --command "SELECT id, version, stopped, strftime('%Y-%m-%dT%H:%M:%SZ', waits, 'unixepoch') AS waits, strftime('%Y-%m-%dT%H:%M:%SZ', moves, 'unixepoch') AS moves FROM things WHERE stopped IS NOT NULL OR waits IS NOT NULL"
 ```
 
-1. Close [the desk](desk.md#owner-setup) at once with `npm run desk:close` in `gateway/`. The switch goes back too, so it can be open.
-2. Run `npm run deploy`. It writes the lines of [what stays ended](#what-stays-ended) again. It can stop and name places that had ended and are in use again. End each of them as it says, and run it again.
-3. Look at the Things that changed since that minute. Set each hold and each end that you wrote down again, with [the commands](#hold-free-and-end-a-thing). A Thing whose key was changed needs another new one, and one that came after that minute is gone and stops with a 403 until a maintainer gives it a key.
-   A yes that is gone needs a hold of its Thing first. Then write [the yes](#the-yes-of-a-thing-in-the-database) down again, tell its owner the new time, and free it. One that had ended and is there again needs its end.
-4. Set the places of a day again when you had changed them, and open the desk.
+Write `npm run desk:pause` behind the command that takes it back, with `&&` between the two, so that it runs at once.
+
+1. **`npm run desk:pause` in `gateway/`.** From then on each Thing of the database gets a 503, so its board waits and loses nothing. It needs no deploy. It closes [the desk](desk.md#owner-setup) too, since that switch goes back with the rest. The boards in `hosted.json` notice nothing.
+2. **Bring each yes for moving back** to what you wrote down, one command for each Thing that had `waits`. It works only during the pause.
+
+   | You wrote down | Command |
+   | --- | --- |
+   | `waits` and `moves` | `npm run desk:moving-back -- <uuid> <waits> <moves>` |
+   | `waits` alone, so the yes had ended | `npm run desk:moving-back -- <uuid> <waits>` |
+
+   *Check.* It names the two times. Use only times that you wrote down. For a yes that stands nowhere use [`desk:moving`](#the-yes-of-a-thing-in-the-database) with its three steps, and the files of trips from before its new time are refused for good, so tell the owner to copy them first.
+3. Run `npm run deploy`. It writes the lines of [what stays ended](#what-stays-ended) again. It can stop and name places that had ended and are in use again. End each of them as it says, and run it again.
+4. Look at the Things that changed since that minute. Set each hold and each end that you wrote down again, with [the commands](#hold-free-and-end-a-thing). A Thing whose key was changed needs another new one, and one that came after that minute is gone and stops with a 403 until a maintainer gives it a key.
+5. `npm run desk:resume`. The boards go on by themselves, within an hour.
+6. Set the places of a day again when you had changed them, and open the desk.
+
+For development each of these has `:dev` at its end, such as `npm run desk:pause:dev`, `npm run desk:resume:dev` and `npm run desk:moving-back:dev`.
 
 ## Owner setup
 

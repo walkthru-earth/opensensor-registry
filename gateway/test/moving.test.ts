@@ -97,6 +97,48 @@ test('the end of a yes refuses the trips that wait, the wait stays, and a new ye
   assert.deepEqual([await send(at(28, '1000'), 'moving'), await send(at(28, '1015'), 'moving')], [NEVER, GOOD]);
 });
 
+test('a File Item goes in after its data file, also when the yes ended between the two', async () => {
+  for (const fields of [{}, { valid: 1 }]) {
+    const { source, env, send, set, line } = await start({ ...YES, ...fields });
+    const [first, second] = ['1200', '1215'];
+    // A fixed file, one that waits and one that the store does not take leave no mark.
+    source.state.fail.push(() => ({ status: 503 }));
+    assert.deepEqual([await send(at(25, first), 'moving'), await send(at(25, '1100')), await send(PARQUET, 'moving'), line().moved], [LATER, GOOD, WAIT, null]);
+    assert.equal(await send(at(25, first), 'moving'), GOOD);
+    assert.equal(line().moved, 'year=2026/month=10/day=25/data_1200');
+    set('moves = NULL');
+    // The pair of the file that is in, and no other one. The data file can come again after an answer that was lost.
+    assert.deepEqual([await send(at(25, second), 'moving'), await send(at(25, second, ITEM), 'moving')], [NEVER, STOPS]);
+    assert.deepEqual([await send(at(25, first), 'moving'), await send(at(25, first, ITEM), 'moving')], ['412 PreconditionFailed', GOOD]);
+    assert.equal(line().moved, 'year=2026/month=10/day=25/data_1200');
+    // When the mark cannot be written, the board sends the file again, and the store has it then.
+    set(`moves = ${YES.moves}`);
+    const good = env.THINGS as Database;
+    env.THINGS = { prepare: (query) => (query.includes('SET moved') ? { bind: () => ({ first: async () => { throw new Error('canary'); } }) } : good.prepare(query)) };
+    assert.deepEqual([await send(at(25, second), 'moving'), await send(at(25, '1230'))], [LATER, GOOD]);
+    env.THINGS = good;
+    assert.deepEqual([await send(at(25, second), 'moving'), line().moved], ['412 PreconditionFailed', 'year=2026/month=10/day=25/data_1215']);
+  }
+});
+
+test('while the database is paused each of its boards waits, and nothing else changes', async () => {
+  const { source, env, sqlite, send, set, line, asked } = await start(YES);
+  sqlite.exec('UPDATE gateway SET is_paused = 1');
+  const before = line();
+  for (const name of [PARQUET, ITEM, at(25, '1200'), COLLECTION, GUIDE, CREATE]) assert.equal(await send(name), LATER, name);
+  assert.deepEqual([line(), source.got.length], [before, 0]);
+  // The board of hosted.json does not ask, and one with a wrong key or an ended one hears what it always does.
+  const count = asked.length;
+  assert.deepEqual([await send(PARQUET, 'fixed', THING), asked.length], [GOOD, count]);
+  const wrong = await handle(await boardPut(PARQUET.replaceAll(THING, OTHER), { key: OTHER, secret: 'x'.repeat(43) }), env, source.outside);
+  assert.equal(wrong.status, 403);
+  sqlite.exec('UPDATE gateway SET is_paused = 0');
+  assert.equal(await send(at(25, '1200'), 'moving'), GOOD);
+  sqlite.exec('UPDATE gateway SET is_paused = 1');
+  set("stopped = 'ended'");
+  assert.equal(await send(at(25, '1215')), '403 InvalidAccessKeyId');
+});
+
 test('a Collection that says moving needs a yes that has begun', async () => {
   const soon = seconds('2026-10-27T09:15:00Z');
   const { source, send } = await start({ waits: soon, moves: soon });
@@ -137,7 +179,7 @@ test('a line with a time that cannot be read makes the board wait', async () => 
   const { env, send } = await start(YES);
   const good = env.THINGS as Database;
   const { waits, moves } = YES;
-  for (const wrong of [{ waits: null }, { waits: waits + 1 }, { moves: moves + 60 }, { moves: 0 }, { moves: -900 }, { moves: `${moves}` }, { moves: undefined }, { waits: waits + 900 }, { tried: 2 }, { tried: undefined }, { bytes: undefined }]) {
+  for (const wrong of [{ waits: null }, { waits: waits + 1 }, { moves: moves + 60 }, { moves: 0 }, { moves: -900 }, { moves: `${moves}` }, { moves: undefined }, { waits: waits + 900 }, { tried: 2 }, { tried: undefined }, { bytes: undefined }, { is_paused: undefined }, { is_paused: null }, { is_paused: 2 }, { moved: undefined }, { moved: 5 }]) {
     env.THINGS = { prepare: (query) => ({ bind: (...values) => ({ first: async () => ({ ...await good.prepare(query).bind(...values).first(), ...wrong }) }) }) };
     assert.equal(await send(at(25, '1200')), LATER, JSON.stringify(wrong));
   }

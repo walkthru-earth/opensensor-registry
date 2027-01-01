@@ -2,6 +2,7 @@
 // Gives a Thing with no store a place in the shared store at Source Cooperative, see docs/hosting.md. A maintainer runs it on their
 // own computer.
 //   node scripts/host-thing.mjs <thing-uuid> --master <file> [--key-file <file>] [--new-key] [--known]
+//   node scripts/host-thing.mjs <thing-uuid> --master <file> --new-key for one that has its place in the database changes its line there
 //   node scripts/host-thing.mjs --check --master <file>     prints SETTINGS_CHECK for wrangler.toml, once in the setup
 //   node scripts/host-thing.mjs <thing-uuid> --moving       writes down that its owner may publish where it goes
 // With --dev each of them is about the gateway of development, its lists with -dev in the name and places.json, docs/environments.md.
@@ -47,7 +48,7 @@ export const hostThing = async (id, { master, keyFile, newKey = false, known = f
   // A Thing of production that gets another key was compared when it came, and a fault in the other list must not hold that up.
   if (dev || !old) checkSide(id, dev, other, things);
   if (old && !newKey) throw new Error('this Thing is hosted already. For a new key, which ends the old one, add --new-key');
-  if (!old && newKey) throw new Error('this Thing is not hosted, so it has no old key. Leave --new-key out');
+  if (!old && newKey) throw new Error('this Thing is not hosted in the list, so it has no old key there');
   checkKeyFile(keyFile);
   const version = nextVersion(Math.max(old ?? 0, highest()), now);
   const text = readMaster(master);
@@ -65,6 +66,36 @@ export const hostThing = async (id, { master, keyFile, newKey = false, known = f
     throw e;
   }
   return { version, settings };
+};
+
+// A new key for a Thing of the database. Its line stays there with all that it says, and so does its wait. So it never gets a line in the file, which
+// would win over that. An answer that is lost takes the key file away, since a second run makes a newer key.
+export const rekeyPlace = async (id, { master, keyFile, dev = false }, {
+  settings = dev ? readDevSettings() : readSettings(), place, used, now = Date.now(),
+} = {}) => {
+  if (!UUID.test(id ?? '')) throw new Error('give the UUID of the Thing in lower case');
+  const kind = dev ? 'development' : 'production';
+  checkKeyFile(keyFile);
+  const text = readMaster(master);
+  await checkMaster(text, settings);
+  const line = place?.look(id);
+  const inFile = `Leave --new-key out, which gives it a line in gateway/${dev ? 'hosted-dev' : 'hosted'}.json`;
+  if (!line) throw new Error(`this Thing is not hosted in ${kind}, so it has no old key. ${inFile}`);
+  // What a deploy ends again, or stops at, gets no key here.
+  const why = used.doubts[id] ?? (line.waits === null && used.ended.some(([one]) => one === id) ? 'it had a line in the list of the repository once' : undefined);
+  if (why && line.waits === null) throw new Error(`the place of this Thing in the database stays ended, since ${why}. ${inFile}`);
+  if (why) throw new Error(`this Thing gets no new key, since ${why}, and its files have to wait, which a line in the file would end. Reset the board, which gives it a new UUID`);
+  const version = nextVersion(line.version, now);
+  const secret = await secretOf(text, id, version);
+  writeFileSync(keyFile, `${secret}\n`, { flag: 'wx', mode: 0o600 });
+  try {
+    const given = place.give(id, line.version, version);
+    if (given?.version !== version) throw new Error('nothing was changed, since the line of this Thing changed at the same moment. Run the same command again');
+    return given;
+  } catch (e) {
+    rmSync(keyFile);
+    throw e;
+  }
 };
 
 // The yes of an owner whose Thing moves. It counts from the first quarter of an hour that is a day away, never for older files, and it needs
@@ -108,6 +139,16 @@ if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.me
       process.exit();
     }
     const keyFile = resolve(values['key-file'] ?? join(homedir(), `opensensor-${values.dev ? 'dev-' : ''}${id}.key`));
+    if (values['new-key'] && UUID.test(id) && !Object.hasOwn(readHosted(dev ? HOSTED_DEV_FILE : HOSTED_FILE), id)) {
+      const { placeIn, readUsed, sideOf } = await import('../gateway/database.mjs');
+      const kind = dev ? 'development' : 'production';
+      const side = sideOf(kind);
+      const line = await rekeyPlace(id, { master: resolve(values.master), keyFile, dev }, { place: side && placeIn(side), used: await readUsed(kind) });
+      say(`The key of the board is in ${keyFile}. It works now, and the old one does not. Nothing has to be deployed.`);
+      say(`${line.waits === null ? 'It has no yes for moving' : `Its files still wait for a day, and its yes for moving ${line.moves === null ? 'has ended' : 'goes on'}`}${line.stopped === 'hold' ? '. It is still on hold' : ''}.`);
+      say('Then give the key to the owner in private and delete the file.');
+      process.exit();
+    }
     const { settings } = await hostThing(id, { master: resolve(values.master), keyFile, newKey: values['new-key'], known: values.known, dev: values.dev });
     say(`The key of the board is in ${keyFile}, and gateway/${values.dev ? 'hosted-dev' : 'hosted'}.json has the Thing.`);
     say(values.dev ? 'Next commit gateway/hosted-dev.json and run npm run deploy:dev in gateway/. The key works after that.'

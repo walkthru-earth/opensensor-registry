@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { after } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { getPlatformProxy } from 'wrangler';
-import { prepareDatabase, setDesk, taskOf } from '../database.mjs';
+import { placeIn, prepareDatabase, setDesk, taskOf } from '../database.mjs';
 import { devConfig, readDatabase, readSettings } from '../../scripts/lib/hosting.mjs';
 import { usedThings } from '../../scripts/lib/used.mjs';
 
@@ -27,11 +27,12 @@ export const open = (side: 'production' | 'development') => {
   const sideOf = (owner: string) => ({ name, host: owner, config, kind: side, where: ['--local', '--persist-to', folder], env: { ...process.env, WRANGLER_SEND_METRICS: 'false', WRANGLER_HIDE_BANNER: 'true' } });
   const prepare = (owner = host, used = usedThings(side)) => prepareDatabase({ ...sideOf(owner), used });
   // needs is what the change reads of this repository, for a test with its own Things.
-  const turn = (task: string, value?: string, owner = host, needs: object = {}) => setDesk(taskOf(task, value)!, { ...sideOf(owner), ...needs });
+  const turn = (task: string, value?: string | string[], owner = host, needs: object = {}) => setDesk(taskOf(task, ...[value].flat())!, { ...sideOf(owner), ...needs });
   const database = async () => {
     const proxy = await getPlatformProxy<{ THINGS: any }>({ configPath: config, persist: { path: join(folder, 'v3') }, envFiles: [] });
     ends.push(() => proxy.dispose());
     return proxy.env.THINGS;
   };
-  return { host, prepare, turn, database };
+  const place = (owner = host) => placeIn(sideOf(owner));
+  return { host, prepare, turn, place, database };
 };

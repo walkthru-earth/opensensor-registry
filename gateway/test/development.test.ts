@@ -12,7 +12,7 @@ import { encoded } from '../src/files.ts';
 import { handle, type Env } from '../src/index.ts';
 import { checkOf } from '../src/keys.ts';
 import { OUTSIDE } from '../src/outside.ts';
-import { devConfig, readDatabase, readDevSettings, readSettings } from '../../scripts/lib/hosting.mjs';
+import { HOSTED_DEV_FILE, devConfig, readDatabase, readDevSettings, readHosted, readSettings } from '../../scripts/lib/hosting.mjs';
 import { PLACES } from '../../scripts/lib/places.mjs';
 import { CREATE, MASTER, OVERWRITE, SOURCE_KEY, boardPut, startSource } from './support.ts';
 
@@ -105,7 +105,7 @@ test('each command of it names its own settings, and nothing else is run', () =>
   const { scripts } = JSON.parse(read('../package.json'));
   assert.deepEqual([scripts['deploy:dev'], scripts['secret:dev']], ['node ready.mjs --dev && node dev.mjs deploy', 'node dev.mjs secret']);
   assert.equal(scripts['delete:dev'], 'node dev.mjs delete');
-  assert.match(read('../dev.mjs'), /\[\.\.\.args, '--config', config\]/);
+  assert.match(read('../dev.mjs'), /\[\.\.\.args, '--config', side\.config\]/);
   const run = (...args: string[]) => spawnSync(process.execPath, [fileURLToPath(new URL('../dev.mjs', import.meta.url)), ...args], { encoding: 'utf8', input: '' });
   for (const args of [[], ['x'], ['deploy', 'x'], ['check', '--name'], ['secret'], ['secret', 'OTHER'], ['secret', 'SOURCE_KEY', '--name=opensensor-gateway'], ['delete', 'opensensor-gateway'], ['toString'], ['constructor']]) {
     const { status, stderr } = run(...args);
@@ -141,7 +141,7 @@ mkdirSync(join(copy, 'gateway/node_modules/.bin'), { recursive: true });
 writeFileSync(tool, `#!${process.execPath}
 const { appendFileSync, existsSync, readFileSync, writeFileSync } = require('node:fs');
 const args = process.argv.slice(2);
-appendFileSync(${JSON.stringify(calls)}, args.slice(0, -2).join(' ').replace(/INSERT INTO things [^]*/, 'THE ENDED').replace(/SELECT things.id, [^]*/, 'THE DOUBTS') + '\\n');
+appendFileSync(${JSON.stringify(calls)}, args.slice(0, -2).join(' ').replace(/INSERT INTO things [^]*/, 'THE ENDED').replace(/SELECT things.id, [^]*/, 'THE DOUBTS').replace(/SELECT things.id FROM [^]*/, 'THE WAITS') + '\\n');
 if (args[0] === 'd1') {
   const cloud = JSON.parse(readFileSync(${JSON.stringify(cloud)}, 'utf8'));
   const keep = () => writeFileSync(${JSON.stringify(cloud)}, JSON.stringify(cloud));
@@ -153,7 +153,7 @@ if (args[0] === 'd1') {
     const [, thing] = /LEFT JOIN things ON things\\.id = '([^']+)'$/.exec(command) ?? [];
     if (thing) {
       const before = cloud.states?.[args[2]]?.[thing];
-      const yes = () => (command.includes('things.moves') ? { moves: cloud.yes ?? null } : {});
+      const yes = () => (command.includes('things.moves') ? { moves: cloud.yes ?? null, waits: cloud.yes === undefined ? null : 1767225600 } : {});
       const look = (state) => ({ results: [{ host: cloud.databases[args[2]], id: state === undefined ? null : thing, stopped: state === 'full' ? null : state ?? null, valid: state === 'full' ? 1 : 0, ...yes() }] });
       if (command.includes('moves = ')) {
         const first = look(before);
@@ -171,6 +171,11 @@ if (args[0] === 'd1') {
       console.log(cloud.answer ?? JSON.stringify([look(before), { results: [] }, look(after)]));
       process.exit(0);
     }
+    if (command.includes('SELECT things.id FROM json_each')) {
+      const listed = JSON.parse(/json_each\\('([^']+)'\\)/.exec(command)[1]);
+      console.log(JSON.stringify([{ results: (cloud.waits ?? []).filter((id) => listed.includes(id)).map((id) => ({ id })) }]));
+      process.exit(0);
+    }
     if (command.includes('SELECT things.id, things.stopped FROM json_each')) {
       console.log(JSON.stringify([{ results: cloud.doubts ?? [] }]));
       process.exit(0);
@@ -179,6 +184,15 @@ if (args[0] === 'd1') {
       cloud.used = { ...cloud.used, [args[2]]: JSON.parse(/json_each\\('([^']+)'\\)/.exec(command)[1]) };
       keep();
       console.log(JSON.stringify([{ results: [] }, { results: [] }, { results: [{ missing: cloud.fails === 'used' ? 1 : 0 }] }]));
+      process.exit(0);
+    }
+    if (command.includes('is_paused')) {
+      if (cloud.answer === 'old') process.exit(1);
+      const paused = Number(/is_paused = (\\d)/.exec(command)[1]);
+      cloud.paused = { ...cloud.paused, [args[2]]: paused };
+      if (command.includes('is_open = 0')) cloud.open = { ...cloud.open, [args[2]]: 0 };
+      keep();
+      console.log(JSON.stringify([{ results: [] }, { results: [{ host: cloud.databases[args[2]], is_open: cloud.open?.[args[2]] ?? 0, places: 25, is_paused: paused }] }]));
       process.exit(0);
     }
     cloud.databases[args[2]] ??= /VALUES \\(1, '([^']+)'\\)/.exec(command)[1];
@@ -195,6 +209,7 @@ for (const [name, value] of file) if (name && !process.env[name]) process.env[na
 writeFileSync(${JSON.stringify(started)}, JSON.stringify({ args, config: JSON.parse(readFileSync(args.at(-1), 'utf8')), override: process.env.WRANGLER_CI_OVERRIDE_NAME, env: process.env.CLOUDFLARE_ENV }));
 `);
 chmodSync(tool, 0o755);
+const HOSTED_HERE: Record<string, object> = { [MINE]: readHosted(HOSTED_DEV_FILE), [THEIRS]: readHosted() };
 const TASKS = [['check'], ['deploy'], ['delete'], ['secret', 'MASTER_SECRET'], ['secret', 'SOURCE_KEY']];
 const startWith = (gateway: unknown, args: string[], script = 'dev.mjs', env: Record<string, string | undefined> = {}) => {
   for (const file of [started, calls]) rmSync(file, { force: true });
@@ -237,7 +252,7 @@ test('the switch of the desk moves for its own side alone, with one question and
   // The number of a day, for each side alone.
   for (const [script, task] of [['dev.mjs', '40'], ['database.mjs', '0']]) assert.equal(startWith(development.gateway, ['places', task], script).status, 0);
   assert.deepEqual(JSON.parse(readFileSync(cloud, 'utf8')).places, { [MINE]: 40, [THEIRS]: 0 });
-  for (const args of [['places'], ['places', '1001'], ['places', '-1'], ['places', '1; DROP'], ['places', '01'], ['open', '1'], ['close', 'x'], ['places', '1', '2'], ['hold'], ['free', 'x'], ['full'], ['full', `${ENTRY}'`], ['end', `${ENTRY}'`], ['end', 'C89980F8-6bf1-4f99-b7ac-3ba7d46b85b0'], ['end', ENTRY, 'x'], ['toString', ENTRY], ['moving'], ['moving', `${ENTRY}'`], ['moving', ENTRY, '2026-01-01T00:00:00Z'], ['moving-end', 'x']]) for (const script of ['dev.mjs', 'database.mjs']) {
+  for (const args of [['places'], ['places', '1001'], ['places', '-1'], ['places', '1; DROP'], ['places', '01'], ['open', '1'], ['close', 'x'], ['places', '1', '2'], ['hold'], ['free', 'x'], ['full'], ['full', `${ENTRY}'`], ['end', `${ENTRY}'`], ['end', 'C89980F8-6bf1-4f99-b7ac-3ba7d46b85b0'], ['end', ENTRY, 'x'], ['toString', ENTRY], ['moving'], ['moving', `${ENTRY}'`], ['moving', ENTRY, '2026-01-01T00:00:00Z'], ['moving-end', 'x'], ['pause', 'x'], ['moving-back', ENTRY], ['moving-back', ENTRY, 'soon'], ['moving-back', ENTRY, '2026-01-01T00:01:00Z'], ['moving-back', ENTRY, '2026-02-31T00:00:00Z'], ['moving-back', ENTRY, '2026-01-02T00:00:00Z', '2026-01-01T00:00:00Z'], ['moving-back', ENTRY, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', 'x'], ['moving-back', `${ENTRY}'`, '2026-01-01T00:00:00Z']]) for (const script of ['dev.mjs', 'database.mjs']) {
     const { status, stderr, calls: asked } = startWith(development.gateway, args, script);
     assert.deepEqual([status === 0, /usage/.test(stderr), asked], [false, true, []], `${script} ${args.join(' ')}`);
   }
@@ -287,6 +302,18 @@ test('the switch of the desk moves for its own side alone, with one question and
       assert.deepEqual([status, asked.length, states()], [0, 1, { [name]: { [ENTRY]: null } }]);
       assert.ok(stdout.includes(`${ENTRY} ${said} at ${side}${more && `, ${more}`}\n`), stdout);
     }
+    // The time that the owner hears leaves room for a clock that is behind.
+    at({ states: { [name]: { [ENTRY]: null } } });
+    assert.match(run(script, 'moving', ENTRY).stdout, /to Moving at 2026-01-01T00:15:00Z or later, and not before/);
+    // The pause of one side alone, which closes its desk too.
+    at({ open: { [MINE]: 1, [THEIRS]: 1 } });
+    const pauses = () => { const { paused, open } = JSON.parse(readFileSync(cloud, 'utf8')); return [paused, open]; };
+    const other = name === MINE ? THEIRS : MINE;
+    assert.deepEqual([run(script, 'pause').status, pauses()], [0, [{ [name]: 1 }, { [name]: 0, [other]: 1 }]]);
+    assert.match(run(script, 'pause').stdout, /all wait now and lose nothing, until desk:resume\nThe desk of .* is closed/);
+    assert.deepEqual([run(script, 'resume').status, pauses()], [0, [{ [name]: 0 }, { [name]: 0, [other]: 1 }]]);
+    at({ answer: 'old' });
+    assert.match(run(script, 'pause').stderr, /from before this command/);
     at({ states: { [name]: { [ENTRY]: 'hold' } } });
     assert.match(run(script, 'moving', ENTRY).stderr, /is still on hold/);
     at({ states: { [name]: { [ENTRY]: null } }, answer: 'old' });
@@ -377,7 +404,7 @@ test('a deploy makes its database once, and stops at one of the other side befor
     at({});
     const first = startWith(development.gateway, args, script);
     assert.equal(first.status, 0, first.stderr);
-    const steps = [`d1 migrations apply ${name} --remote`, `d1 execute ${name} --remote --json --command INSERT INTO gateway (one, host) VALUES (1, '${host}') ON CONFLICT DO NOTHING; SELECT host FROM gateway`, `d1 execute ${name} --remote --json --command THE DOUBTS`, `d1 execute ${name} --remote --json --command THE ENDED`, ...args];
+    const steps = [`d1 migrations apply ${name} --remote`, `d1 execute ${name} --remote --json --command INSERT INTO gateway (one, host) VALUES (1, '${host}') ON CONFLICT DO NOTHING; SELECT host FROM gateway`, ...(Object.keys(HOSTED_HERE[name]).length > 0 ? [`d1 execute ${name} --remote --json --command THE WAITS`] : []), `d1 execute ${name} --remote --json --command THE DOUBTS`, `d1 execute ${name} --remote --json --command THE ENDED`, ...args];
     assert.deepEqual(first.calls, ['d1 list --json', `d1 create ${name} --update-config=false`, ...steps]);
     assert.deepEqual(startWith(development.gateway, args, script).calls, ['d1 list --json', ...steps]);
     const { databases, used } = JSON.parse(readFileSync(cloud, 'utf8'));
@@ -385,6 +412,14 @@ test('a deploy makes its database once, and stops at one of the other side befor
     // Each Thing of hosted.json ends. One with an entry only gets a line when it has none.
     const lines = Object.fromEntries(used[name].map(([id, , ended]: [string, number, number]) => [id, ended]));
     assert.deepEqual([lines[GONE], lines[AWAY], lines[ENTRY], ...Object.keys(OUTSIDE.hosted).map((id) => lines[id])], [0, 0, 0, ...Object.keys(OUTSIDE.hosted).map(() => 1)]);
+    // A line in the file for a Thing whose files wait. The deploy stops before it writes anything.
+    const [listed] = Object.keys(HOSTED_HERE[name]);
+    if (listed) {
+      at({}, { waits: [listed] });
+      const waiting = startWith(development.gateway, args, script);
+      assert.deepEqual([waiting.status, waiting.run, waiting.calls.at(-1)?.endsWith('THE WAITS')], [1, undefined, true]);
+      assert.ok(waiting.stderr.startsWith(`Nothing is deployed. The list of the repository has ${listed}, whose files wait by the database.`), waiting.stderr);
+    }
     // A place in use, with an entry that speaks against it. The deploy stops before it writes a line, and goes on when it is on hold.
     at({}, { doubts: [{ id: GONE, stopped: null }, { id: AWAY, stopped: 'hold' }] });
     const stopped = startWith(development.gateway, args, script);
@@ -416,7 +451,7 @@ test('a deploy makes its database once, and stops at one of the other side befor
   assert.equal(scripts.deploy, 'node ready.mjs && node database.mjs && wrangler deploy');
   // Production opens only from main as it is on GitHub, since the public forms and the entries are the ones there.
   assert.equal(scripts['desk:open'], 'node ready.mjs && node database.mjs open');
-  for (const task of ['close', 'places', 'hold', 'free', 'end', 'full', 'moving', 'moving-end']) assert.deepEqual([scripts[`desk:${task}`], scripts[`desk:${task}:dev`]], [`node database.mjs ${task}`, `node dev.mjs ${task}`]);
+  for (const task of ['close', 'places', 'hold', 'free', 'end', 'full', 'moving', 'moving-end', 'moving-back', 'pause', 'resume']) assert.deepEqual([scripts[`desk:${task}`], scripts[`desk:${task}:dev`]], [`node database.mjs ${task}`, `node dev.mjs ${task}`]);
 });
 
 test('each command names the Worker of development, whatever the environment says', () => {

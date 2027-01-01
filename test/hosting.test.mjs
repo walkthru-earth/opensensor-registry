@@ -8,7 +8,7 @@ import { after, test } from 'node:test';
 import YAML from 'yaml';
 import { kindOf, movingSince } from '../gateway/src/files.ts';
 import { checkOf, secretOf } from '../gateway/src/keys.ts';
-import { allowMoving, checkLine, hostThing as realHostThing } from '../scripts/host-thing.mjs';
+import { allowMoving, checkLine, hostThing as realHostThing, rekeyPlace } from '../scripts/host-thing.mjs';
 import { parseEntry, readEntry } from '../scripts/lib/entry.mjs';
 import { HOSTED_DEV_FILE, boardSettings, checkKeyFile, endedVersions, folderOf, futureVersions, highestVersion, MOVING_DEV_FILE, lateYeses, listsOf, movingError, nextQuarter, nextVersion, onBothSides, readDevSettings, readHosted, readMaster, readMoving, readSettings, strangersOf, textOf } from '../scripts/lib/hosting.mjs';
 import { doubtOf, usedThings } from '../scripts/lib/used.mjs';
@@ -58,6 +58,84 @@ test('a new key has a higher version, and no version ever comes back', async () 
   assert.equal((await hostThing(A, { ...options, newKey: true }, { file, things, fetcher, now: NOW })).version, 20261228120001);
   assert.equal(nextVersion(undefined, NOW + 1000), 20261228120001);
   assert.equal(nextVersion(20301228120000, NOW), 20301228120001);
+});
+
+test('a new key for a place in the database changes its version alone, and never makes a line in the file', async () => {
+  const LINE = { id: A, version: 20261228120000, stopped: null, waits: 1766923200, moves: null };
+  const go = async ({ line = LINE, give, used = {}, options = {} } = {}) => {
+    const { options: mine } = place();
+    const asked = [];
+    const answer = { look: () => line, give: give ?? ((id, old, version) => { asked.push([id, old, version]); return { ...line, version }; }) };
+    const given = await rekeyPlace(A, { ...mine, ...options }, { settings: SETTINGS, place: answer, used: { ended: [], doubts: {}, ...used }, now: NOW }).catch((e) => e.message);
+    return { given, asked, key: existsSync(mine.keyFile) ? readFileSync(mine.keyFile, 'utf8') : undefined };
+  };
+  const good = await go();
+  assert.deepEqual(good.asked, [[A, 20261228120000, 20261228120001]]);
+  assert.deepEqual([good.given.waits, good.key], [LINE.waits, `${await secretOf(MASTER, A, 20261228120001)}\n`]);
+  // One that had a line in the file stays ended, but for one with a wait, whose key never worked by the file.
+  assert.match((await go({ line: { ...LINE, waits: null }, used: { ended: [[A, 5]] } })).given, /stays ended, since it had a line .* Leave --new-key out/);
+  assert.equal((await go({ used: { ended: [[A, 5]] } })).given.version, 20261228120001);
+  // A deploy would stop at it. Only the one with no wait may have a line in the file.
+  const doubts = { [A]: 'its entry was taken out' };
+  assert.match((await go({ line: { ...LINE, waits: null }, used: { doubts } })).given, /since its entry was taken out\. Leave --new-key out/);
+  assert.match((await go({ used: { doubts } })).given, /gets no new key, since its entry was taken out, .* Reset the board/);
+  const { options } = place();
+  await assert.rejects(rekeyPlace(A, options, { settings: SETTINGS, place: { look: () => undefined, give: () => assert.fail() }, used: { ended: [], doubts: {} } }), /is not hosted in production, so it has no old key/);
+  // No key file stays when the change was not made or nobody knows.
+  for (const give of [() => LINE, () => undefined, () => { throw new Error('not known'); }]) {
+    const { given, key } = await go({ give });
+    assert.deepEqual([typeof given, key], ['string', undefined]);
+  }
+  assert.match((await go({ options: { master: join(ROOT, 'package.json') } })).given, /inside this repository/);
+});
+
+test('the command for a new key asks the database for one that is in no list, and names what stays', async () => {
+  const copy = join(scratch, 'rekey');
+  for (const path of ['scripts', 'schema', 'gateway/src', 'gateway/database.mjs', 'gateway/hosted-dev.json', 'gateway/wrangler.toml', 'package.json', 'places.json', 'spec.json']) cpSync(join(ROOT, path), join(copy, path), { recursive: true });
+  symlinkSync(join(ROOT, 'node_modules'), join(copy, 'node_modules'));
+  mkdirSync(join(copy, 'things'));
+  writeFileSync(join(copy, 'gateway/hosted.json'), textOf({ [B]: 7 }));
+  const toml = join(copy, 'gateway/wrangler.toml');
+  writeFileSync(toml, readFileSync(toml, 'utf8').replace(/^SETTINGS_CHECK = .*$/m, `SETTINGS_CHECK = "${SETTINGS.SETTINGS_CHECK}"`));
+  // A stand in for wrangler with one line, which takes a new version when the old one is right.
+  const [bin, state] = [join(copy, 'gateway/node_modules/.bin'), join(copy, 'line.json')];
+  mkdirSync(bin, { recursive: true });
+  writeFileSync(join(bin, 'wrangler'), `#!${process.execPath}
+const { readFileSync, writeFileSync } = require('node:fs');
+const command = process.argv[process.argv.indexOf('--command') + 1];
+const line = JSON.parse(readFileSync(${JSON.stringify(state)}, 'utf8'));
+if (line.fails) process.exit(1);
+const before = { ...line };
+const [, version, old] = /SET version = (\\d+), .* AND version = (\\d+) /.exec(command) ?? [];
+if (version && Number(old) === line.version) writeFileSync(${JSON.stringify(state)}, JSON.stringify(Object.assign(line, { version: Number(version) })));
+console.log(JSON.stringify([{ results: [before] }, { results: [line] }]));
+`, { mode: 0o755 });
+  const git = (...args) => assert.equal(spawnSync('git', ['-C', copy, '-c', 'user.name=t', '-c', 'user.email=t@example.org', '-c', 'commit.gpgsign=false', ...args]).status, 0);
+  git('init', '-q');
+  git('add', 'gateway/hosted.json');
+  git('commit', '-qm', 'x');
+  const { options } = place();
+  const run = (id, line) => {
+    writeFileSync(state, JSON.stringify({ host: SETTINGS.HOSTNAME, id, version: 5, stopped: null, waits: 1766923200, moves: 1766923200, ...line }));
+    const { status, stdout, stderr } = spawnSync(process.execPath, [join(copy, 'scripts/host-thing.mjs'), id, '--master', options.master, '--key-file', options.keyFile, '--new-key'], { encoding: 'utf8' });
+    assert.ok(!`${stdout}${stderr}`.includes(MASTER));
+    return { status, stdout, stderr, line: JSON.parse(readFileSync(state, 'utf8')) };
+  };
+  const lost = run(A, { fails: true });
+  assert.deepEqual([lost.status, existsSync(options.keyFile)], [1, false]);
+  const good = run(A, {});
+  assert.equal(good.status, 0, good.stderr);
+  assert.match(good.stdout, /It works now, and the old one does not\. Nothing has to be deployed\.\nIts files still wait for a day, and its yes for moving goes on\./);
+  const key = readFileSync(options.keyFile, 'utf8');
+  assert.deepEqual([key, good.stdout.includes(key.trim())], [`${await secretOf(MASTER, A, good.line.version)}\n`, false]);
+  assert.deepEqual(readHosted(join(copy, 'gateway/hosted.json')), { [B]: 7 });
+  rmSync(options.keyFile);
+  assert.match(run(A, { waits: null, moves: null, stopped: 'hold' }).stdout, /It has no yes for moving\. It is still on hold\./);
+  rmSync(options.keyFile);
+  // One in the list never asks, and its line there changes.
+  const listed = run(B, { fails: true });
+  assert.equal(listed.status, 0, listed.stderr);
+  assert.ok(readHosted(join(copy, 'gateway/hosted.json'))[B] > 7);
 });
 
 test('a UUID that is in use is given out only when the maintainer says so', async () => {
@@ -397,7 +475,7 @@ test('each Thing that had a key stays ended, and one that had an entry is only t
   commit({ [B]: 1 });
   const ended = [[A, 7], [B, 1], [BOTH, 9]].sort();
   const [OUT, AGAIN, ELSEWHERE] = ['its entry was taken out', 'its entry was taken out once and came back', 'its entry names another store than the one of production'];
-  assert.deepEqual(usedThings('production', root), { ended, taken: [ENTRY, GONE], doubts: { [GONE]: OUT } });
+  assert.deepEqual(usedThings('production', root), { listed: [B], ended, taken: [ENTRY, GONE], doubts: { [GONE]: OUT } });
   // A file that only moved on a branch counts, and the list of development for its own side alone.
   git('checkout', '-q', '-b', 'side');
   writeFileSync(join(root, 'gateway/hosted-dev.json'), textOf({ [ENTRY]: 3 }));
@@ -405,8 +483,8 @@ test('each Thing that had a key stays ended, and one that had an entry is only t
   commit({ [B]: 1 });
   git('checkout', '-q', 'main');
   git('merge', '-q', '--no-ff', '-m', 'x', 'side');
-  assert.deepEqual(usedThings('production', root), { ended, taken: [ENTRY, GONE], doubts: { [GONE]: OUT } });
-  assert.deepEqual(usedThings('development', root), { ended: [...ended, [ENTRY, 3]].sort(), taken: [GONE], doubts: { [GONE]: OUT } });
+  assert.deepEqual(usedThings('production', root), { listed: [B], ended, taken: [ENTRY, GONE], doubts: { [GONE]: OUT } });
+  assert.deepEqual(usedThings('development', root), { listed: [ENTRY], ended: [...ended, [ENTRY, 3]].sort(), taken: [GONE], doubts: { [GONE]: OUT } });
   // An entry that names a store of its owner, one that cannot be read, and one that came back also when no deploy saw it gone.
   write(AWAY, `collection: https://example.org/thing=${AWAY}/collection.json\ncontact: yharby\n`);
   write(BROKEN, 'collection: [\n');
@@ -420,7 +498,7 @@ test('each Thing that had a key stays ended, and one that had an entry is only t
   const found = usedThings('production', root);
   assert.match(found.doubts[BROKEN], new RegExp(`^things/${BROKEN}\\.yaml cannot be read, not valid YAML`));
   const doubts = { [GONE]: OUT, [AWAY]: ELSEWHERE, [BACK]: AGAIN, [BROKEN]: found.doubts[BROKEN] };
-  assert.deepEqual(found, { ended, taken: [ENTRY, GONE, AWAY, BACK, NEXT, BROKEN].sort(), doubts });
+  assert.deepEqual(found, { listed: [B], ended, taken: [ENTRY, GONE, AWAY, BACK, NEXT, BROKEN].sort(), doubts });
   // One that a merge took out, which no commit of its own shows.
   write(LOST);
   commit({ [B]: 1 });
@@ -433,7 +511,7 @@ test('each Thing that had a key stays ended, and one that had an entry is only t
   git('rm', '-q', `things/${LOST}.yaml`);
   git('commit', '-q', '-m', 'x');
   assert.equal(git('rev-list', '--merges', '--count', 'HEAD~1..HEAD').trim(), '1');
-  assert.deepEqual(usedThings('production', root), { ended, taken: [ENTRY, GONE, AWAY, BACK, LOST, NEXT, BROKEN].sort(), doubts: { ...doubts, [LOST]: OUT } });
+  assert.deepEqual(usedThings('production', root), { listed: [B], ended, taken: [ENTRY, GONE, AWAY, BACK, LOST, NEXT, BROKEN].sort(), doubts: { ...doubts, [LOST]: OUT } });
   // No entry is in the store of development.
   assert.equal(usedThings('development', root).doubts[NEXT], 'its entry names another store than the one of development');
   // A checkout without its past would forget some, so nothing is deployed from it.
