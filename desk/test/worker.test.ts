@@ -4,6 +4,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { test } from 'node:test';
 import { handle as upload } from '../../gateway/src/index.ts';
 import { OVERWRITE, THING as HOSTED, boardPut } from '../../gateway/test/support.ts';
+import { SIDES, deskConfig } from '../../scripts/lib/desk.mjs';
 import { readLanguages } from '../../scripts/lib/languages.mjs';
 import { NOTICE } from '../src/notice.ts';
 import { HOST, KEY, RECEIPT, THING, TURNSTILE, hashOf, start } from './support.ts';
@@ -79,6 +80,49 @@ test('when a list does not say, nobody gets a key and the pass stays', async () 
   }
   Object.assign(desk.state, good);
   assert.equal((await desk.key()).status, 200);
+});
+
+test('no Thing gets a place on both sides, and one address of either side that does not say is enough for no key', async () => {
+  const listing = (inside = '') => `<ListBucketResult>${inside}</ListBucketResult>`;
+  for (const side of SIDES) {
+    const { LISTS, ENTRIES, STORES } = deskConfig(side).vars;
+    const places = [...LISTS, `${ENTRIES}${THING}.yaml`, ...STORES] as string[];
+    // Where a request goes, as one of these places.
+    const placeOf = (url: string) => places.find((place) => {
+      if (!STORES.includes(place)) return url === place;
+      const [, account, ...folder] = new URL(place).pathname.split('/');
+      return url.startsWith(`https://data.source.coop/${account}?`) && new URL(url).searchParams.get('prefix') === `${folder.join('/')}/thing=${THING}/`;
+    });
+    const nothing = (place: string) => (STORES.includes(place) ? new Response(listing()) : LISTS.includes(place) ? new Response('{}') : new Response('', { status: 404 }));
+    const found = (place: string) => new Response(STORES.includes(place) ? listing('<Key>x</Key>') : `{"${THING}":1}`);
+    const faults = [() => new Response('', { status: 500 }), () => new Response('', { status: 403 }), () => new Response(''), () => new Response('', { status: 302, headers: { location: 'https://x.example' } }), () => { throw new Error('no answer'); }];
+    const desk = await start({ LISTS, ENTRIES, STORES });
+    const seen = new Set<string>();
+    const answer = (at?: string, other?: (place: string) => Response) => {
+      desk.state.world = (url) => {
+        const place = placeOf(url);
+        if (place === undefined) return undefined;
+        seen.add(place);
+        return place === at ? other!(place) : nothing(place);
+      };
+    };
+    await desk.pass();
+    for (const place of places) {
+      answer(place, found);
+      assert.deepEqual(short(await desk.key()), REFUSED, `${side} ${place}`);
+      for (const [n, fault] of faults.entries()) {
+        // An empty answer for an entry has the status of one that is there.
+        if (n === 2 && place.startsWith(ENTRIES)) continue;
+        answer(place, fault);
+        assert.deepEqual(short(await desk.key()), { status: 503, body: { error: 'again' } }, `${side} ${place} ${n}`);
+      }
+    }
+    assert.equal(desk.sqlite.prepare('SELECT count(*) AS n FROM things').get()!.n, 0);
+    assert.deepEqual([...seen].sort(), [...places].sort());
+    // The yes is still there, and with an answer of all of them the key comes.
+    answer();
+    assert.equal((await desk.key()).status, 200, side);
+  }
 });
 
 test('a yes fits one Thing, one receipt and what was on the screen', async () => {

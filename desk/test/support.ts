@@ -29,6 +29,8 @@ export const start = async (more: Partial<Env> = {}, isOpen = 1) => {
     hosted: () => new Response('{\n  "8d5b4f8e-0f6b-4b3e-9c55-2b8d0e7c1a10": 1\n}\n'),
     entry: () => new Response('404: Not Found', { status: 404 }),
     store: (_: URL) => new Response('<ListBucketResult><KeyCount>0</KeyCount></ListBucketResult>'),
+    // For a desk with other addresses than the ones below.
+    world: (_: string): Response | undefined => undefined,
   };
   // Every address the desk asked for, and every request to the gateway.
   const asked: { url: string; body: string }[] = [];
@@ -36,6 +38,8 @@ export const start = async (more: Partial<Env> = {}, isOpen = 1) => {
   const fetcher = (async (url: string, options: RequestInit = {}) => {
     asked.push({ url: String(url), body: String(options.body ?? '') });
     if (String(url).startsWith('https://challenges.cloudflare.com/')) return Response.json(state.person);
+    const given = state.world(String(url));
+    if (given) return given;
     if (String(url) === env.LISTS[0]) return state.index();
     if (String(url) === env.LISTS[1]) return state.hosted();
     if (String(url).startsWith(env.ENTRIES)) return state.entry();

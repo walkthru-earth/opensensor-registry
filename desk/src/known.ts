@@ -1,6 +1,6 @@
-// Whether a Thing is public already, so that nobody gets a key for the UUID of somebody else. The gateway looks into its own lists, and this looks at
-// what everybody can read, which are the list of the registry, the entries and the hosted Things on main, and the folders of the stores. All questions
-// are asked each time, so the time says little.
+// Whether a Thing is public already, so that nobody gets a key for the UUID of somebody else and no Thing is on both sides. The gateway looks into its own
+// lists, and this looks at what everybody can read, which are the list of the registry, the entries and the hosted Things on main, and the folders of the
+// stores, all of them of production and of development. All questions are asked each time, so the time says little.
 type Places = { LISTS: string[]; ENTRIES: string; STORES: string[] };
 const MAX_LIST = 8 * 1024 * 1024;
 
