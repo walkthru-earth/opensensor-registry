@@ -109,7 +109,7 @@ const run = async (args) => {
   }
   const { values, positionals } = parsed;
   if (positionals.length !== 1 || !/^https?:/.test(positionals[0])) throw new UsageError('give the address of the root of one product');
-  const store = addressOf(positionals[0], {});
+  const store = addressOf(positionals[0], { copy: true });
   const read = (name) => JSON.parse(readFileSync(resolve(ROOT, values.site, name), 'utf8'));
   const index = read('index.json');
   const copy = copyOf(read('catalog.json'), [store.endpoint, store.bucket, store.prefix].filter(Boolean).join('/'));

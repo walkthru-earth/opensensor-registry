@@ -74,7 +74,7 @@ Rules that hold in every repo.
   another copy of what the Collection says.
 - A test Thing has no entry. Its place marks it, by `addressError` and `storeError` in `scripts/lib/places.mjs`, and the build leaves such an entry out of every file.
   That is a rule of this network and not of the spec, so it stays here. No script lists or writes the archive, and each address goes through `addressOf`, which refuses it.
-  It also refuses the product of development without `--development`.
+  In our account it takes only the folders of production, those of development with `--development`, and the root of production for the copy of the network Catalog.
 - Never write a second version of a check that stac-opensensor or opensensor-validator
   has. Import it from the pinned checkout. Never use the schemas published on github.io.
 - `validate.yml` uses `pull_request` and runs the scripts of the base branch. GitHub takes
