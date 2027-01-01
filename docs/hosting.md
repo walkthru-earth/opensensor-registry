@@ -465,7 +465,7 @@ Nothing is deployed then, and each board goes on. Do one of these for each Thing
 | The entry was taken out by mistake and is back | End the place, and give the Thing [a new key](#a-new-key). One whose files wait for a day gets none, and its board needs a reset, which gives it a new UUID |
 
 - **The board of a Thing in `hosted.json` notices nothing**, since the file comes first and the line is never read.
-- **A new key on purpose still works.** [`host-thing.mjs --new-key`](#a-new-key) puts a line into the file, and that one counts.
+- **A new key on purpose still works**, by [`host-thing.mjs`](#a-new-key). A place in the database that a maintainer ended goes on there with `--new-key`. A Thing that stays ended by the past of this repository gets a line in the file, and that one counts. **One whose files ever had to wait never gets that line**, also when the database does not know its wait any more. Its board needs a factory reset, which gives it a new UUID.
 - When its line leaves the file again, each key it ever had gets a 403.
 - All of this comes from the past of this repository and not from the database. So it is right again after a deploy when [the database went back in time](#when-the-database-goes-back-in-time).
 - It needs the whole past, so a deploy from a checkout without it stops. Development also writes down what `hosted-dev.json` ever had.
@@ -669,7 +669,7 @@ It needs the same sign in as a deploy. With more than one account at Cloudflare,
 - **When it stops, nothing was deployed**, and the Worker at Cloudflare goes on as before. So **a key that this deploy should end goes on too**, also one of `hosted.json`. A deploy needs the service of the database, and when that one is away it stops. When the key cannot wait, stop
   all hosted uploads with the service account, as in [End the key of one Thing](#end-the-key-of-one-thing). The boards wait and lose nothing.
 - **Never delete the database while the Worker uses it.** Each Thing that is only in the database waits with a 503, its version is gone, and each later deploy makes a new database and then stops. *Way out.* Go the way back below first, which is a deploy without the block. Then put the block in again and deploy. That one
-  is empty, so each Thing that was only in the old one needs a new line and a new key.
+  is empty, so each Thing that was only in the old one needs a new key, which comes with a line in `gateway/hosted.json`. **One whose files ever had to wait never gets that line.** Its board needs a factory reset, which gives it a new UUID, and so does one of which nobody knows if its files had to wait.
 
 *Check.* The output of the deploy has the line `The database opensensor-gateway is ready for` with the host name.
 *Way back.* Take the block `[[d1_databases]]` out of `gateway/wrangler.toml` in a pull request and deploy. Then `hosted.json` is the whole list, and each Thing that is only in the database gets a 403 and stops. The database stays as it is. Some tests want the block and fail without it. They are `each side has a database of its own` and `a deploy makes its database once` in `npm test`, and the one of production in `npm run test:local`. So the check of that pull request is red, and that is expected.
