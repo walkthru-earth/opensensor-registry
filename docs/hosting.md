@@ -677,10 +677,11 @@ Cloudflare on the free plan. Commands for the Worker run in `gateway/`.
   ```sh
   source-coop auth login
   source-coop service-account create walkthru-earth--opensensor-gateway --name "OpenSensor gateway" \
-    --access walkthru-earth/opensensor-space=write --key "Cloudflare Worker" --expires 1y --out ~/opensensor-gateway-source.txt
+    --access walkthru-earth/opensensor-space=write --key "Cloudflare Worker" --expires never --out ~/opensensor-gateway-source.txt
   ```
 
-  Note the day it ends. After that day all hosted uploads get 503 and wait on the cards of the boards.
+  **This key never ends by itself**, so nothing has to be renewed. Say `never` in the command, since without it a key ends after 90 days, and then all hosted uploads get 503 and wait on the cards of the boards.
+  In return only a person ends it. [Revoke it by hand](#a-key-of-sourcecoop-that-never-ends) when somebody else may have it, and when nothing uses it any more.
 - [ ] 4. **Make the master secret** and its check value. Keep the file in a password manager. Without it no key of a board can be made again.
 
   ```sh
@@ -709,9 +710,23 @@ Cloudflare on the free plan. Commands for the Worker run in `gateway/`.
 
 | Later | What to do |
 | --- | --- |
-| A new key of source.coop, before the old one ends | `source-coop service-account sign-in add walkthru-earth--opensensor-gateway --key worker --expires 1y --out <file>`, then `secret put SOURCE_KEY`, then take the old one out with `sign-in remove` |
-| Somebody else may have the key of source.coop | Disable the service account first, which ends the writes within about a minute. A session that is open lives on after its key is revoked [1]. So wait 12 hours, the longest a session can last, before you enable it with a new key |
+| A new key of source.coop in place of the old one | `source-coop service-account sign-in add walkthru-earth--opensensor-gateway --key worker --expires never --out <file>`, then `secret put SOURCE_KEY`, and delete the file. When an upload went in, [revoke the old key](#a-key-of-sourcecoop-that-never-ends) |
+| A key of source.coop that nothing uses any more | [Revoke it](#a-key-of-sourcecoop-that-never-ends) on the same day |
+| Somebody else may have the key of source.coop | Disable the service account first, which ends the writes within about a minute. A session that is open lives on after its key is revoked [1]. So wait 12 hours, the longest a session can last, before you enable it with a new key. [Revoke the old key](#a-key-of-sourcecoop-that-never-ends) in between |
 | Somebody else may have the master secret | Make a new one with a new `SETTINGS_CHECK`, merge that, deploy, and set the secret. **All keys of all boards end with that**, so each owner needs a new key |
+
+### A key of source.coop that never ends
+
+Nobody is reminded of such a key, so these three are for a person. The same holds for the key of [development](environments.md#the-gateway-of-development), with the name of its account.
+
+```sh
+source-coop auth login
+source-coop service-account view walkthru-earth--opensensor-gateway
+```
+
+- **See which keys there are**, with the commands above, which change nothing. `view` lists each one with its label and its hint, the last six characters. Look at it after each change of a key. Only the one that the Worker has may be there.
+- **Revoke one.** `source-coop service-account sign-in remove walkthru-earth--opensensor-gateway key:<hint>` ends it for good and asks first. Compare the hint, since without its own key the Worker answers 503 to all, at the latest when its session ends. The boards wait then and lose nothing.
+- **A key with an end that is in use already** needs no new one. `source-coop service-account sign-in edit walkthru-earth--opensensor-gateway key:<hint> --expires never` changes it.
 
 ### The first real upload
 

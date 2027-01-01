@@ -95,8 +95,9 @@ Use the last way for the last line only, since **what is lost does not come back
 - A Thing in the shared store that fails and sends nothing any more never passes again, so it leaves `catalog.json` for good.
 - A Thing that this run has no time for is not linked until a run reads it.
 - A mark of a store and the notes in `catalogs_late` start again.
+- **A Thing in the shared store with no entry can leave everything**, which is `index.json`, the page, `catalog.json` and [the copy](network-copy.md). It is in [the list](hosting.md#the-public-list) only after a check that was good and read its store in full, and only the last index knows of an earlier one. So also a good one leaves when its store was not checked in full in that run. It comes back with its first check that is both. One that fails and sends nothing any more never comes back.
 
-No file of a Thing and no entry changes. Things that pass stay as they are.
+No file of a Thing and no entry changes. A Thing with an entry that passes stays as it is. Only its cell can be missing until a run knows where it is.
 
 1. Keep a copy of the broken file, since it can still show which Things were listed. `curl -sS -o ~/last-index.json https://registry.opensensor.space/index.json`
 2. Open **Actions**, **Daily**, **Run workflow** on `main`, and tick the box about the last `index.json`. Or run this.
@@ -105,9 +106,9 @@ No file of a Thing and no entry changes. Things that pass stay as they are.
    gh workflow run daily.yml -R walkthru-earth/opensensor-registry --ref main -f without_last_index=true
    ```
 
-*Check.* `history.status` in the new `index.json` is `unavailable`, and the next run says `loaded`. The job `Store` can be red in that one run, since [the copy](network-copy.md#when-it-is-written) stays as it is when a Thing would leave it for this reason.
+*Check.* `history.status` in the new `index.json` is `unavailable`, and the next run says `loaded`. The job `Store` can be red in that one run, since [the copy](network-copy.md#when-it-is-written) stays as it is when a Thing with an entry would leave it for this reason. It does not wait for a Thing with no entry.
 
-The box is off in each new run, and the schedule and a merge never set it. When the file can be read after all, the run uses it and nothing is lost.
+Start a new run each time and do not use **Re-run jobs** on this one, since that can keep the tick. The box is off in each new run, and the schedule and a merge never set it. When the file can be read after all, the run uses it and nothing is lost.
 
 No workflow deletes a file in `things/`. The output is not committed, because `last_checked` changes every
 day and a commit would need a job that can write to this repository.
