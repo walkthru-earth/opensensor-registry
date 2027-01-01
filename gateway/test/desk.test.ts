@@ -236,6 +236,14 @@ test('a place that no board used can be given to another phone after a day', asy
   }
 });
 
+test('the guide names each field that is kept of a Thing', () => {
+  const guide = readFileSync(new URL('../../docs/desk.md', import.meta.url), 'utf8');
+  const [, table] = /\*\*What is kept\.\*\*[^]*?\n\n([^]*?)\n\n/.exec(guide) ?? [];
+  const named = table.split('\n').slice(2).flatMap((row) => [...row.split(' | ')[1].matchAll(/`(\w+)`/g)].map(([, field]) => field));
+  const fields = startDatabase(HOST).sqlite.prepare('SELECT name FROM pragma_table_info(?)').all('things').map(({ name }) => name);
+  assert.deepEqual(named.sort(), fields.sort());
+});
+
 test('a place whose first files have to wait is in use, and a yes for moving stays with its phone', async () => {
   const { source, pass, key, later, line, put, sqlite } = await start();
   source.state.minutes = 7 * 24 * 60;
