@@ -155,6 +155,8 @@ test('the command shows neither the key nor the master secret', () => {
   // A copy of the repository, so that the whole way changes nothing here. --known asks no store.
   const copy = join(scratch, 'copy');
   for (const path of ['scripts', 'gateway/src', 'gateway/hosted.json', 'gateway/hosted-dev.json', 'gateway/moving.json', 'gateway/moving-dev.json', 'gateway/wrangler.toml', 'package.json', 'places.json', 'spec.json']) cpSync(join(ROOT, path), join(copy, path), { recursive: true });
+  // The list of this repository can have a yes by now, and the copy has its own.
+  writeFileSync(join(copy, 'gateway/moving.json'), textOf({}));
   const toml = join(copy, 'gateway/wrangler.toml');
   writeFileSync(toml, readFileSync(toml, 'utf8').replace(/^SETTINGS_CHECK = .*$/m, `SETTINGS_CHECK = "${SETTINGS.SETTINGS_CHECK}"`));
   // This Thing was in the list once, with a wrong year.
@@ -553,6 +555,8 @@ test('CI and the deploy both compare the versions with the past', () => {
   // The script itself, in a copy of the repository with a past of its own.
   const { root, git, commit } = historyOf({ [A]: 5 }, {}, {});
   for (const path of ['scripts', 'gateway/src', 'gateway/ready.mjs', 'gateway/hosted-dev.json', 'gateway/moving.json', 'gateway/moving-dev.json', 'gateway/wrangler.toml', 'package.json', 'places.json', 'spec.json']) cpSync(join(ROOT, path), join(root, path), { recursive: true });
+  // The list of this repository can have a yes by now, and the copy has its own.
+  writeFileSync(join(root, 'gateway/moving.json'), textOf({}));
   const ready = (...args) => spawnSync(process.execPath, [join(root, 'gateway/ready.mjs'), ...args], { encoding: 'utf8' });
   commit({});
   assert.equal(ready('--list').status, 0, ready('--list').stderr);
