@@ -8,7 +8,7 @@
 //
 // It stops and plans nothing when
 // 1. the new Catalog is not valid or links no Thing, or loses one only because this run could not read the last index
-// 2. a file that is there now is not from here and has no copy with the same bytes in the archive.
+// 2. a file that is there now is not from here.
 import { readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -19,8 +19,6 @@ import { ROOT, loadSpec as loadPins } from './lib/spec.mjs';
 import { complain, say } from './lib/text.mjs';
 import { UsageError, addressOf, loadSpec, openS3, savePlan } from './store-catalog.mjs';
 
-// Where the files that had these names before the copy are kept.
-export const ARCHIVE = '_archive/air-quality-archive';
 // A line of both guides in store-root/. It tells the next run that the file is its own, so it stays as it is for good.
 export const OWN_LINE = 'The daily build of the OpenSensor registry writes this file.';
 const TEXTS = join(ROOT, 'store-root');
@@ -92,9 +90,7 @@ export const planCopy = async (store, copy, guides, index) => {
     const body = Buffer.from(text);
     const page = now[path];
     if (page?.body.equals(body)) continue;
-    if (page && !isOwn(path, page) && !(await store.read(`${ARCHIVE}/${path}`))?.body.equals(page.body)) {
-      throw new Error(`${path} is not from this script, and ${ARCHIVE}/${path} is not a copy of it. So nothing is replaced`);
-    }
+    if (page && !isOwn(path, page)) throw new Error(`${path} is not from this script, so nothing is replaced`);
     writes.push({ path, body, etag: page?.etag });
   }
   return { writes, unchanged: Object.keys(files).length - writes.length };

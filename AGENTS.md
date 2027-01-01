@@ -151,7 +151,7 @@ Rules that hold in every repo.
   would send all files again. `UPSTREAM`, `BUCKET` and `PREFIX` are the store in `CATALOG_STORE_URL`.
 - A master secret or a key of a board never lies in a repository folder and is never printed.
 - The shared store is `dev/`. The root of the product above it holds a copy of the network Catalog. It comes from the output of `build.mjs` and never from a second build, and
-  `canonical` names the one of the registry. Only `catalog.json`, `README.md` and `AGENTS.md` are written there, and never `_archive/`. An empty
+  `canonical` names the one of the registry. Only `catalog.json`, `README.md` and `AGENTS.md` are written there, and nothing in a folder. An empty
   build, a lost history or a file of somebody else stops the plan of the copy, not the run.
   Everything of the copy runs after the Catalogs of the store in both jobs, so no fault of it holds them or the page up. Its texts have whole addresses only.
 - In a shared store one owner must not hold up the others. What a Collection or a folder can do to the whole plan of `store-catalog.mjs` belongs in `plan-guard.mjs`,
