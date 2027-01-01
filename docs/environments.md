@@ -137,13 +137,13 @@ account can write to the whole product.
 2. **A master secret of its own**, and its check value. Keep the file in a password manager.
 
    ```sh
-   (umask 077 && openssl rand -base64 32 > ~/opensensor-gateway-dev-master.txt)
+   (umask 077 && set -C && openssl rand -base64 32 > ~/opensensor-gateway-dev-master.txt)
    node scripts/host-thing.mjs --check --master ~/opensensor-gateway-dev-master.txt --dev
    ```
 
-   It prints `"settings_check"` for `places.json`, which is public. Put it there with a pull request. In that block only `settings_check` may change. The command refuses the master secret of production.
+   `set -C` keeps a file that is there already, so a second start never replaces the secret. The other command prints `"settings_check"` for `places.json`, which is public. Put it there with a pull request. In that block only `settings_check` may change. The command refuses the master secret of production.
    *Check.* `node gateway/ready.mjs --dev` names `opensensor-space-dev/dev`. *Way back.* Make another one. That ends each key of a test board.
-3. **Deploy, then the two secrets**, in `gateway/`. It answers 503 until both are right.
+3. **Deploy, then the two secrets**, in `gateway/`, with the `settings_check` of step 2 in the checkout. It answers 503 until the master secret is the right one and the key is there.
 
    ```sh
    npm ci --ignore-scripts --prefix ..
@@ -156,7 +156,8 @@ account can write to the whole product.
    ```
 
    The deploy makes [the database](hosting.md#the-list-in-the-database) of this side too.
-   *Check.* `whoami` shows the account that has the domain. The deploy names `opensensor-gateway-dev` and its host, and says that the database is ready. `curl -sS -o /dev/null -w '%{http_code}\n' https://<host>/` prints 405, with the host in `places.json`, and the same with the one of production.
+   *Check.* `whoami` shows the account that has the domain. The deploy names `opensensor-gateway-dev` and its host, and says that the database is ready. `curl -sS -o /dev/null -w '%{http_code}\n' https://<host>/` prints 405, with the host in `places.json`, and the same with the one of production. A new host name can need some minutes
+   until it answers. 405 does not say that the key of source.coop is a right one. The first file of a test board shows that, and a wrong key is a 503 there.
    Then delete `~/opensensor-gateway-dev-source.txt`. *Way back.* `npm run delete:dev`. Its question names `opensensor-gateway-dev`. Then look in the dashboard of Cloudflare that
    the host name is gone too, since its docs do not say that. The database `opensensor-gateway-dev` stays. It can be deleted there with one click.
 4. **Browser Integrity Check off** for its host too, in the rule of [hosting.md](hosting.md#the-rules-of-the-domain). The rate rule of the domain counts each address over both hosts, so a test board and a real one behind

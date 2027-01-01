@@ -21,7 +21,7 @@
     "desk": {
       "worker": "opensensor-desk-dev",
       "host": "place-dev.opensensor.space",
-      "sitekey": ""
+      "sitekey": "0x4AAAAAAHMX8M1WsmCHkUcq"
     },
     "run": {
       "account": "registry-catalog-dev",
