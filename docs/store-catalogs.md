@@ -128,7 +128,7 @@ then the job `store` fails, so that somebody looks. A Thing with a problem is lo
 ## Turn the daily store step on
 
 `.github/workflows/daily.yml` runs once a day at 02:41 UTC, and once when a change
-in `things/` is merged. GitHub can delay or drop a
+in `things/` is merged. Its jobs for the page and the store are in `publish.yml`, which only it starts. GitHub can delay or drop a
 scheduled run [4]. The workflow leaves the store alone until these steps are done once, and
 the rest runs without them. No key is stored.
 

@@ -1098,7 +1098,18 @@ test('only a maintainer can change a path outside things/', () => {
 
 test('the jobs that can sign in run no package and no check, and the settings that protect main are there', () => {
   const read = (path) => readFileSync(join(ROOT, path), 'utf8');
-  const { jobs } = YAML.parse(read('.github/workflows/daily.yml'));
+  const [daily, called] = ['daily', 'publish'].map((name) => YAML.parse(read(`.github/workflows/${name}.yml`)));
+  const { publish, ...own } = daily.jobs;
+  const jobs = { ...called.jobs, ...own };
+  // The limit is on build, store and deploy as one. On each of them it would let the build of another run in between, or throw a job out. A merged entry
+  // never waits for hosted and report, and each limit has a name of its own, since one that waits is thrown out by the next of the same name.
+  assert.deepEqual(publish, {
+    name: 'Publish', concurrency: { group: 'daily', 'cancel-in-progress': false }, uses: './.github/workflows/publish.yml',
+    permissions: { contents: 'read', pages: 'write', 'id-token': 'write' },
+  });
+  assert.deepEqual([daily.concurrency, called.concurrency, called.on], [undefined, undefined, { workflow_call: null }]);
+  assert.deepEqual(Object.entries(jobs).filter(([, { concurrency }]) => concurrency !== undefined).map(([name, { concurrency }]) => [name, concurrency]),
+    ['hosted', 'report'].map((group) => [group, { group, 'cancel-in-progress': false }]));
   assert.equal(jobs.build.permissions['id-token'], undefined);
   assert.equal(jobs.build.environment, undefined);
   for (const name of ['store', 'deploy', 'report']) assert.doesNotMatch(JSON.stringify(jobs[name]), /npm |npx |build\.mjs|validate\.mjs|store-catalog\.mjs|network-copy\.mjs|scripts\/lib|validator/);
@@ -1120,7 +1131,7 @@ test('the jobs that can sign in run no package and no check, and the settings th
     }
   }
   // No workflow names a secret, and the check knows the bot from a variable.
-  for (const name of ['daily', 'dev', 'test', 'validate']) assert.doesNotMatch(read(`.github/workflows/${name}.yml`), /\bsecrets\b/, name);
+  for (const name of ['daily', 'publish', 'dev', 'test', 'validate']) assert.doesNotMatch(read(`.github/workflows/${name}.yml`), /\bsecrets\b/, name);
   assert.deepEqual(YAML.parse(read('.github/workflows/validate.yml')).jobs.entries.steps.at(-1).env, { INTAKE_BOT_LOGIN: '${{ vars.INTAKE_BOT_LOGIN }}' });
   assert.ok(YAML.parse(read('.github/workflows/validate.yml')).on.pull_request.types.includes('edited'));
   // The last rule that matches a path wins, and one without an owner frees it.
@@ -1135,8 +1146,8 @@ test('each workflow has no permission at the top, pins its actions and keeps no 
     assert.deepEqual(permissions, {}, name);
     assert.ok(!Object.hasOwn(events, 'pull_request_target'), name);
     assert.equal(Object.hasOwn(events, 'schedule'), name === 'daily.yml', name);
-    for (const line of text.split('\n').filter((l) => /^\s*(- )?uses:/.test(l))) assert.match(line, /@[0-9a-f]{40} # v\d+\.\d+\.\d+$/, name);
-    for (const { steps } of Object.values(jobs)) {
+    for (const line of text.split('\n').filter((l) => /^\s*(- )?uses:/.test(l) && !(name === 'daily.yml' && l === '    uses: ./.github/workflows/publish.yml'))) assert.match(line, /@[0-9a-f]{40} # v\d+\.\d+\.\d+$/, name);
+    for (const { steps = [] } of Object.values(jobs)) {
       for (const { uses, with: input } of steps) if (uses?.startsWith('actions/checkout@')) assert.equal(input['persist-credentials'], false, name);
     }
   }
@@ -1171,7 +1182,7 @@ test('no backup and no key is in the repository, and git ignores one that is put
 });
 
 test('the store plan is kept out of the checkout and uploaded from where it was put', () => {
-  const { jobs } = YAML.parse(readFileSync(join(ROOT, '.github/workflows/daily.yml'), 'utf8'));
+  const { jobs } = YAML.parse(readFileSync(join(ROOT, '.github/workflows/publish.yml'), 'utf8'));
   const downloads = jobs.store.steps.filter((s) => s.uses?.startsWith('actions/download-artifact@'));
   assert.deepEqual(downloads.map((s) => s.with), ['store-plan', 'network-copy'].map((name) => ({ name, path: `\${{ runner.temp }}/${name}` })), 'nothing is downloaded into the checkout');
   const { steps } = jobs.store;

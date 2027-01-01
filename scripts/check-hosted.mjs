@@ -11,7 +11,7 @@ import { parseArgs } from 'node:util';
 import { checkThing, checkThings } from './lib/collection.mjs';
 import { entriesIn, readStore } from './lib/development.mjs';
 import { entryNames, readEntry } from './lib/entry.mjs';
-import { LIMITS, nextOf, resultOf, thingsOf, turnsOf, waitingOf } from './lib/hosted.mjs';
+import { LIMITS, nextOf, resultOf, thingsOf, turnsAfter, turnsOf, waitingOf } from './lib/hosted.mjs';
 import { HOSTED_DEV_FILE, HOSTED_FILE, readDevSettings, readHosted, readSettings } from './lib/hosting.mjs';
 import { ROOT, loadSpec } from './lib/spec.mjs';
 import { checkStore, selfTest } from './lib/store.mjs';
@@ -20,12 +20,14 @@ import { complain, printable, say } from './lib/text.mjs';
 const MAX_LAST = 8 * 1024 * 1024;
 
 // Checks the Collection as the build does, and its folder. Without a Collection that can be read it looks at the folder alone. A fault is looked at a
-// second time, since a check between a data file and its File Item misses the one that is on its way.
-export const checkFolder = async (entry, spec, { look, ...options }) => {
+// second time, since a check between a data file and its File Item misses the one that is on its way. That costs as much again, so after a slow first
+// look there is none.
+export const checkFolder = async (entry, spec, { look, againMs = LIMITS.againMs, ...options }) => {
   let how;
   const twice = async (...args) => {
+    const start = performance.now();
     how = await look(...args);
-    if (resultOf({ status: how.status, store: how }) === 'faults') how = await look(...args);
+    if (resultOf({ status: how.status, store: how }) === 'faults' && performance.now() - start <= againMs) how = await look(...args);
     return how;
   };
   const checked = await checkThing(entry, spec, { ...options, store: twice });
@@ -43,16 +45,14 @@ export const checkHosted = async ({ store, bucket, folders, hosted, entries, tur
   const made = mkdtempSync(join(tmpdir(), 'opensensor-hosted-'));
   try {
     entriesIn(made, store, chosen.map((id) => `thing=${id}`));
-    const turnOf = ({ id }) => (Object.hasOwn(turns, id) ? turns[id] : 0);
+    const place = new Map(chosen.map((id, n) => [id, n]));
     const checked = await checkThings(entryNames(made).map((name) => readEntry(made, name)), spec, {
-      budgetMs: limits.budgetMs, shuffle: String(now), lastRead: turnOf, side, check: checkFolder,
+      budgetMs: limits.budgetMs, lastRead: ({ id }) => place.get(id), side, check: checkFolder, againMs: limits.againMs,
       look: (url, pins, given) => checkStore(url, pins, { ...given, bucket, mode: 'deep', limits: { totalMs: limits.thingMs, graceMs: limits.graceMs } }), ...options,
     });
     const results = checked.map((one) => ({ id: one.id, status: one.status, errors: one.errors, result: resultOf(one), late: one.status === 'unread' || one.store?.missed === true, isWaiting: one.store?.folder?.isMissing === true, files: one.store?.folder?.files }));
-    // One that had no time keeps its place in the line. Each other one goes to its end, also when the check said nothing, or it would take a place each day.
-    const had = Object.fromEntries(results.filter(({ late }) => !late).map(({ id }) => [id, at]));
-    const before = Object.fromEntries(things.filter((id) => Object.hasOwn(turns, id)).map((id) => [id, turns[id]]));
-    return { report: { at, things: results.filter(({ result }) => result).map(({ id, result }) => [id, result]) }, turns: { ...before, ...had }, results, empty, left: things.length - chosen.length };
+    const had = results.filter(({ late }) => !late).map(({ id }) => id);
+    return { report: { at, things: results.filter(({ result }) => result).map(({ id, result }) => [id, result]) }, turns: turnsAfter(things, turns, had, at), results, empty, left: things.length - chosen.length };
   } finally {
     rmSync(made, { recursive: true, force: true });
   }

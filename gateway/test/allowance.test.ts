@@ -10,6 +10,7 @@ import { startDatabase } from './database.ts';
 import { COLLECTION, CREATE, HOST, ITEM, MASTER, NOW, OTHER, OVERWRITE, PARQUET, THING, VERSION, amzDate, boardPut, collection, item, parquet, startSource, type Change } from './support.ts';
 
 const MIB = 1024 * 1024;
+const GUIDE = `${COLLECTION.slice(0, COLLECTION.lastIndexOf('/'))}/README.md`;
 const DAY = Math.floor(NOW / 86_400_000);
 const all: { close: () => Promise<void> }[] = [];
 after(() => Promise.all(all.map(({ close }) => close())));
@@ -77,6 +78,13 @@ test('the limit never ends between a data file and its File Item, and that lets 
   const between = await start({ files: 1998 });
   for (const [name, change] of [[at(11), {}], [CREATE, {}], [OVERWRITE, {}], [itemOf(at(11)), ITEMS]] as [string, Change][]) assert.deepEqual(await between.send(name, change), GOOD, name);
   assert.deepEqual(await between.send(at(12)), WAIT);
+  // What replaces a file goes in after the one file more too, and nothing else does.
+  const over = await start({ files: 1999 });
+  for (const [name, change] of [[at(11), {}], [itemOf(at(11)), ITEMS], [OVERWRITE, {}], [COLLECTION, { body: mine(JSON.stringify(collection(over.source.env.UPSTREAM))) }], [GUIDE, {}]] as [string, Change][]) assert.deepEqual(await over.send(name, change), GOOD, name);
+  for (const name of [at(12), CREATE]) assert.deepEqual(await over.send(name), WAIT);
+  assert.equal(over.now().files, 2001);
+  over.set(`bytes = ${64 * MIB}`);
+  assert.deepEqual(await over.send(OVERWRITE), WAIT, 'the bytes still count');
   // The same file again and again has an end too.
   const { send, set } = await start({ files: 1999 });
   assert.deepEqual(await send(at(11)), GOOD);

@@ -128,7 +128,7 @@ test('only the daily workflow on main of this repository is taken, for some minu
     ...[
       { aud: 'https://data.source.coop' }, { aud: [`https://${HOST}`] }, { aud: HOST }, { iss: 'https://token.actions.githubusercontent.com.example.org' },
       { repository_id: '1511599127' }, { repository_id: 1511599126 }, { repository_id: undefined }, { repository_owner_id: '1' },
-      { workflow_ref: WORKFLOW.replace('main', 'other') }, { workflow_ref: WORKFLOW.replace('daily', 'dev') }, { workflow_ref: WORKFLOW.replace('refs/heads/main', 'refs/pull/7/merge') }, { workflow_ref: `x/${WORKFLOW}` }, { workflow_ref: undefined },
+      { workflow_ref: WORKFLOW.replace('main', 'other') }, { workflow_ref: WORKFLOW.replace('daily', 'dev') }, { workflow_ref: WORKFLOW.replace('refs/heads/main', 'refs/pull/7/merge') }, { workflow_ref: `x/${WORKFLOW}` }, { workflow_ref: undefined }, { workflow_ref: [WORKFLOW] },
       { workflow_ref: WORKFLOW.replace('daily.yml@', 'daily.yml@refs/heads/x@') }, { event_name: 'pull_request' }, { event_name: 'push' }, { event_name: undefined }, { runner_environment: 'self-hosted' },
       { iat: undefined }, { exp: undefined }, { nbf: 'x' }, { exp: now / 1000 - 1 }, { nbf: Math.floor(now / 1000) + 61 },
     ].map((claims): [string, string] => [JSON.stringify(claims), github.token(now, { claims })]),

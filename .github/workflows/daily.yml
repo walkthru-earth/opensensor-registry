@@ -4,11 +4,7 @@
 # Cooperative that Walkthru.Earth runs. The root of the product there gets a
 # copy of the network Catalog from the same build, see docs/network-copy.md.
 #
-#   build   reads the documents of all stores. It holds no secret, cannot sign
-#           in anywhere, and hands files to the other two jobs
-#   store   signs in to the store and uploads the planned files. It installs
-#           nothing and reads no document of a Thing
-#   deploy  publishes the site to GitHub Pages
+#   publish makes and publishes the site and the Catalogs, in publish.yml
 #   hosted  checks the Things of the shared place, also those with no entry. It
 #           cannot sign in anywhere, and no other job but report waits for it
 #   report  tells the gateway which of them had good files. It proves who it is
@@ -49,222 +45,32 @@ defaults:
   run:
     shell: bash
 
-# One run at a time. A store write is conditional on the ETag the plan read,
-# so a second run at the same time would stop with an error.
-concurrency:
-  group: daily
-  cancel-in-progress: false
-
 jobs:
-  build:
-    name: Build
-    if: github.repository == 'walkthru-earth/opensensor-registry' && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-26.04
-    timeout-minutes: 75
+  # One at a time from the first step of build to the last one of store and
+  # deploy, so the limit is on the three together. A store write is conditional
+  # on the ETag the plan read, so a second one at the same time would stop with
+  # an error. The jobs below are not in it, or a merged entry would wait for them.
+  publish:
+    name: Publish
+    concurrency:
+      group: daily
+      cancel-in-progress: false
+    # The most that one of its jobs has. Each of them takes only what it needs.
     permissions:
       contents: read # To check out the repository
-      pages: read # To see whether Pages is set up
-    outputs:
-      site: ${{ steps.parts.outputs.site }}
-      store: ${{ steps.parts.outputs.store }}
-      plan: ${{ steps.plan.outcome }}
-      planned: ${{ steps.planned.outcome }}
-      copy: ${{ steps.parts.outputs.copy }}
-      copied: ${{ steps.copied.outcome }}
-    steps:
-      - name: See which parts are set up
-        id: parts
-        env:
-          GH_TOKEN: ${{ github.token }}
-          SITE_URL: ${{ vars.SITE_URL }}
-          STORE_URL: ${{ vars.CATALOG_STORE_URL }}
-          ROLE_ARN: ${{ vars.CATALOG_ROLE_ARN }}
-          COPY_URL: ${{ vars.NETWORK_COPY_URL }}
-        run: |
-          site=true
-          if [[ -z "${SITE_URL}" ]]; then
-            site=false
-            echo "::notice title=Site not published::The variable SITE_URL is not set, see README.md"
-          elif type="$(gh api "repos/${GITHUB_REPOSITORY}/pages" --jq .build_type 2>&1)"; then
-            if [[ "${type}" != workflow ]]; then
-              site=false
-              echo "::warning title=Site not published::The source of Pages is not GitHub Actions, see README.md"
-            fi
-          elif [[ "${type}" == *"HTTP 404"* ]]; then
-            site=false
-            echo "::warning title=Site not published::Pages is not set up, see README.md"
-          fi
-          store=true
-          if [[ -z "${STORE_URL}" || -z "${ROLE_ARN}" ]]; then
-            store=false
-            echo "::notice title=Store not written::CATALOG_STORE_URL and CATALOG_ROLE_ARN are not both set, see docs/store-catalogs.md"
-          fi
-          copy=true
-          if [[ -z "${COPY_URL}" || "${site}" != true || "${store}" != true ]]; then
-            copy=false
-            echo "::notice title=Network Catalog not copied::NETWORK_COPY_URL is not set, or the site or the store is not set up, see docs/network-copy.md"
-          fi
-          {
-            echo "site=${site}"
-            echo "store=${store}"
-            echo "copy=${copy}"
-          } >> "${GITHUB_OUTPUT}"
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Install
-        run: |
-          npm ci --ignore-scripts --no-audit --no-fund
-          npm run setup
-
-      # The store of one owner must not stop the others. A Thing that fails is a
-      # warning here and a mark in the index, and the build goes on.
-      - name: Check every Thing and build the site
-        env:
-          SITE_URL: ${{ vars.SITE_URL }}
-          FORM_SIGN_IN: ${{ vars.FORM_SIGN_IN }}
-          FORM_GUEST: ${{ vars.FORM_GUEST }}
-        run: node scripts/build.mjs
-      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
-        with:
-          path: _site
-
-      # A dry run. It reads the public store without a sign in. Exit 3 is a link
-      # whose target is gone and 4 a Collection that is not valid. The rest of
-      # the plan is still good, so it is uploaded, and the store job then fails.
-      - name: Plan the store Catalogs
-        id: plan
-        if: steps.parts.outputs.store == 'true'
-        continue-on-error: true
-        timeout-minutes: 45
-        env:
-          STORE_URL: ${{ vars.CATALOG_STORE_URL }}
-        run: node scripts/store-catalog.mjs "${STORE_URL}" --minutes 30
-      - name: Hand the plan over
-        id: planned
-        if: hashFiles('artifacts/store-catalog/store-catalog-plan.json') != ''
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: store-plan
-          path: artifacts/store-catalog
-          retention-days: 1
-
-      # The copy of the Catalog that was just built, with no sign in. It comes
-      # last, and no fault of these two steps ends the job, so the site and the
-      # Catalogs of the store are published all the same. The root stays as it
-      # is then, and the store job fails.
-      - name: Plan the copy of the network Catalog
-        id: copy
-        if: steps.parts.outputs.copy == 'true'
-        continue-on-error: true
-        timeout-minutes: 3
-        env:
-          COPY_URL: ${{ vars.NETWORK_COPY_URL }}
-        run: node scripts/network-copy.mjs "${COPY_URL}"
-      - name: Hand the copy over
-        id: copied
-        if: steps.copy.outcome == 'success'
-        continue-on-error: true
-        timeout-minutes: 3
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: network-copy
-          path: artifacts/network-copy
-          retention-days: 1
-
-  store:
-    name: Store
-    needs: build
-    if: needs.build.outputs.store == 'true'
-    runs-on: ubuntu-26.04
-    timeout-minutes: 45
-    # The service account of the store trusts only this environment.
-    environment: catalog
-    permissions:
-      contents: read # To check out the repository
-      id-token: write # To sign in to the store
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        if: needs.build.outputs.planned == 'success'
-        with:
-          name: store-plan
-          # Not into the checkout, so no file of it can take the place of a script.
-          path: ${{ runner.temp }}/store-plan
-      - name: Sign in to Source Cooperative
-        id: login
-        if: ${{ !cancelled() && (needs.build.outputs.planned == 'success' || needs.build.outputs.copied == 'success') }}
-        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
-        with:
-          role-to-assume: ${{ vars.CATALOG_ROLE_ARN }}
-          audience: https://data.source.coop
-          sts-endpoint: https://data.source.coop/.sts
-          aws-region: us-west-2
-          # Only the two steps that upload get the credentials.
-          output-env-credentials: false
-          output-credentials: true
-      - name: Upload the planned files
-        if: needs.build.outputs.planned == 'success'
-        env:
-          STORE_URL: ${{ vars.CATALOG_STORE_URL }}
-          AWS_ACCESS_KEY_ID: ${{ steps.login.outputs.aws-access-key-id }}
-          AWS_SECRET_ACCESS_KEY: ${{ steps.login.outputs.aws-secret-access-key }}
-          AWS_SESSION_TOKEN: ${{ steps.login.outputs.aws-session-token }}
-          AWS_REQUEST_CHECKSUM_CALCULATION: when_required
-          AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
-        run: node scripts/store-upload.mjs "${RUNNER_TEMP}/store-plan" "${STORE_URL}"
-      # All of the copy comes after the Catalogs of the store, so no fault of it
-      # can hold them up. It runs also when their upload failed.
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        id: copy
-        if: ${{ !cancelled() && needs.build.outputs.copied == 'success' }}
-        with:
-          name: network-copy
-          path: ${{ runner.temp }}/network-copy
-      - name: Upload the copy of the network Catalog
-        if: ${{ !cancelled() && steps.copy.outcome == 'success' && steps.login.outcome == 'success' }}
-        env:
-          COPY_URL: ${{ vars.NETWORK_COPY_URL }}
-          AWS_ACCESS_KEY_ID: ${{ steps.login.outputs.aws-access-key-id }}
-          AWS_SECRET_ACCESS_KEY: ${{ steps.login.outputs.aws-secret-access-key }}
-          AWS_SESSION_TOKEN: ${{ steps.login.outputs.aws-session-token }}
-          AWS_REQUEST_CHECKSUM_CALCULATION: when_required
-          AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
-        run: node scripts/store-upload.mjs "${RUNNER_TEMP}/network-copy" "${COPY_URL}" --network-copy
-      - name: Report a copy that was not planned
-        if: ${{ !cancelled() && needs.build.outputs.copy == 'true' && needs.build.outputs.copied != 'success' }}
-        run: |
-          echo "The root of the product was left as it is, see the last two steps of the job Build."
-          exit 1
-      - name: Report a plan that is not whole
-        if: ${{ !cancelled() && needs.build.outputs.plan != 'success' }}
-        run: |
-          echo "The plan had a problem, see the step Plan the store Catalogs of the job Build."
-          exit 1
-
-  deploy:
-    name: Deploy
-    needs: build
-    if: needs.build.outputs.site == 'true'
-    runs-on: ubuntu-26.04
-    timeout-minutes: 15
-    environment:
-      name: github-pages
-      url: ${{ steps.deploy.outputs.page_url }}
-    permissions:
-      pages: write # To publish the artifact
-      id-token: write # To prove to Pages which workflow it comes from
-    steps:
-      - id: deploy
-        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+      pages: write # To publish the site
+      id-token: write # To sign in to the store and to Pages
+    uses: ./.github/workflows/publish.yml
 
   # Once a day is enough, so not after each merge. It has a limit on the Things
   # and on its time, and those that waited longest come first.
   hosted:
     name: Hosted
     if: github.repository == 'walkthru-earth/opensensor-registry' && github.ref == 'refs/heads/main' && github.event_name != 'push'
+    # One at a time too, and apart from the limit of publish and of report.
+    concurrency:
+      group: hosted
+      cancel-in-progress: false
     runs-on: ubuntu-26.04
     timeout-minutes: 20
     permissions:
@@ -309,6 +115,10 @@ jobs:
   report:
     name: Report
     needs: hosted
+    # Not the group of hosted, or a check that waits would be thrown out of it.
+    concurrency:
+      group: report
+      cancel-in-progress: false
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     permissions:

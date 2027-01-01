@@ -10,7 +10,7 @@ builds a network Catalog. Read [README.md](README.md) first.
 | `spec.json` | The only place that pins stac-opensensor, opensensor-validator and the STAC schemas |
 | `places.json` | The only place that names the products and folders of production, development and the archive, [docs/environments.md](docs/environments.md) |
 | `schema/vendor/` | Unchanged copies of the STAC schemas, by host and path. Never edit one |
-| `.github/workflows/` | `validate` for pull requests, `test` on push, `dev` by hand for the product of tests, [docs/environments.md](docs/environments.md#the-run-of-development), `daily` for all the rest |
+| `.github/workflows/` | `validate` for pull requests, `test` on push, `dev` by hand for the product of tests, [docs/environments.md](docs/environments.md#the-run-of-development), `daily` for all the rest, with its jobs for the page and the store in `publish` |
 | `scripts/validate.mjs`, `scripts/build.mjs` | The two commands |
 | `scripts/lib/` | `entry` reads files, `fetch` reads URLs, `collection` checks a Thing, `document` has the checks that run in a thread with a time limit, `facts` takes the shown values out of it, `network` makes the output with one page for each language, `languages` reads and checks the language files, `store` runs the validator and has the table of what its rules do here, `spec` loads the pins, `places` keeps a test out of the public list and scripts out of the archive, `development` has what the run of development needs, `text` escapes, `history` carries the last index over, `ownership` says who may change an entry, `admin` checks the copy of the form, `used` says which Things had a key or an entry, for a deploy of the gateway only, `plan-guard` and its thread `plan-check` keep one Thing from stopping the store plan |
 | `scripts/store-catalog.mjs`, `scripts/store-upload.mjs` | Plan and upload the root, year and month Catalogs of one store, [docs/store-catalogs.md](docs/store-catalogs.md) |
@@ -110,11 +110,11 @@ Rules that hold in every repo.
   at the top, `persist-credentials: false`, and no cache in a job with
   credentials.
 - `daily.yml` is the only scheduled workflow, once a day. It also runs when `things/`
-  changes on main. Do not add another schedule.
+  changes on main. Do not add another schedule. Its jobs `build`, `store` and `deploy` are in `publish.yml`, so that one limit holds for the three together. Never put it on each of them. Tests check it.
 - Add no new outside service. [README](README.md#services-this-needs) lists the ones in use. The network pages
   load nothing from another host and only link to the Portolan browser.
 - `dev.yml` starts by hand only and may run from any branch, so it never names a place, an account or an environment of production, publishes no page, and takes each name from `places.json`
-  through `scripts/dev-place.mjs`. Its job that signs in follows the rules of the one in `daily.yml`. Tests check it.
+  through `scripts/dev-place.mjs`. Its job that signs in follows the rules of the one in `publish.yml`. Tests check it.
   Its environment `catalog-dev` has the owner as a required reviewer, since the account behind it reaches the archive.
 - No workflow deletes an entry or pushes to main. A change of an entry is always a
   pull request a person merges.
@@ -139,7 +139,7 @@ Rules that hold in every repo.
 - A maintainer holds, frees and ends a Thing of the database by `desk:hold`, `desk:free` and `desk:end` only, and makes a new one full by `desk:full`. They refuse one in the list of their own side, where a state does nothing. The list of the other side only adds to the words, since a place that is there has to end at once. They never make a line. A UUID with no place is an error that says that no board was stopped. Each answer names the host and the side, and a lost one says that the change is not known. Tests check it.
 - The daily report proves who it is with the token that GitHub signs for the run, never with a secret. The gateway checks all of `claimsOf` before it asks GitHub or the database for anything. A token counts once, and the time of a report only rises. The report makes a new Thing full and counts days with faults, and **never holds, frees or ends one**. Its path has a limit and a memory of its own, and nothing of it runs for an upload. The run never asks the gateway for its list, and the answer is the same for each UUID. Tests check it.
 - `folderOf` in `scripts/lib/store.mjs` is the only place that reads the member `thing` of a report of the validator. A Thing is never good while a word is missing there, and a gap changes nothing. Tests check it.
-- The jobs `hosted` and `report` are apart from the others, and nothing waits for them but `report` for `hosted`. One run has a limit on its Things and its time in `LIMITS` of `scripts/lib/hosted.mjs`, and those that waited longest come first. `report` may ask for a token, so it follows the rules of a job that signs in.
+- The jobs `hosted` and `report` are apart from the others, and nothing waits for them but `report` for `hosted`. One run has a limit on its Things and its time in `LIMITS` of `scripts/lib/hosted.mjs`, and those that waited longest come first, a new one after all that had a turn. `report` may ask for a token, so it follows the rules of a job that signs in.
 - The link of the app has no UUID, only a SHA-256 over it and the receipt and its last four characters. What is kept of a yes is one SHA-256 over both, so the page never shows another Thing than the one that gets the key. The app part is in [docs/desk.md](docs/desk.md#what-the-app-does). Tests check the example there.
 - Each deploy of a gateway writes `ended` for what `hosted.json` ever had, and makes an ended line for each other Thing that ever had an entry and has no line, [docs/hosting.md](docs/hosting.md#what-stays-ended). **It never ends a place in use because of an entry.** It names such a place and stops, and a person ends or holds it. An entry is read by `parseEntry` and compared by `isPlaceOf`, never by a pattern on its text. `usedThings` in `scripts/lib/used.mjs` reads the past, so never move or rename these files without a change there. Tests check it.
 - The entry file of a Worker exports handlers and functions only, or the runtime does not start. Put a constant in another file.
