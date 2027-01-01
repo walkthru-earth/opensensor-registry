@@ -360,6 +360,10 @@ test('a document that breaks the profile stops the run before the first write', 
   assert.match(text, /nothing was written/);
   assert.deepEqual(store.asked('PUT'), []);
   assert.ok(!existsSync(out));
+  // With a limit on the time the log is the public one of a run, so it names the document and repeats nothing of it.
+  const short = await tool(1, [store.url, ...HOST, '--out', out, '--minutes', '5'], { node: changedSpec('portolan.mjs', 'title: itemTitle(path),', "title: '',") });
+  assert.match(short, /^thing=\S+\/catalog\.json does not follow the profile$/m);
+  assert.doesNotMatch(short, /has no title/);
 });
 
 test('the upload itself goes through the check of the names', async () => {

@@ -1,7 +1,7 @@
 // One Thing of a shared store must not stop the plan for the others. Nothing here reads the network.
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -103,11 +103,11 @@ for (const [name, [change, why]] of Object.entries(hostile)) {
 }
 
 const page = (doc) => ({ body: Buffer.from(typeof doc === 'string' ? doc : JSON.stringify(doc)) });
-const guarded = (doc, files, options, total) => {
+const guarded = (doc, files, options, total, from = folder) => {
   const notes = [];
   const at = `thing=${BAD}`;
   const store = { ...(total ? { totals: new Map([[at, total]]) } : {}), filesOf: async () => new Map(files.map((path) => [`${at}/${path}`, undefined])), read: async () => page(doc) };
-  return { notes, at, guard: guardedStore(folder, store, notes, options) };
+  return { notes, at, guard: guardedStore(from, store, notes, options) };
 };
 
 test('a month with more files than an upload takes leaves out its Thing', async () => {
@@ -153,6 +153,67 @@ test('a check that takes too long is stopped, and what the planner refuses itsel
   }
   // The planner itself reports the last two.
   assert.deepEqual(seen, [[true, 1], [false, 0], [false, 0], [false, 0]]);
+});
+
+// Each of these has a text of its owner in the line that the planner of the spec or the guard prints on a computer.
+const WORD = 'Badword';
+const withLink = (doc) => ({ ...doc, links: [...doc.links, { rel: 'child', href: `./year=${WORD}/catalog.json`, title: WORD }] });
+const spoken = {
+  'is no JSON': [`${WORD} {`, 'it is no JSON'],
+  'has another type': [{ ...example(BAD), type: WORD }, 'it is not a Collection'],
+  'has another id': [{ ...example(BAD), id: WORD }, 'its id is not the one of its folder'],
+  'has a wrong link': [withLink(example(BAD)), 'it does not follow the profile in \\d+ points'],
+};
+for (const [name, [doc, why]] of Object.entries(spoken)) {
+  test(`with a limit on the time no text of a Collection that ${name} is in the log`, () => {
+    const store = storeWith({});
+    writeFileSync(join(store, `thing=${BAD}`, 'collection.json'), typeof doc === 'string' ? doc : JSON.stringify(doc));
+    writeFileSync(join(store, `thing=${BAD}`, itemOf(BAD), '..', `${WORD}.txt`), '');
+    const { status, linked, stdout, stderr } = plan(store, '--minutes', '5');
+    assert.equal(status, 4, stderr);
+    assert.deepEqual(linked, [`./thing=${GOOD}/collection.json`]);
+    assert.doesNotMatch(stdout + stderr, new RegExp(WORD));
+    assert.match(stdout, new RegExp(`^note thing=${BAD} has a collection\\.json that is not valid, ${why}$`, 'm'));
+    assert.match(stdout, /^note thing=\S+ has 1 files with another name .*, first one with a name that is not shown$/m);
+  });
+}
+
+test('without that limit the log says all, for an owner on a computer', () => {
+  const store = storeWith({ ...example(BAD), id: WORD });
+  writeFileSync(join(store, `thing=${BAD}`, itemOf(BAD), '..', `${WORD}.txt`), '');
+  const { stdout } = plan(store);
+  assert.match(stdout, new RegExp(`its id ${WORD} is not the one of its folder`));
+  assert.match(stdout, new RegExp(`first year=\\S+/${WORD}\\.txt$`, 'm'));
+  assert.doesNotMatch(stdout, /^note \S+ has a collection\.json/m);
+});
+
+test('a reason from the check of the Catalogs comes without its detail in a shared store', async () => {
+  // No document that is known gets that far, so the code of the spec is a copy that throws with the title in its error.
+  const copy = join(scratch, 'spec');
+  mkdirSync(copy);
+  for (const name of readdirSync(folder)) if (name !== 'scripts') symlinkSync(join(folder, name), join(copy, name));
+  cpSync(join(folder, 'scripts'), join(copy, 'scripts'), { recursive: true });
+  const file = join(copy, 'scripts/portolan.mjs');
+  const text = readFileSync(file, 'utf8');
+  const start = 'export const buildThingCatalogs = (';
+  assert.equal(text.split(start).length, 2);
+  writeFileSync(file, `${text.replace(start, 'const unused = (')}\nexport const buildThingCatalogs = ({ title }) => { throw new Error(title); };\n`);
+  for (const [options, end] of [[{}, `, ${WORD}`], [{ minutes: 5 }, '']]) {
+    const { notes, at, guard } = guarded({ ...example(BAD), title: WORD }, [], options, undefined, copy);
+    await guard.store.read(`${at}/collection.json`);
+    await guard.stop();
+    assert.deepEqual(notes, [`${at} would stop the plan for all, its Catalogs cannot be made${end}`]);
+  }
+});
+
+test('the first file that lies ahead is named only when a board can have written it', async () => {
+  const name = 'year=2099/month=01/day=01/';
+  for (const [file, options, said] of [['data_0000.json', { minutes: 5 }, `${name}data_0000.json`], [`${WORD}.json`, {}, `${name}${WORD}.json`], [`${WORD}.json`, { minutes: 5 }, 'one with a name that is not shown']]) {
+    const { notes, at, guard } = guarded(example(BAD), [`${name}${file}`], options);
+    await guard.store.filesOf(at);
+    await guard.stop();
+    assert.deepEqual(notes, [`${at} has 1 files more than one day ahead, first ${said}. They are not linked`]);
+  }
 });
 
 test('one guard goes on with a new thread after a Thing with a problem', async () => {

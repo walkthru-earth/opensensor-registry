@@ -182,7 +182,7 @@ Rules that hold in every repo.
 - `thumbnail.png` is the one file the host writes in the folder of a Thing beside the documents of its board. `scripts/previews.mjs` draws it with the code of the pinned spec, and only
   `--previews` of `store-upload.mjs` takes its name. Text of a store reaches it only as a cell in the `bbox` of the Collection. Its steps come last in both jobs and never end one. Tests check it.
 - In a shared store one owner must not hold up the others. What a Collection or a folder can do to the whole plan of `store-catalog.mjs` belongs in `plan-guard.mjs`,
-  with a test.
+  with a test. The log of that plan is public, so with `--minutes` no text of a document is in a note, and the guard keeps back each Collection whose text the planner of the spec would print. Tests check it.
 - An entry with `guest: true` has no contact. The bot or a maintainer adds it, and only a maintainer changes or removes it.
   The bot can do nothing else.
 - The rules in `intake/src/rules.ts` follow `schema/entry.schema.json`, and tests compare them with it and with

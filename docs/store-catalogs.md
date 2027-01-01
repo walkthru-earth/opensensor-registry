@@ -122,6 +122,13 @@ sees it, in a thread with 10 seconds and a limit on memory.
 | With `--minutes`, its folder takes more than a seventh of that time to list, or the time is used up | Its new files are not linked, exit code 3 |
 | With `--minutes`, its folder has more than 200,000 files or 4 GiB | Its new files are not linked, exit code 4. [What to do](hosting.md#a-thing-with-too-much-data) |
 
+With `--minutes`, which the daily run has, **no text of a document or a name of an unknown file is in the log**, since that log is public. It names the
+Thing and the reason in our own words. To see all that is wrong run the plan without `--minutes` on your computer. It is a dry run that reads the public store with no sign in, and it prints the texts too, so do not copy them into an issue.
+
+```sh
+npm run store-catalog -- https://data.source.coop/walkthru-earth/opensensor-space/dev
+```
+
 A link that is published stays in each case. The log names the Thing and the reason. The plan of the others is written and uploaded, and
 then the job `store` fails, so that somebody looks. A Thing with a problem is looked at again in each run.
 

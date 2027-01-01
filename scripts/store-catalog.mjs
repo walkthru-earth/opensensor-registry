@@ -17,7 +17,7 @@ import { BlockList, isIPv4 } from 'node:net';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
-import { guardedStore, planErrors } from './lib/plan-guard.mjs';
+import { guardedStore, placeOf, planErrors } from './lib/plan-guard.mjs';
 import { isArchive, targetError } from './lib/places.mjs';
 import { checkout } from './lib/spec.mjs';
 import { complain, say } from './lib/text.mjs';
@@ -189,7 +189,7 @@ export const openS3 = async (spec, address) => {
 
 // The same store without the File Items that have no Parquet file. The planner then never adds a link to one, and a
 // link that is already published stays with a warning. notes gets one line per Thing for each kind of file left out.
-export const pairedStore = (spec, store, notes) => {
+export const pairedStore = (spec, store, notes, { minutes } = {}) => {
   const day = '/year=[0-9]{4}/month=(?:0[1-9]|1[0-2])/day=(?:0[1-9]|[12][0-9]|3[01])/';
   const dataFile = new RegExp(`${day}${spec.FILE_NAME}\\.(json|parquet)$`);
   const itemFile = (path) => dataFile.exec(path)?.[1] === 'json';
@@ -201,7 +201,7 @@ export const pairedStore = (spec, store, notes) => {
       const paths = [...files.keys()];
       const data = paths.filter((path) => dataFile.test(path));
       const note = (left, why) => {
-        if (left.length > 0) notes.push(`${folder} has ${left.length} ${why}, first ${left.sort()[0].slice(folder.length + 1)}`);
+        if (left.length > 0) notes.push(`${folder} has ${left.length} ${why}, first ${placeOf(left.sort()[0].slice(folder.length + 1), minutes !== undefined)}`);
       };
       const alone = data.filter((path) => itemFile(path) && !files.has(parquetOf(path)));
       note(alone, 'File Items with no Parquet file. They are not linked');
@@ -311,14 +311,16 @@ const run = async (options) => {
   const spec = await loadSpec(folder);
   const base = address.folder ? spec.localStore(address.folder) : await openS3(spec, address);
   const left = [];
-  const guard = guardedStore(folder, pairedStore(spec, base, left), left, options);
+  const guard = guardedStore(folder, pairedStore(spec, base, left, options), left, options);
   const plan = await spec.planOf(guard.store, host, options).finally(guard.stop);
   const { writes, unchanged, linked, notes, warnings, missing, invalid } = plan;
   for (const note of [...left, ...notes]) say(`note ${note}`);
   for (const warning of warnings) say(`warning ${warning}`);
   const errors = planErrors(spec, writes, options.join);
   if (errors.length > 0) {
-    errors.forEach(complain);
+    // Each begins with the path of a Catalog or a guide. The rest can repeat the title of a Thing, so with --minutes only the path is said.
+    const lines = options.minutes === undefined ? errors : [...new Set(errors.map((e) => `${e.split(', ')[0]} does not follow the profile`))];
+    lines.forEach(complain);
     throw new Error('nothing was written, a document does not follow the profile');
   }
 
