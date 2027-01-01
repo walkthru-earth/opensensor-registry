@@ -48,3 +48,6 @@ jobs:
         working-directory: gateway
         env:
           WRANGLER_SEND_METRICS: "false"
+      # Its database, with the local D1 of wrangler. It signs in nowhere.
+      - run: npm run test:local
+        working-directory: gateway

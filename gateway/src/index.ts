@@ -6,6 +6,7 @@
 // ObjectNotAccepted is about one file, and a board that knows it goes on with the next one.
 import { DROPPED_BYTES, answerOf, encoded, isAhead, kindOf, mayMoveBy, startOf, type Fault } from './files.ts';
 import { checkOf, secretOf, versionOf, type Settings } from './keys.ts';
+import { placeOf, type Database } from './list.ts';
 import { OUTSIDE, type Outside } from './outside.ts';
 import { isSignedWith, sha256, type Signed } from './sigv4.ts';
 import { put, type SourceEnv } from './source.ts';
@@ -13,6 +14,8 @@ import { put, type SourceEnv } from './source.ts';
 export type Env = SourceEnv & Settings & {
   SETTINGS_CHECK: string; MASTER_SECRET: string;
   LIMITER: { limit(options: { key: string }): Promise<{ success: boolean }> };
+  // Without it the list is hosted.json alone.
+  THINGS?: Database;
 };
 
 const WINDOW_MS = 15 * 60_000;
@@ -74,10 +77,17 @@ const take = async (request: Request, env: Env, { fetcher, clock, memory, hosted
   if (request.method !== 'PUT') return refuse(405, 'MethodNotAllowed', 'Only an upload is taken here');
   if (request.url.includes('?')) return refuse(400, 'InvalidRequest', 'An upload here has no query');
 
-  // Who sends it. The list of hosted Things is public, so an unknown key may be told so.
+  // Who sends it. An unknown key may be told so, since only somebody who has the UUID can ask.
   const [, thing, day, region, names, signature] = AUTHORIZATION.exec(request.headers.get('authorization') ?? '') ?? [];
   if (!thing) return refuse(403, 'AccessDenied', 'The request is not signed');
-  const version = versionOf(things, thing);
+  // The Things of hosted.json come first and never touch the database.
+  let version = versionOf(things, thing);
+  try {
+    version ??= await placeOf(env.THINGS, env.HOSTNAME, thing);
+  } catch {
+    console.error('the database gave no answer');
+    return unavailable();
+  }
   if (!version) return refuse(403, 'InvalidAccessKeyId', 'This key is not in use');
   if (region !== env.REGION) return refuse(400, 'AuthorizationHeaderMalformed', 'The region is wrong');
   const date = request.headers.get('x-amz-date') ?? '';

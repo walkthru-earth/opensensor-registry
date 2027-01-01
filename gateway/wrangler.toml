@@ -36,6 +36,13 @@ name = "LIMITER"
 namespace_id = "1002"
 simple = { limit = 20, period = 60 }
 
+# The list of hosted Things that are not in hosted.json, docs/hosting.md#the-list-in-the-database. "npm run deploy" makes the database and its
+# tables. It always has the name of the Worker, so that no gateway gets the one of the other. Without this block hosted.json is the whole list.
+[[d1_databases]]
+binding = "THINGS"
+database_name = "opensensor-gateway"
+migrations_dir = "migrations"
+
 # No request log.
 [observability]
 enabled = false

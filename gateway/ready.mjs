@@ -3,7 +3,7 @@
 // development, which may be deployed from any branch, docs/environments.md.
 import { execFileSync } from 'node:child_process';
 import { ROOT } from '../scripts/lib/spec.mjs';
-import { endedVersions, lateYeses, listsOf, onBothSides, readDevSettings, readSettings, strangersOf } from '../scripts/lib/hosting.mjs';
+import { endedVersions, lateYeses, listsOf, onBothSides, readDatabase, readDevSettings, readSettings, strangersOf } from '../scripts/lib/hosting.mjs';
 import { complain, say } from '../scripts/lib/text.mjs';
 
 const git = (...args) => execFileSync('git', ['-C', ROOT, ...args], { encoding: 'utf8' }).trim();
@@ -23,6 +23,7 @@ const countOf = (side) => {
 try {
   const [dev, list] = ['--dev', '--list'].map((option) => process.argv[2] === option);
   const { HOSTNAME, UPSTREAM, BUCKET, PREFIX, SETTINGS_CHECK } = dev ? readDevSettings() : readSettings();
+  if (!dev) readDatabase();
   const { count, moving } = countOf('production');
   // A fault in the list of development must not hold up a deploy of production, which can be the end of a key. CI looks at both.
   const tests = dev || list ? countOf('development') : undefined;

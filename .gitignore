@@ -13,6 +13,8 @@
 /intake/public/lang/index.json
 # A dump can have private data and a key opens a service. Keep both outside of any repository, docs/guest.md.
 *.sql
+# The tables of the gateway, which hold nothing by themselves.
+!/gateway/migrations/*.sql
 *.sqlite
 *.sqlite3
 *.db

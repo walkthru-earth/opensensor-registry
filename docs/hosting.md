@@ -26,6 +26,7 @@ flowchart LR
   GATE -- "PUT with its own key" --> STORE[("source.coop<br/>one store, a folder for each Thing")]
   STORE --> DAILY["daily workflow<br/>Catalogs and the network page"]
   LIST["gateway/hosted.json"] --> GATE
+  DATA[("database<br/>the same list, for a Thing that is not in the file")] --> GATE
   YES["gateway/moving.json"] --> GATE
 ```
 
@@ -187,7 +188,7 @@ In this order. Each answer has the form of an S3 store, and the app shows its co
 | --- | --- |
 | A setting of the Worker is missing or wrong, the master secret and the host name too | 503 `ServiceUnavailable` |
 | A method other than PUT, a query | 405, 400 |
-| Signed with a key that is in `gateway/hosted.json` | 403 `AccessDenied` or `InvalidAccessKeyId` |
+| Signed with a key of a Thing in `gateway/hosted.json`, or else in [the database](#the-list-in-the-database) | 403 `AccessDenied` or `InvalidAccessKeyId`, and 503 when the database does not say |
 | The region, and a time at most 15 minutes away | 400 `AuthorizationHeaderMalformed`, 403 `RequestTimeTooSkewed` |
 | The signature over the path as it was sent and the signed headers | 403 `SignatureDoesNotMatch` |
 | At most 20 files in 60 seconds for each Thing [3] | 429 `SlowDown` |
@@ -362,6 +363,26 @@ before you go on, and keep the `/` at the end of each address.
 7. Say in the issue what is done and what stays. Copies of others, the git history with the entry and with the line in
    `gateway/hosted.json`, and the issue itself stay. Source.coop keeps old versions of files and
    deletes them after 90 days [13], so a deleted file can stay there as an old version for up to 90 days. Its page says nothing about backups.
+
+## The list in the database
+
+A second list of hosted Things is in a small database at Cloudflare, D1, for Things that get a place without a change of this repository. **No Thing is in it yet**, and nothing here writes one.
+
+- **`gateway/hosted.json` comes first.** A Thing with a line there is never looked up in the database, so it does not wait for it and no fault of it can hold it up.
+- **For every other key the Worker asks once for each file**, by the UUID. So a change of the list counts from the next file on, with no deploy.
+- **When the database gives no answer in 2 seconds, or a wrong one, the answer is 503.** The board waits and loses nothing. An empty list gives a key that is in no list the same 403 as before.
+- One line has the UUID and the version of the key. It has no key, no name and no address. The key is made from the master secret, the UUID and the version, as for a line of the file.
+- **A version only rises and a line is never deleted**, so an old key never works again. The tables themselves refuse both.
+- **Each side has its own database**, with the name of its Worker. Inside is the host name that it belongs to. A deploy stops at the database of the other side, and the Worker answers 503 and takes nothing from it.
+
+`npm run deploy` makes the database when there is none, adds the tables that are missing from `gateway/migrations/`, and then deploys. `npm run deploy:dev` does the same for development. So there is no step of its own.
+It needs the same sign in as a deploy. When it stops, nothing was deployed and the Worker at Cloudflare goes on as before.
+
+*Check.* The output of the deploy has the line `The database opensensor-gateway is ready for` with the host name.
+*Way back.* Take the block `[[d1_databases]]` out of `gateway/wrangler.toml` in a pull request and deploy. Then `hosted.json` is the whole list, and each Thing that is only in the database gets a 403 and stops. The database stays as it is.
+
+**Limits.** The free plan has 5 million rows read a day [15], and one file reads two at most. When they are used up, a Thing in the database waits until midnight UTC, and one in `hosted.json` notices nothing. The database can go back to any minute of the last 7 days [16]. That brings
+an older version back too, so give each Thing whose key was changed since then another new one.
 
 ## Owner setup
 
@@ -562,7 +583,9 @@ On the same day, from outside against a deployed Worker with a name on its own d
 - The commands of steps 6 and 8 of the list with a made up key. The AWS CLI 2.44.8 put the bucket into the path and signed the body, and the answer was `InvalidAccessKeyId`.
 - The two `shasum` lines of step 5, with a Parquet file of the public store and the hash in its File Item.
 
-**Not tested.** A trip of a board that moves, a real board that gets `ObjectNotAccepted`, the browser check with a board, how source.coop answers many sign ins and a session that has ended, a real board, the app, a write to source.coop with a service account key, an answer after the free
+On 2027-01-01, on a computer, the list in the database. The steps of a deploy and the Worker ran with the local D1 of wrangler 4.177.0 for both sides, `npm run test:local` in `gateway/`. The Worker was also tested with a database that is missing, slow, broken, empty or of the other side.
+
+**Not tested.** The database at Cloudflare and how long an answer of it takes, a trip of a board that moves, a real board that gets `ObjectNotAccepted`, the browser check with a board, how source.coop answers many sign ins and a session that has ended, a real board, the app, a write to source.coop with a service account key, an answer after the free
 plan is used up, and the commands that delete files. [The first real upload](#the-first-real-upload) has a list for that.
 
 The upload with a wrong MD5 in that list went in with the AWS CLI 2.44.8 against the Worker in the local runtime.
@@ -591,3 +614,5 @@ Read on 2026-12-28.
 12. <https://developers.cloudflare.com/bots/get-started/bot-fight-mode/>
 13. <https://docs.source.coop/infrastructure>
 14. <https://developers.cloudflare.com/workers/observability/metrics-and-analytics/>
+15. <https://developers.cloudflare.com/d1/platform/pricing/>, read on 2027-01-01
+16. <https://developers.cloudflare.com/d1/reference/time-travel/>, read on 2027-01-01
