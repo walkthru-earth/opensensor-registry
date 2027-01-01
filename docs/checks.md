@@ -228,6 +228,7 @@ Both follow the same idea as the table above.
   marks nothing.
 - When the check started and reached its own limits or failed, the time counts for a Thing that is
   already marked. So a marked Thing gets a good check or leaves the Catalog after 30 days.
+  In the shared store it stays while its board sends nothing, see [the 30 days](output.md#the-30-days).
 - When the validator gave no report on any store in a run, on two or more, the fault is more
   likely ours. Then the time of these checks does not count. With one store nobody can tell.
 - The self test shows that the validator starts and works on a local folder. It does not show

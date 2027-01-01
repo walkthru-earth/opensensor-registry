@@ -138,6 +138,17 @@ export const openS3 = async (spec, address) => {
   if (!anonymous) await checkEndpoints(spec, client, address);
   const store = await spec.s3Store(`s3://${bucket}/${prefix}`, { endpoint, region, anonymous });
   const totals = new Map();
+  const inStore = (folder) => `${prefix ? `${prefix}/` : ''}${folder}/`;
+  // The files below a prefix, a page at a time. That there is no more counts only when the store says itself that the listing is whole.
+  const listed = async function* (at) {
+    let isWhole = false;
+    for await (const { Contents: files = [], KeyCount: count = files.length, IsTruncated: isCut } of spec.aws.paginateListObjectsV2({ client }, { Bucket: bucket, Prefix: at })) {
+      if (count !== files.length) throw new Error('the store named fewer files than it counted');
+      isWhole = isCut === false;
+      yield files;
+    }
+    if (!isWhole) throw new Error('the store did not say that the listing is whole');
+  };
   return {
     ...store,
     totals,
@@ -165,21 +176,31 @@ export const openS3 = async (spec, address) => {
       }
       return sizes;
     },
-    // What is left in the folder of a Thing, read up to its first data file. That none is there counts only when the store says itself that the listing
-    // is whole. files is then how many others there are, and the Collection is looked for in two ways, so a caller sees when they do not agree.
+    // What is left in the folder of a Thing, read up to its first data file. files is how many others there are, and the Collection is looked for in two
+    // ways, so a caller sees when they do not agree. A Collection comes before the data in a listing, so one that is cut would show just that. Therefore
+    // the data is asked for alone too before this says that there is none.
     leftIn: async (folder) => {
-      const at = `${prefix ? `${prefix}/` : ''}${folder}/`;
       const names = [];
-      let isWhole = false;
-      for await (const page of spec.aws.paginateListObjectsV2({ client }, { Bucket: bucket, Prefix: at })) {
-        const keys = (page.Contents ?? []).map(({ Key }) => Key);
-        if (keys.some((key) => key.endsWith('.parquet'))) return { hasData: true };
-        if ((page.KeyCount ?? keys.length) !== keys.length) throw new Error('the store named fewer files than it counted');
-        names.push(...keys);
-        isWhole = page.IsTruncated === false;
+      for (const start of ['', 'year=']) {
+        for await (const files of listed(`${inStore(folder)}${start}`)) {
+          if (files.some(({ Key }) => Key.endsWith('.parquet'))) return { hasData: true };
+          if (start === '') names.push(...files.map(({ Key }) => Key));
+        }
       }
-      if (!isWhole) throw new Error('the store did not say that the listing is whole');
-      return { hasData: false, files: names.length, isListed: names.includes(`${at}collection.json`), isThere: await store.read(`${folder}/collection.json`) !== undefined };
+      return { hasData: false, files: names.length, isListed: names.includes(`${inStore(folder)}collection.json`), isThere: await store.read(`${folder}/collection.json`) !== undefined };
+    },
+    // Whether the board of a Thing sent a file at or after this time, in ms. Only the Collection and the days around it are listed, since a board that sends
+    // writes one of these. They are asked for by their prefix, since not each store obeys StartAfter. What the host writes does not count.
+    sentSince: async (folder, time) => {
+      const days = [-1, 0, 1, 2, 3].map((n) => new Date(time + n * 86_400_000).toISOString().slice(0, 10).split('-')).map(([y, m, d]) => `year=${y}/month=${m}/day=${d}/`);
+      for (const name of ['collection.json', ...days]) {
+        for await (const files of listed(`${inStore(folder)}${name}`)) {
+          const times = files.map(({ LastModified }) => LastModified?.getTime());
+          if (times.some((at) => !(at > 0))) throw new Error('the store did not say when a file was uploaded');
+          if (times.some((at) => at >= time)) return true;
+        }
+      }
+      return false;
     },
     write: async ({ path, body, etag }) => {
       try {

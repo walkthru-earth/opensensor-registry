@@ -22,10 +22,10 @@ import { adminErrors, brandErrors, withGuestLink } from './lib/admin.mjs';
 import { BUDGET_MS, checkThings, stacErrors } from './lib/collection.mjs';
 import { developmentStore, entriesIn, foldersOf, readStore } from './lib/development.mjs';
 import { entryNames, readEntry } from './lib/entry.mjs';
-import { lastRead, loadHistory, siteOf } from './lib/history.mjs';
+import { isOverdue, lastRead, loadHistory, siteOf } from './lib/history.mjs';
 import { listsOf, readSettings } from './lib/hosting.mjs';
 import { LANGUAGES, readLanguages } from './lib/languages.mjs';
-import { deskEntries, foldersOfIndex, isDeleted, isListing, readUnlisted } from './lib/listed.mjs';
+import { deskEntries, foldersOfIndex, foldersOfRoot, isDeleted, isListing, readUnlisted } from './lib/listed.mjs';
 import { buildCatalog, buildIndex, indexText, isCarried, renderAgents, renderPages, renderReadme } from './lib/network.mjs';
 import { PLACES } from './lib/places.mjs';
 import { ROOT, loadSpec } from './lib/spec.mjs';
@@ -52,7 +52,7 @@ export const build = async ({ things, out, admin, brand = BRAND, languages = LAN
   // After the entries and with the time that they left, so many new Things take none from those. Without time each one stays as the last index has it.
   // Those in the last index come before those that are in no list yet, so many that never get good keep no listed one from its turn. Their rows are read
   // too, as in the daily check of the shared store, so none comes in that this one finds at fault.
-  const { entries: own, lists, gone = new Set() } = await desk(history, entries);
+  const { entries: own, lists, gone = new Set(), stays = () => false } = await desk(history, entries, now);
   const store = options?.store ?? checkStore;
   if (own.length > 0) {
     checked.push(...await checkThings(own, spec, {
@@ -67,7 +67,7 @@ export const build = async ({ things, out, admin, brand = BRAND, languages = LAN
     say(`left out ${name ?? `thing=${id}`}, ${why}`);
     if (name !== null && process.env.GITHUB_ACTIONS) console.log(`::error title=Entry left out::${printable(name).replaceAll('%', '%25')} is not in the right place, see the log of the build step`);
   }
-  const index = buildIndex(results, spec, now, history);
+  const index = buildIndex(results.map((result) => ({ ...result, stays: stays(result) })), spec, now, history);
   const catalog = buildCatalog(index, spec, site);
   const errors = await stacErrors(catalog, spec);
   if (errors.length > 0) throw new Error(`the network Catalog is not valid, ${errors.join(', ')}`);
@@ -97,77 +97,85 @@ const sharedStore = () => {
   const { UPSTREAM, BUCKET, PREFIX } = readSettings();
   return `${UPSTREAM}/${BUCKET}/${PREFIX}`;
 };
-// Gives a question for one folder, see leftIn of store-catalog.mjs.
-const lookInto = async (store) => {
-  const at = await readStore(store, { development: false });
-  return (folder) => at.leftIn(folder);
+const openShared = (store) => readStore(store, { development: false });
+// What a store said in time. A fault and a late answer are an error.
+const inTime = (answer, ms) => {
+  let timer;
+  return Promise.race([answer(), new Promise((_, fail) => { timer = setTimeout(() => fail(new Error('it took too long')), ms); })]).finally(() => clearTimeout(timer));
 };
-// The Things of the shared store whose data was deleted, by their ids. Each is asked for alone. No fault, no late answer and none that lacks a part takes
-// one off.
+// Asks the shared store for the folder of each of these Things alone. gone has those whose data was deleted, and ending those whose 30 days end as
+// for any other, since their board still sends. No fault, no late answer and none that lacks a part puts one into either.
 const LOOKS = 8;
-const goneFrom = async (things, folders, open, { warn, ms }) => {
-  const [gone, answered, waiting, there] = [new Set(), new Set(), [...things], new Set(folders)];
-  const ask = async (look) => {
+const SILENT_MS = 2 * 86_400_000;
+const lookAt = async (things, folders, open, { history, now, warn, ms }) => {
+  const [gone, ending, answered, waiting, there] = [new Set(), new Set(), new Set(), [...things], new Set(folders)];
+  const ask = async (at) => {
     for (let thing = waiting.shift(); thing; thing = waiting.shift()) {
-      const folder = `thing=${thing.id}`;
-      const left = await look(folder).catch(() => undefined);
-      if (!left) continue;
-      answered.add(thing.id);
-      if (isDeleted(left, { isFolder: there.has(folder), hasEntry: thing.name !== null })) gone.add(thing.id);
+      const { id, name, entry } = thing;
+      const folder = `thing=${id}`;
+      try {
+        const left = await at.leftIn(folder);
+        if (isDeleted(left, { isFolder: there.has(folder), hasEntry: name !== null })) gone.add(id);
+        // A Collection with no data is nothing to keep either.
+        else if (isOverdue({ id, url: entry.collection }, history, now) && (left.hasData ? await at.sentSince(folder, Date.parse(now) - SILENT_MS) : left.isListed && left.isThere)) ending.add(id);
+        answered.add(id);
+      } catch { /* It stays, and the line below counts it. */ }
     }
   };
-  const all = async () => {
-    const look = await open();
-    await Promise.all(Array.from({ length: LOOKS }, () => ask(look)));
-  };
-  let timer;
-  await Promise.race([all().catch(() => {}), new Promise((done) => { timer = setTimeout(done, ms); })]);
-  clearTimeout(timer);
-  // After the time no new question starts, and the copy keeps out what comes late.
+  await inTime(async () => {
+    const at = await open();
+    await Promise.all(Array.from({ length: LOOKS }, () => ask(at)));
+  }, ms).catch(() => {});
+  // After the time no new question starts, and the copies keep out what comes late.
   waiting.length = 0;
-  if (answered.size < things.length) warn(`the shared store did not say of ${things.length - answered.size} Things if their data is still there, so they stay`);
-  return new Set(gone);
+  if (answered.size < things.length) warn(`the shared store did not answer for ${things.length - answered.size} Things, so they stay`);
+  return { gone: new Set(gone), ending: new Set(ending) };
 };
 
 // The Things of the desk in the shared store, docs/hosting.md#the-public-list. No fault here stops the build. Without a listing those of the last index are
 // looked at, and when it is not known whom a person took out, none is shown. One of the last index that a listing lacks is looked at too, and it leaves only
-// when its data is surely deleted. gone has those with an entry for which this holds.
-export const deskThings = async (history, own, { place = sharedStore, listing = (store) => foldersOf(store, { development: false }), left = lookInto, used = usedThings, unlisted = readUnlisted, lists = listsOf, ms = 60_000 } = {}) => {
-  const warn = (text) => {
+// when its data is surely deleted. gone has those with an entry for which this holds. stays says for which Things the 30 days do not end, docs/output.md#the-30-days.
+export const deskThings = async (history, own, now, { place = sharedStore, listing = (store) => foldersOf(store, { development: false }), open = openShared, used = usedThings, unlisted = readUnlisted, lists = listsOf, ms = 60_000 } = {}) => {
+  const warn = (text, title = 'Things with no entry') => {
     say(`warning, ${text}`);
-    if (process.env.GITHUB_ACTIONS) console.log(`::warning title=Things with no entry::${printable(text).replaceAll('%', '%25')}`);
+    if (process.env.GITHUB_ACTIONS) console.log(`::warning title=${title}::${printable(text).replaceAll('%', '%25')}`);
   };
+  let store;
+  let ending = new Set();
+  const addressIn = (id) => `${store}/thing=${id}/collection.json`;
+  const stays = ({ id, url }) => url === addressIn(id) && !ending.has(id);
   try {
-    const store = place();
+    store = place();
     const known = { store, used: used(), unlisted: unlisted() };
     const { hosted, moving } = lists();
-    let timer;
     const listed = async () => {
       const folders = await listing(store);
       if (!isListing({ folders, store, hosted, entries: own, history })) throw new Error('it has none of our Things in it');
       return folders;
     };
     const last = foldersOfIndex(history, store);
-    const folders = await Promise.race([listed(), new Promise((_, fail) => { timer = setTimeout(() => fail(new Error('it took too long')), ms); })])
-      .catch((e) => warn(`the shared store gave no usable listing, ${e.message}. Those of the last index are looked at`))
-      .finally(() => clearTimeout(timer));
-    let entries = deskEntries({ folders: [...folders ?? [], ...last], ...known });
+    const [folders, linked = []] = await Promise.all([
+      inTime(listed, ms).catch((e) => warn(`the shared store gave no usable listing, ${e.message}. Those of the last index are looked at`)),
+      history.status === 'loaded' ? [] : inTime(async () => foldersOfRoot(await (await open(store)).read('catalog.json')), ms).catch((e) => warn(`the root Catalog of the shared store could not be read, ${e.message}`)),
+    ]);
+    let entries = deskEntries({ folders: [...folders ?? [], ...last, ...linked], ...known });
     let gone = new Set();
     // Without a usable listing nobody knows enough to say that a Thing is gone. One that is in no list yet needs no look, since it comes in with data only.
     if (folders) {
       const inIndex = new Set(last);
-      const things = [...own.filter(({ id, entry }) => entry?.collection === `${store}/thing=${id}/collection.json`), ...entries.filter(({ id }) => inIndex.has(`thing=${id}`))];
-      if (things.length > 0) gone = await goneFrom(things, folders, () => left(store), { warn, ms });
+      const things = [...own.filter(({ id, entry }) => entry?.collection === addressIn(id)), ...entries.filter(({ id }) => inIndex.has(`thing=${id}`))];
+      if (things.length > 0) ({ gone, ending } = await lookAt(things, folders, () => open(store), { history, now, warn, ms }));
       for (const { name, id } of things.filter((thing) => gone.has(thing.id))) {
-        say(name === null ? `thing=${id} leaves the list, its data was deleted` : `things/${name} is not in the list, its data was deleted. A pull request can take the file out`);
+        if (name === null) say(`thing=${id} leaves the list, it has no data`);
+        else warn(`things/${name} is not in the list, it has no data and no Collection. A pull request can take the file out`, 'Entry with no data');
       }
       entries = entries.filter(({ id }) => !gone.has(id));
     }
     // The desk gives a place to a Thing that does not move only, so each of these is one with no yes for that.
-    return { entries, gone, lists: { hosted: { ...hosted, ...Object.fromEntries(entries.map(({ id }) => [id, 1])) }, moving } };
+    return { entries, gone, stays, lists: { hosted: { ...hosted, ...Object.fromEntries(entries.map(({ id }) => [id, 1])) }, moving } };
   } catch (e) {
     warn(`no Thing without an entry is shown in this run, ${e.message}`);
-    return { entries: [] };
+    return { entries: [], stays };
   }
 };
 

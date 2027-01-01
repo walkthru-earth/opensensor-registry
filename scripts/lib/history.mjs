@@ -77,10 +77,17 @@ const unreadSince = (first, old, history, now, missed) => {
   return before + Math.max(0, generated - Math.max(read, first));
 };
 
+// Whether the 30 days of a Thing that fails can be over in this run, by the last index.
+export const isOverdue = ({ id, url }, history, now) => {
+  const old = history.things.get(id);
+  return old?.collection === url && ['invalid_since', 'unreachable_since'].some((key) => Date.parse(now) - Date.parse(pastTime(old[key], now) ?? now) >= GRACE_DAYS * DAY_MS);
+};
+
+// stays says that the 30 days do not end for this Thing, since its board sends nothing any more and its data is public. It fails as before.
 // A failing Thing keeps invalid_since, unreachable_since and unread_ms until it is valid again or has another address, so
 // a store that goes back and forth between both does not restart the count. store_checked is when the newest files of its
 // store were last all read, or null, so a store that is never checked shows.
-const stateOf = ({ id, url, status, storeChecked, store }, history, now) => {
+const stateOf = ({ id, url, status, storeChecked, store, stays }, history, now) => {
   const old = history.things.get(id);
   // Another address is another document, so what the old one said no longer counts.
   const same = Boolean(url) && old?.collection === url;
@@ -92,7 +99,7 @@ const stateOf = ({ id, url, status, storeChecked, store }, history, now) => {
   since[`${status}_since`] ??= now;
   const first = Math.min(...[since.invalid_since, since.unreachable_since].filter(Boolean).map((t) => Date.parse(t)));
   if (same) since.unread_ms = unreadSince(first, old, history, now, store?.missed);
-  const stale = same && typeof old.title === 'string' && old.title !== '' && Date.parse(now) - first - since.unread_ms < GRACE_DAYS * DAY_MS;
+  const stale = same && typeof old.title === 'string' && old.title !== '' && (stays === true || Date.parse(now) - first - since.unread_ms < GRACE_DAYS * DAY_MS);
   return { ...since, stale, known: stale ? knownOf(old) : undefined };
 };
 

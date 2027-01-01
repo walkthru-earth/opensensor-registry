@@ -1,6 +1,7 @@
 // What may be said in public about a Thing that nobody looked at. The line of a finding ends with the message of the validator, and that repeats what the
 // document says, such as a title, an id or the name of a field. Nothing is imported here, since a job that signs in reads it too.
-const RULE = /^OST-[A-Z]{3}-[0-9]{3}(?= )/;
+// A line that has the number alone is one that went through ruleOf before, as the last index has it.
+const RULE = /^OST-[A-Z]{3}-[0-9]{3}(?= |$)/;
 // The line as verdictOf in store.mjs writes it, up to the path. The title is from the table of the validator. The path counts only when it is one of the
 // layout, since each other name can be a text of the owner.
 const FINDING = /^(OST-[A-Z]{3}-[0-9]{3} [^,]+(?:, [^,]+)*?, [0-9]+ found), first (.*)$/su;

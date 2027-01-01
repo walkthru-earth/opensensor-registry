@@ -201,7 +201,7 @@ link to the Catalog in the Portolan browser. Only the pages are translated.
 A Thing that stops passing stays in `catalog.json` for 30 days with its last known title and place, so its
 owner has time to fix it. Then it leaves until it passes again. It stays in `index.json` with its errors, and
 no workflow deletes its file in `things/`. One whose data was deleted from the shared place leaves both
-[by itself](docs/hosting.md#when-the-data-is-deleted). [docs/output.md](docs/output.md) has each field of `index.json` and
+[by itself](docs/hosting.md#when-the-data-is-deleted), and one there that fails and sends nothing any more stays. [docs/output.md](docs/output.md) has each field of `index.json` and
 how the 30 days are counted.
 
 The same workflow writes the Catalogs inside the shared place that Walkthru.Earth runs and Source Cooperative hosts, see

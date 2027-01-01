@@ -456,7 +456,7 @@ For a Thing of the database, with or without an entry. Run it in `gateway/`, aft
 - **When it is not known if the change was made**, the answer of the database got lost. Run the same command again, that is safe. It says `already` when the first one had worked.
 - **A warning about the checkout** means that `hosted.json` here can be older than the one on `main`. The command still did what it says. Pull `main` and run it again, since a Thing with a line in the file there goes on.
 - **Hold when you are not sure.** Nothing is lost, and it takes up to an hour until a board that waited goes on.
-- **Hold and end stop the upload and nothing else.** The files stay, and the Thing stays in the [public list](#the-public-list) for as long as its data is there and passes the check, since the list never asks the gateway. Both commands for production say so. It leaves by itself [when its data is deleted](#when-the-data-is-deleted). When it has to leave the list and its data stays, add it to `gateway/unlisted.json` as [the table there](#the-public-list) says. For a Thing with an entry delete the entry in a pull request.
+- **Hold and end stop the upload and nothing else.** The files stay, and the Thing stays in the [public list](#the-public-list) for as long as its data is there, since the list never asks the gateway. Both commands for production say so. It leaves by itself [when its data is deleted](#when-the-data-is-deleted). When it has to leave the list and its data stays, add it to `gateway/unlisted.json` as [the table there](#the-public-list) says. For a Thing with an entry delete the entry in a pull request.
 - **Full changes nothing else.** A hold stays, and a warning says so. Nothing makes a full Thing new again.
 - **An end cannot be taken back.** Only [a new key](#a-new-key) goes on.
 - **A Thing that is also in the list of the other side** obeys as any other, and a warning says that nothing was done over there. So look at the side when a board goes on.
@@ -466,13 +466,13 @@ For a Thing of the database, with or without an entry. Run it in `gateway/`, aft
 
 A Thing that got its place from [the desk](desk.md) has no entry. The daily build finds it by its folder in the public store and puts it into the network page, `index.json`, the Catalog and its copy by itself.
 
-- **It comes in with its first check that is good and complete.** That is the check of an entry, so it needs its Collection, and it also reads the rows of each file, as [the daily report](#the-daily-report) does. Before that it is in no file, also with a fault. Later it has the same [30 days](output.md#the-30-days) as the others, and then it leaves and comes back when it is good again.
+- **It comes in with its first check that is good and complete.** That is the check of an entry, so it needs its Collection, and it also reads the rows of each file, as [the daily report](#the-daily-report) does. Before that it is in no file, also with a fault. Later it has the same [30 days](output.md#the-30-days) as the others while its board sends, and then it leaves and comes back when it is good again.
 - **Its name is neutral**, `New sensor` and the first eight characters of its UUID. Nothing that its owner typed is in a file of the network. Of an error or a warning only the number of the rule is there, or `OST-...` when it has none. The log of the build is public and has no more, and it does not name a Thing that is not in the list yet. [This command](#what-is-wrong-with-a-thing-in-the-list) shows the rest. `entry` is `null` in `index.json`.
 - **This hides nothing.** The Collection, its guides and the Catalogs in the folder of the Thing have the name from the start, and the list links to the Collection. [The root Catalog of the store](store-catalogs.md#the-names-in-the-root) has the same neutral name as the list.
 - **A Thing that moves is not in it**, since the desk is for one that stays in one place.
 - **These are never added**, a Thing that has or ever had an entry or a line in `gateway/hosted.json`. One with an entry is in the list by that. One whose entry was taken out stays out.
 - They are checked after all entries, with the time that is left, and those in the list come before those that are not in it yet. Without time each one stays as the last index has it. No fault of this stops the build.
-- When the store gives no usable listing, the Things of the last index are looked at and [none is taken off](#when-the-data-is-deleted). This is also so for a listing with none of our own Things in it, which are those in `gateway/hosted.json` and those with an entry in the shared store, and for one with no Thing at all while the last index has some of these.
+- When the store gives no usable listing, the Things of the last index are looked at and [none is taken off](#when-the-data-is-deleted). This is also so for a listing with none of our own Things in it, which are those in `gateway/hosted.json` and those with an entry in the shared store, and for one with no Thing at all while the last index has some of these. When the last index is lost, the links in the root `catalog.json` of the store are looked at too.
 
 | A maintainer wants to | How |
 | --- | --- |
@@ -483,19 +483,19 @@ Write no name and no reason into `gateway/unlisted.json`, the commit or the pull
 
 #### When the data is deleted
 
-A Thing of the shared store stays in the list for as long as its data is there and passes the check. An end of its upload changes nothing, and no new file is needed. **When its data is deleted it leaves with the next run, and nobody has to take it out.**
+A Thing of the shared store stays in the list for as long as its data is there. An end of its upload changes nothing, and no new file is needed. When its last files have a fault it stays too, with that fault, see [the 30 days](output.md#the-30-days). Only one that fails and still sends leaves after them. **When its data is deleted it leaves with the next run, and nobody has to take it out.**
 
 The run asks the store about the folder of each Thing in the list. It takes one off only when all of this is so.
 
 - The listing of the whole store came in time and has one of our own Things.
-- The listing of the folder came too, the store says that it is whole, and no Parquet file is in it.
+- The listing of the folder came too, the store says that it is whole, and no Parquet file is in it. A second one of the data alone says the same.
 - Both listings agree on whether the folder is there.
 - That listing and a direct read agree on whether `collection.json` is there. Only a 404 says that it is not.
 
-Every other answer keeps the Thing in the list, such as an error, a late answer or one that lacks a part. The log says how many Things got an error or no answer in time. A Thing whose Collection cannot be read at the same time has its [30 days](output.md#the-30-days) from then on, as each Thing that fails.
+Every other answer keeps the Thing in the list, such as an error, a late answer or one that lacks a part. The log says how many Things got an error or no answer in time. A Thing whose Collection cannot be read at the same time fails from then on, and is still linked.
 
 - **A file of the host does not count**, such as the map preview or a Catalog of a year.
-- **For a Thing with an entry `collection.json` has to be gone too**, since it can have an entry before its first data. It is then in no file of the network, also not with an error. The log of the build names its file in `things/`, which a maintainer can take out in a pull request. This is for an entry with this store only.
+- **For a Thing with an entry `collection.json` has to be gone too**, since it can have an entry before its first data. It is then in no file of the network, also not with an error. A warning of the run names its file in `things/`, which a maintainer can take out in a pull request. This is for an entry with this store only.
 - **The link in the root `catalog.json` of the store stays** until step 5 of [the removal](#take-the-files-of-one-thing-down).
 - When the data comes back, the Thing does too.
 

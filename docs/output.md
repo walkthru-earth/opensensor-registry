@@ -61,6 +61,12 @@ was deleted, the Thing leaves both files at once, see [When the data is deleted]
 fix a small mistake, and a Collection that stays wrong does not mislead readers for
 good. A new Thing that never passed is not linked.
 
+**In the shared store the 30 days end only for a Thing whose board still sends.** The place of a board can end between a data file, its File
+Item and its Collection, and then nobody can send the rest. Such a Thing stays `stale` with its real `status` and `errors` for as long as its data
+is there. It is never `valid` by this. When the 30 days are over, each run asks the store for the Collection and the files of the last days. The Thing
+leaves when one of them was uploaded in the last two days. No answer keeps it. A board that is only off looks the same from outside, so its Thing stays too until it sends again.
+A Thing whose Collection is there and whose data is not has the 30 days as any other.
+
 The build remembers this by reading the last `index.json` from the published site,
 at the address in the repository variable `SITE_URL`. When that fails the run goes on
 with a warning, `history` in the new `index.json` says so, and Things that fail on
