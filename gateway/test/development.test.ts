@@ -194,6 +194,12 @@ const startWith = (gateway: unknown, args: string[], script = 'dev.mjs', env: Re
 
 test('the switch of the desk moves for its own side alone, with one question and no deploy', () => {
   const stateOf = () => JSON.parse(readFileSync(cloud, 'utf8')).open;
+  // Production opens only from main as it is on GitHub.
+  const origin = join(copy, 'github.git');
+  const onGitHub = (commit = 'HEAD') => git('push', '-q', '-f', 'origin', `${commit}:refs/heads/main`);
+  git('init', '-q', '--bare', origin);
+  git('remote', 'add', 'origin', origin);
+  onGitHub();
   writeFileSync(cloud, JSON.stringify({ databases: { [THEIRS]: readSettings().HOSTNAME, [MINE]: development.gateway.host } }));
   for (const [script, args, open] of [['dev.mjs', ['open'], { [MINE]: 1 }], ['database.mjs', ['open'], { [MINE]: 1, [THEIRS]: 1 }], ['dev.mjs', ['close'], { [MINE]: 0, [THEIRS]: 1 }], ['database.mjs', ['close'], { [MINE]: 0, [THEIRS]: 0 }]] as const) {
     const { status, run, calls: asked } = startWith(development.gateway, [...args], script);
@@ -227,11 +233,21 @@ test('the switch of the desk moves for its own side alone, with one question and
   const forms = join(copy, '.github/ISSUE_TEMPLATE');
   mkdirSync(forms, { recursive: true });
   writeFileSync(join(forms, 'hosting.yml'), 'body:\n  - type: input\n    id: thing\n');
-  const asks = startWith(development.gateway, ['open'], 'database.mjs');
-  assert.deepEqual([asks.status, /hosting\.yml in .* ask for a UUID/.test(asks.stderr), asks.calls], [1, true, []]);
+  for (const field of ['    id: thing', '  - id: thing', '    id: "thing"', "    id: 'thing'  # the sensor", '    id: uuid', '    id: sensor\n    attributes:\n      label: The UUID of your sensor']) {
+    writeFileSync(join(forms, 'hosting.yml'), `body:\n  - type: input\n${field}\n`);
+    const asks = startWith(development.gateway, ['open'], 'database.mjs');
+    assert.deepEqual([asks.status, /hosting\.yml in .* ask for a UUID/.test(asks.stderr), asks.calls], [1, true, []], field);
+  }
   for (const [script, task] of [['dev.mjs', 'open'], ['dev.mjs', 'close'], ['database.mjs', 'close']]) assert.equal(startWith(development.gateway, [task], script).status, 0);
-  writeFileSync(join(forms, 'hosting.yml'), 'body:\n  - type: input\n    id: board\n');
-  assert.equal(startWith(development.gateway, ['open'], 'database.mjs').status, 0);
+  // A point to agree to names the UUID and asks for none. The checkout is not main, also with no npm in front, or GitHub does not say so.
+  writeFileSync(join(forms, 'hosting.yml'), 'body:\n  - type: input\n    id: board\n  - type: checkboxes\n    attributes:\n      options:\n        - label: The UUID is public\n');
+  const opened = () => { const { status, stderr, calls: asked } = startWith(development.gateway, ['open'], 'database.mjs'); return [status, /this checkout is not main as it is on GitHub, or GitHub did not say so/.test(stderr), asked.length > 0]; };
+  onGitHub('HEAD~1');
+  assert.deepEqual(opened(), [1, true, false]);
+  onGitHub();
+  assert.deepEqual(opened(), [0, false, true]);
+  git('remote', 'remove', 'origin');
+  assert.deepEqual(opened(), [1, true, false]);
   rmSync(join(copy, '.github'), { recursive: true });
   // The states of one Thing, for each side alone. Each answer names the host and the side.
   const [HOSTED] = Object.keys(OUTSIDE.hosted);
@@ -256,8 +272,8 @@ test('the switch of the desk moves for its own side alone, with one question and
       assert.ok(quiet(stderr).startsWith(`nothing was changed and no board was stopped. There is no such place on this side. The database of ${side}, does not have ${AWAY}.`), stderr);
       // One of hosted.json, by the command of its side and by the one of the other.
       const listed = run(script, task, HOSTED);
-      assert.deepEqual([listed.status, listed.stdout, listed.calls], [1, '', []]);
-      assert.match(listed.stderr, script === 'dev.mjs' ? /no board was stopped, since .* is in the list of production, and this command is only for/ : /no board was stopped, since .* a state does nothing for it/);
+      assert.deepEqual([listed.status, listed.stdout, listed.calls.length], [1, '', script === 'dev.mjs' ? 1 : 0]);
+      assert.match(listed.stderr, script === 'dev.mjs' ? /no board was stopped\. There is no such place on this side\. .* is in the list of production, and this command did nothing there/ : /no board was stopped, since .* a state does nothing for it/);
     }
     // The answer is lost or cut, after the change or before it. Nobody knows, and the same command says it.
     for (const answer of ['lost', 'no JSON', '{}', '[]', '[{}]', '[{"results":[]},{}]', '[{},{"results":[]}]']) {
@@ -270,18 +286,24 @@ test('the switch of the desk moves for its own side alone, with one question and
     }
   }
   // A checkout that is not main on GitHub, and one that cannot tell. It is a warning, and the end works. Development may be any branch.
-  const origin = join(copy, 'origin.git');
   const warningOf = (script = 'database.mjs') => { at({ states: { [THEIRS]: { [ENTRY]: null }, [MINE]: { [ENTRY]: null } } }); const { status, stderr } = run(script, 'end', ENTRY); assert.equal(status, 0); return stderr; };
   assert.match(warningOf(), /^warning, GitHub did not say/);
-  git('init', '-q', '--bare', origin);
   git('remote', 'add', 'origin', origin);
-  git('push', '-q', 'origin', 'HEAD:refs/heads/main');
   assert.equal(warningOf(), '');
-  git('push', '-q', '-f', 'origin', 'HEAD~1:refs/heads/main');
+  onGitHub('HEAD~1');
   assert.match(warningOf(), /^warning, this checkout is not main as it is on GitHub, so its gateway\/hosted\.json can be old/);
   assert.equal(warningOf('dev.mjs'), '');
   // The warning also stands beside a refusal.
   assert.match(run('database.mjs', 'end', HOSTED).stderr, /^warning, this checkout[^]*a state does nothing for it/);
+  // A place that is there obeys, also when the list of the other side has the Thing. The words say that nothing was done over there.
+  onGitHub();
+  at({ states: { [MINE]: { [HOSTED]: null } } });
+  for (const [task, state] of [['hold', 'hold'], ['free', null], ['end', 'ended'], ['end', 'ended']] as const) {
+    const { status, stderr } = run('dev.mjs', task, HOSTED);
+    assert.deepEqual([status, states()[MINE]], [0, { [HOSTED]: state }], task);
+    assert.match(stderr, /^warning, .* is in the list of production, and this command did nothing there$/m);
+  }
+  assert.match(run('dev.mjs', 'hold', HOSTED).stderr, /has ended at .* is in the list of production, and this command did nothing there/);
   // The database of the other side, and a name that is no task.
   writeFileSync(cloud, JSON.stringify({ databases: { [THEIRS]: 'upload-dev.example.org' } }));
   const other = startWith(development.gateway, ['open'], 'database.mjs');

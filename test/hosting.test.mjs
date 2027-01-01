@@ -10,7 +10,7 @@ import { kindOf, movingSince } from '../gateway/src/files.ts';
 import { checkOf, secretOf } from '../gateway/src/keys.ts';
 import { allowMoving, checkLine, hostThing as realHostThing } from '../scripts/host-thing.mjs';
 import { parseEntry, readEntry } from '../scripts/lib/entry.mjs';
-import { HOSTED_DEV_FILE, boardSettings, checkKeyFile, endedVersions, folderOf, futureVersions, MOVING_DEV_FILE, lateYeses, listsOf, movingError, nextQuarter, nextVersion, onBothSides, readDevSettings, readHosted, readMaster, readMoving, readSettings, strangersOf, textOf } from '../scripts/lib/hosting.mjs';
+import { HOSTED_DEV_FILE, boardSettings, checkKeyFile, endedVersions, folderOf, futureVersions, highestVersion, MOVING_DEV_FILE, lateYeses, listsOf, movingError, nextQuarter, nextVersion, onBothSides, readDevSettings, readHosted, readMaster, readMoving, readSettings, strangersOf, textOf } from '../scripts/lib/hosting.mjs';
 import { doubtOf, usedThings } from '../scripts/lib/used.mjs';
 import { MAX_FILES, MAX_STORED } from '../scripts/lib/plan-guard.mjs';
 import { PLACES, addressError } from '../scripts/lib/places.mjs';
@@ -157,6 +157,15 @@ test('the command shows neither the key nor the master secret', () => {
   for (const path of ['scripts', 'gateway/src', 'gateway/hosted.json', 'gateway/hosted-dev.json', 'gateway/moving.json', 'gateway/moving-dev.json', 'gateway/wrangler.toml', 'package.json', 'places.json', 'spec.json']) cpSync(join(ROOT, path), join(copy, path), { recursive: true });
   const toml = join(copy, 'gateway/wrangler.toml');
   writeFileSync(toml, readFileSync(toml, 'utf8').replace(/^SETTINGS_CHECK = .*$/m, `SETTINGS_CHECK = "${SETTINGS.SETTINGS_CHECK}"`));
+  // This Thing was in the list once, with a wrong year.
+  const list = readFileSync(join(copy, 'gateway/hosted.json'), 'utf8');
+  const git = (...args) => { const done = spawnSync('git', ['-C', copy, '-c', 'user.name=t', '-c', 'user.email=t@example.org', '-c', 'commit.gpgsign=false', ...args], { encoding: 'utf8' }); assert.equal(done.status, 0, done.stderr); };
+  git('init', '-q', '-b', 'main');
+  for (const text of [textOf({ [A]: 20970101120000 }), list]) {
+    writeFileSync(join(copy, 'gateway/hosted.json'), text);
+    git('add', '-A');
+    git('commit', '-q', '-m', 'x');
+  }
   const { status, stdout, stderr } = spawnSync(process.execPath, [join(copy, 'scripts/host-thing.mjs'), A, '--master', options.master, '--key-file', options.keyFile, '--known'], { encoding: 'utf8' });
   assert.equal(status, 0, stderr);
   const key = readFileSync(options.keyFile, 'utf8').trim();
@@ -165,7 +174,7 @@ test('the command shows neither the key nor the master secret', () => {
   assert.match(stdout, new RegExp(`up\\.s3\\.key_id=${A}\n`));
   assert.match(stdout, /up\.source_url is the page of the owner about the Thing when there is one/);
   assert.match(stdout, /up\.create_only stays on auto/);
-  assert.ok(readHosted(join(copy, 'gateway/hosted.json'))[A]);
+  assert.equal(readHosted(join(copy, 'gateway/hosted.json'))[A], 20970101120001);
   // The yes of one that moves needs no secret, and goes into the list of its own side only.
   const yes = (...args) => spawnSync(process.execPath, [join(copy, 'scripts/host-thing.mjs'), A, '--moving', ...args], { encoding: 'utf8' });
   for (const args of [['--master', options.master], ['--known'], ['--check'], ['--new-key']]) assert.match(yes(...args).stderr, /usage/, args.join(' '));
@@ -471,14 +480,43 @@ test('a deploy reads each form of an entry as the check of a pull request does, 
   for (const [name, text] of Object.entries(refused)) assert.ok(check(text) && doubtOf(A, text), name);
   // A store of its own, with the shared one in the notes or in a comment.
   for (const text of [`notes: "x\n  \n  collection: ${url}\n  y"\n${of(`https://example.org/thing=${A}/collection.json`)}`, `${of('https://example.org/collection.json')}# collection: ${url}\n`, of(url.replace(A, B))]) assert.match(doubtOf(A, text), /another store/);
+  // An address that is none although the pattern takes it. It is a doubt with the name of the file, and no error that stops each deploy.
+  assert.equal(doubtOf(A, of('https://1.2.3.400/x/collection.json')), `things/${A}.yaml has an address that is none`);
   for (const name of readdirSync(join(ROOT, 'things'))) assert.equal(doubtOf(name.slice(0, -5), readFileSync(join(ROOT, 'things', name), 'utf8')), undefined, name);
 });
 
-test('no version was ever later than now, since the desk makes its own from the time', () => {
+test('a version with a wrong year stops a deploy only while its line is there, and a new key goes on after it', async () => {
   const now = Date.UTC(2027, 0, 1, 12);
-  const { root } = historyOf({ [A]: 20270101120000, [B]: 20270101120001 }, {});
-  assert.deepEqual([futureVersions(root, undefined, now), futureVersions(root, undefined, now + 1000)], [[B], []]);
-  for (const path of ['gateway/hosted.json', 'gateway/hosted-dev.json']) assert.deepEqual(futureVersions(ROOT, path), []);
+  const wrong = 20370101120000;
+  for (const path of ['gateway/hosted.json', 'gateway/hosted-dev.json']) {
+    const { root, git } = historyOf({});
+    const commitList = (list) => { writeFileSync(join(root, path), textOf(list)); git('add', '-A'); git('commit', '-q', '--allow-empty', '-m', 'x'); };
+    const found = () => [futureVersions(root, path, now), endedVersions(root, path)];
+    commitList({ [A]: 20270101120000, [B]: 20270101120001 });
+    assert.deepEqual([found(), futureVersions(root, path, now + 1000)], [[[B], []], []]);
+    commitList({ [A]: wrong, [B]: 5 });
+    assert.deepEqual(found(), [[A], [B]]);
+    // Out again, and the end of another key can go out.
+    commitList({});
+    assert.deepEqual(found(), [[], []]);
+    // The time alone is below the wrong year, so it would be refused as an old one.
+    commitList({ [A]: 20270101120000 });
+    assert.deepEqual(found(), [[], [A]]);
+    assert.equal(highestVersion(A, root, path), wrong);
+    assert.equal(highestVersion('c'.repeat(8), root, path), 0);
+    commitList({ [A]: nextVersion(highestVersion(A, root, path), now) });
+    assert.deepEqual([found(), highestVersion(A, root, path)], [[[], []], wrong + 1]);
+    // The script ran some more times before the merge, and another wrong year after it.
+    commitList({ [A]: wrong + 5 });
+    assert.deepEqual(found(), [[], []]);
+    commitList({ [A]: wrong + 10000000000 });
+    assert.deepEqual(found(), [[A], []]);
+    assert.deepEqual(futureVersions(ROOT, path), []);
+  }
+  // The script looks at the past too, for a line that is there and for one that was taken out.
+  const { options, file, things, empty } = place();
+  const give = async (newKey) => { rmSync(options.keyFile, { force: true }); return (await hostThing(A, { ...options, newKey }, { file, things, fetcher: empty, now, highest: () => wrong })).version; };
+  assert.deepEqual([await give(false), await give(true)], [wrong + 1, wrong + 2]);
 });
 
 test('taking the pull request back that ended a key is refused, and so is a checkout without its past', () => {
@@ -529,6 +567,14 @@ test('CI and the deploy both compare the versions with the past', () => {
   commit({});
   git('remote', 'add', 'origin', root);
   assert.equal(ready().status, 0, ready().stderr);
+  // A wrong year stops it, and both ways that the text names let it go on.
+  const C = 'cccccccc-0000-4000-8000-cccccccccccc';
+  commit({ [C]: 20970101120000 });
+  for (const args of [[], ['--list']]) assert.match(ready(...args).stderr, new RegExp(`still to come, for ${C}\\. Run host-thing\\.mjs with --new-key .*, or take the line out`));
+  for (const list of [{ [C]: 20970101120001 }, {}]) {
+    commit(list);
+    assert.equal(ready().status, 0, ready().stderr);
+  }
   git('checkout', '-q', '-b', 'other');
   commit({ [B]: 1 });
   assert.match(ready().stderr, /not main/);

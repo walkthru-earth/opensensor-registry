@@ -101,9 +101,19 @@ export const endedVersions = (root, path = 'gateway/hosted.json') => {
   return [...ended].sort();
 };
 
-// The Things that ever had a version from a time that is still to come. The desk makes its versions from the time, so it could give an ended one again.
-export const futureVersions = (root, path = 'gateway/hosted.json', now = Date.now()) => (
-  [...new Set(pastOf(root, path).flatMap(({ list }) => Object.keys(list).filter((id) => list[id] > nextVersion(0, now))))].sort());
+// The highest version that a Thing ever had in the list, or 0. A new key is always above it, also when the line was gone or had a wrong year.
+export const highestVersion = (id, root = ROOT, path = 'gateway/hosted.json') => (
+  Math.max(0, ...pastOf(root, path).map(({ list }) => (Object.hasOwn(list, id) ? list[id] : 0)).filter(Number.isSafeInteger)));
+
+// The Things whose line of now has a version from a time that is still to come, which is a wrong year. Only the lines of now count, so the deploy
+// goes on when such a line is taken out. The one that --new-key makes after it is one higher, or a few when it ran more than once before the merge, and that is right. The desk never makes a version for
+// one of them, since each deploy writes `ended` for what the list ever had.
+export const futureVersions = (root, path = 'gateway/hosted.json', now = Date.now()) => {
+  const past = pastOf(root, path).map(({ list }) => list);
+  const last = past.at(-1) ?? {};
+  const isAfter = (id) => past.some((list) => list[id] < last[id] && list[id] >= last[id] - 100);
+  return Object.keys(last).filter((id) => last[id] > nextVersion(0, now) && !isAfter(id)).sort();
+};
 
 // Whether a checkout is main as it is on GitHub, with its lists as they were committed. undefined when GitHub does not say in 5 seconds.
 export const isOnMain = (root = ROOT) => {

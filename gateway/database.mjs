@@ -67,19 +67,21 @@ export const taskOf = (task, value) => {
 const SUFFIX = { production: '', development: ':dev' };
 const OTHER = { production: 'development', development: 'production' };
 const WORDS = { hold: ['is on hold now and waits', 'was on hold already'], free: ['may send files again', 'was not on hold'], end: ['has ended and stays so', 'had ended already'] };
-// A change of one place that is there. It never makes a line, so a UUID that is wrong or of the other side is not taken for done. Only a deploy writes a
+// A change of one place that is there. The list of the other side never refuses it, since a place that is there has to end at once, and it only adds to the
+// words. It never makes a line, so a UUID that is wrong or of the other side is not taken for done. Only a deploy writes a
 // line for a Thing with no place. Each text in the questions is a UUID, a host name of our settings or a word from here.
 const setState = ({ task, state, id }, { where = ['--remote'], kind = 'production', hosted, others, ...side }) => {
   const at = `${side.host}, which is ${kind}`;
   const nothing = 'nothing was changed and no board was stopped';
+  const also = Object.hasOwn(others, id) ? `${id} is in the list of ${OTHER[kind]}, and this command did nothing there` : '';
   if (Object.hasOwn(hosted, id)) throw new Error(`${nothing}, since ${id} is in the list of the repository for ${at}, and a state does nothing for it. End its key as in docs/hosting.md#end-the-key-of-one-thing`);
-  if (Object.hasOwn(others, id)) throw new Error(`${nothing}, since ${id} is in the list of ${OTHER[kind]}, and this command is only for ${at}`);
   const look = `SELECT gateway.host, things.id, things.stopped FROM gateway LEFT JOIN things ON things.id = '${id}'`;
   const from = { hold: 'IS NULL', free: "= 'hold'", end: "IS NOT 'ended'" }[task];
   const { before, line } = change(side, where, `${look}; UPDATE things SET stopped = ${state ? `'${state}'` : 'NULL'} WHERE id = '${id}' AND stopped ${from} AND EXISTS (SELECT 1 FROM gateway WHERE host = '${side.host}'); ${look}`);
-  if (line.id !== id) throw new Error(`${nothing}. There is no such place on this side. The database of ${at}, does not have ${id}. Look at each digit, and at the side`);
-  if (line.stopped !== state) throw new Error(`nothing was changed, since ${id} has ended at ${at}, and that stays so. Only a new key goes on, docs/hosting.md#a-new-key`);
+  if (line.id !== id) throw new Error(`${nothing}. There is no such place on this side. The database of ${at}, does not have ${id}. Look at each digit, and at the side${also && `. ${also}`}`);
+  if (line.stopped !== state) throw new Error(`nothing was changed, since ${id} has ended at ${at}, and that stays so. Only a new key goes on, docs/hosting.md#a-new-key${also && `. ${also}`}`);
   say(before.stopped === state ? `Nothing was changed. ${id} ${WORDS[task][1]} at ${at}` : `${id} ${WORDS[task][0]} at ${at}, from the next file on`);
+  if (also) complain(`warning, ${also}`);
 };
 
 // What setDesk needs of this repository for a change. A fault in the list of the other side does not hold up this one.
@@ -133,9 +135,11 @@ export const setDesk = ({ field, value, ...one }, { used, hosted, others, ...giv
   say(`The desk of ${host} is ${line.is_open ? 'open' : 'closed'}, for ${line.places} Things a day`);
 };
 
-// The public forms that ask for a UUID. The desk of production opens only when there is none, docs/desk.md#owner-setup.
+// The public forms that ask for a UUID, by the id of a field or by its label. A point to agree to may name the UUID. The desk of production opens only
+// when there is none, docs/desk.md#owner-setup.
+const ASKS_UUID = /^\s*(?:(?:-\s+)?id:\s*(["']?)(?:thing|uuid)\1\s*(?:#.*)?|label:.*\buuid\b.*)$/im;
 export const formsWithUuid = (folder = join(ROOT, '.github/ISSUE_TEMPLATE')) => (existsSync(folder) ? readdirSync(folder) : [])
-  .filter((name) => name.startsWith('hosting') && /^\s*id: thing\s*$/m.test(readFileSync(join(folder, name), 'utf8'))).sort();
+  .filter((name) => name.startsWith('hosting') && ASKS_UUID.test(readFileSync(join(folder, name), 'utf8'))).sort();
 
 // The lines of the Things that had a key or an entry, as questions to the database. One that had a key ends, and one that had none gets an ended line
 // only when it has no line. Each text in them is a UUID or a number. They change only what is not right yet.
@@ -175,6 +179,8 @@ if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.me
     if (more.length > 0 || (name !== undefined && !task)) throw new Error(`usage: node database.mjs, or with ${USAGE}`);
     const forms = name === 'open' ? formsWithUuid() : [];
     if (forms.length > 0) throw new Error(`the desk stays as it is, since ${forms.join(' and ')} in .github/ISSUE_TEMPLATE still ask for a UUID in public, see docs/desk.md#owner-setup`);
+    // npm run desk:open looks at it too. This is for a start without npm.
+    if (name === 'open' && isOnMain() !== true) throw new Error('the desk stays as it is, since this checkout is not main as it is on GitHub, or GitHub did not say so. Run git switch main and git pull');
     const database = readDatabase();
     const side = { name: database?.database_name, host: readSettings().HOSTNAME, config: join(here, 'wrangler.toml'), kind: 'production' };
     if (!database) say('wrangler.toml names no database, so hosted.json is the whole list');

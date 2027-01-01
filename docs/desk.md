@@ -137,7 +137,7 @@ Not built yet. This is the contract for `opensensor-space-mobile`. Names such as
 - **A Thing that has a place gets no second key here.** That counts for a line in `hosted.json`, a line in the database that a board used, an entry in the registry and a file in the shared store.
 - **A Thing that was ended or removed stays so.** Each deploy of the gateway [writes it down](hosting.md#what-stays-ended), and the desk gives it no key. A maintainer still can.
 - **When the answer with the key got lost**, the same phone can go to the page again. It gets a new key and the old one ends. This works until the board has sent its first file. After a day without one, another phone can have the place too.
-- **The version of a new key is the time**, so it is above each one that the Thing had in `hosted.json` before. A deploy and CI refuse a version there from a time that is still to come.
+- **The version of a new key is the time**, so it is above each one that it gave before. A Thing that is or ever was in `hosted.json` gets no key here, whatever its version was.
 - **The page does not know for which Thing it is**, and the app hears one refusal for all reasons. The gateway also says the same about a Thing of the database as about one it does not know, until the signature is right. Only a person who said yes on the page, and then asks with the receipt, hears whether there is a key.
 - **The key is in no log, no address, no error text and no count.** Both Workers log fixed words only, the request log of Cloudflare is off, and the page never sees the key.
 - **25 places a day**, in UTC, and 500 people who said yes and did not get their key yet. [The first number](#when-the-day-is-full) is in the database, and the second one in `gateway/src/desk.ts`.
@@ -211,7 +211,7 @@ Do development first, all four steps, and production later. **Nothing opens by a
    For production it is `npm run secret`. *Check.* It says that the secret was uploaded.
 4. **Open or close**, in `gateway/`. It counts from the next request on, with no deploy.
 
-   **Before production opens the first time**, take the field for the UUID out of the two forms `hosting.yml` and `hosting-moving.yml` in `.github/ISSUE_TEMPLATE/`, or take the forms away, in a pull request. An issue is public, and with the desk nobody needs to write a UUID there. Whoever still asks by a form gives the UUID to the maintainer in private. The command looks at both forms and does not open while one asks for it.
+   **Before production opens the first time**, take the field for the UUID out of the two forms `hosting.yml` and `hosting-moving.yml` in `.github/ISSUE_TEMPLATE/`, or take the forms away, in a pull request. An issue is public, and with the desk nobody needs to write a UUID there. Whoever still asks by a form gives the UUID to the maintainer in private. The command looks at both forms and does not open while one has a field with the id `thing` or `uuid`, or with `UUID` in its label. A point to agree to may name the UUID.
 
    The command also wants the checkout to be `main` as it is on GitHub, and [what stays ended](hosting.md#what-stays-ended) to be in the database, with no place in use whose entry speaks against it. So deploy the gateway from the same `main` first. Development does not ask for `main`.
 

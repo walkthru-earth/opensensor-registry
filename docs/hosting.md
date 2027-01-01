@@ -308,10 +308,18 @@ board stops until its owner types the new one, and then sends what waited.
    wait a minute before the next step.
 
 When it cannot wait, stop all hosted uploads first with `source-coop service-account edit walkthru-earth--opensensor-gateway --disable`. The
-boards get 503 and try again later, so nothing is lost. After the deploy turn it on with `--enable`.
+boards get 503 and try again later, so nothing is lost. After the deploy turn it on with `--enable`. **This is also the way when the database is down**, since no deploy goes out then.
+It stops the boards of `hosted.json` and those of the database.
 
 A line that comes back needs a version above each one the Thing had before, so the old key never works again. The script does that by itself. CI and
 `npm run deploy` compare the list with its past and refuse an old version, also after a pull request was taken back.
+
+**A version with a wrong year**, from a time that is still to come, can only come from a change by hand. CI and `npm run deploy` refuse its line, and the Worker at Cloudflare goes on with the version of before. Do one of these in a pull request, merge it, pull `main` and deploy.
+
+- Run the script with `--new-key` and give the owner the new key, as in [A new key](#a-new-key). The new version is one above the wrong one, which is right.
+- Take the line out, when the key has to end or when the deploy has to end another key now. The script can add the Thing again later, with a new key.
+
+Writing the old version back does not help, since it is below the wrong one.
 
 ### A Thing with too much data
 
@@ -393,7 +401,7 @@ A second list of hosted Things is in a small database at Cloudflare, D1, for Thi
 
 - its entry names another store than the shared one,
 - its entry was ever taken out on `main`, also when it came back,
-- its entry cannot be read. A deploy reads an entry with the same code as the check of a pull request.
+- its entry cannot be read, or its address is none. A deploy reads an entry with the same code as the check of a pull request.
 
 Nothing is deployed then, and each board goes on. Do one of these for each Thing that it names, and deploy again.
 
@@ -445,7 +453,8 @@ For a Thing of the database, with or without an entry. Run it in `gateway/`, aft
 - **A warning about the checkout** means that `hosted.json` here can be older than the one on `main`. The command still did what it says. Pull `main` and run it again, since a Thing with a line in the file there goes on.
 - **Hold when you are not sure.** Nothing is lost, and it takes up to an hour until a board that waited goes on.
 - **An end cannot be taken back.** Only [a new key](#a-new-key) goes on.
-- **A state does nothing for a Thing in `hosted.json`**, and the commands refuse one. [End its key](#end-the-key-of-one-thing), which needs a deploy. When its line is out of the file and the Worker is not deployed yet, its key still works, whatever a command says. To make it wait there is only the stop of all hosted uploads, in the same section.
+- **A Thing that is also in the list of the other side** obeys as any other, and a warning says that nothing was done over there. So look at the side when a board goes on.
+- **A state does nothing for a Thing in `hosted.json`**, and the commands of that side refuse one. [End its key](#end-the-key-of-one-thing), which needs a deploy. When its line is out of the file and the Worker is not deployed yet, its key still works, whatever a command says. To make it wait there is only the stop of all hosted uploads, in the same section.
 
 ### How a new Thing becomes full
 
