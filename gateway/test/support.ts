@@ -36,11 +36,13 @@ export const COLLECTION = `thing=${THING}/collection.json`;
 export const CREATE = `_probe/thing=${THING}/create/0123456789abcdef0123456789abcdef-1.json`;
 export const OVERWRITE = CREATE.replace('/create/', '/overwrite/');
 
-export const parquet = (mobility = 'fixed') => {
-  const footer = Buffer.from(`\x15\x04opensensor{"thing":{"id":"${THING}","mobility":"${mobility}"}}`, 'latin1');
+// A text in the footer of a Parquet file, its length first.
+export const textOf = (text: string) => Buffer.concat([Buffer.from([0x18, ...(Buffer.byteLength(text) > 127 ? [(Buffer.byteLength(text) % 128) + 128, Buffer.byteLength(text) >> 7] : [Buffer.byteLength(text)])]), Buffer.from(text)]);
+export const parquet = (mobility = 'fixed', json = `{"thing":{"id":"${THING}","mobility":"${mobility}"}}`, rows = 'rows') => {
+  const footer = Buffer.concat([Buffer.from([0x15, 0x04]), textOf('opensensor'), textOf(json), Buffer.from([0])]);
   const length = Buffer.alloc(4);
   length.writeUInt32LE(footer.length);
-  return Buffer.concat([Buffer.from('PAR1rows'), footer, length, Buffer.from('PAR1')]);
+  return Buffer.concat([Buffer.from(`PAR1${rows}`), footer, length, Buffer.from('PAR1')]);
 };
 export const item = (more = {}) => ({ type: 'Feature', collection: THING, properties: { 'opensensor:mobility': 'fixed' }, ...more });
 export const collection = (platform: string, more = {}) => ({
@@ -67,7 +69,7 @@ export type Change = {
 const without = (headers: Record<string, string | undefined>) => Object.fromEntries(Object.entries(headers).filter((h): h is [string, string] => h[1] !== undefined));
 
 export const boardPut = async (name: string, change: Change = {}) => {
-  const body = Buffer.from(change.body ?? 'x');
+  const body = Buffer.from(change.body ?? (name.endsWith('.parquet') ? parquet() : 'x'));
   const payload = hash(body);
   const date = change.date ?? amzDate(NOW);
   const path = change.path ?? `${FOLDER}${name.replaceAll('=', '%3D')}`;
@@ -145,7 +147,7 @@ export const startSource = async () => {
   // What the Worker hands to fetch, since Node.js adds a cache-control of its own to a request with If-None-Match.
   const handed: Request[] = [];
   const fetcher: typeof fetch = (url, init) => { handed.push(new Request(url as string, init)); return fetch(url, init); };
-  const outside: Outside = { fetcher, clock: () => clock.now, memory: {}, hosted: { [THING]: VERSION } };
+  const outside: Outside = { fetcher, clock: () => clock.now, memory: {}, hosted: { [THING]: VERSION }, moving: {} };
   const send = async (name: string, change?: Change) => handle(await boardPut(name, change), env, outside);
   const uploads = () => got.filter(({ path }) => path !== '/.sts');
   const close = () => new Promise<void>((done) => { server.close(() => done()); server.closeAllConnections(); });

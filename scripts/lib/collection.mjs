@@ -11,6 +11,7 @@ import { join } from 'node:path';
 import { Worker } from 'node:worker_threads';
 import { withCell } from './facts.mjs';
 import { OutOfTime, Unreachable, fetchDocument } from './fetch.mjs';
+import { listsOf, movingError } from './hosting.mjs';
 import { addressError, storeError } from './places.mjs';
 import { checkStore, notChecked, placeOf } from './store.mjs';
 
@@ -127,6 +128,8 @@ const readThing = async ({ name, id, entry, errors }, spec, options) => {
   if (wrong) return { ...result, errors: [wrong] };
   const foreign = storeError(collection, options?.side);
   if (foreign) return misplaced(foreign);
+  const unasked = movingError(id, collection, options?.lists ?? listsOf(options?.side));
+  if (unasked) return { ...result, errors: [unasked] };
   // Only code that calls checkThing can give another check. The tests give one that runs checkCollection once for each
   // document. Neither an entry, a document nor the environment reaches it.
   const { errors: found, facts, factsError, notes } = await (options?.checkCollection ?? checkCollection)(id, entry.collection, collection, spec, limits);
@@ -170,13 +173,15 @@ const PARALLEL = 8;
 // that is another one in each run. It sets the order of those that were last read at the same time.
 export const checkThings = async (entries, spec, { budgetMs = BUDGET_MS, shuffle, lastRead = () => 0, ...options } = {}) => {
   const deadline = Date.now() + budgetMs;
+  // Read here, so that a fault in our own lists stops the run and marks no Thing.
+  const lists = options.lists ?? listsOf(options.side);
   const results = [];
   const rank = ({ name }) => (shuffle ? createHash('sha256').update(`${shuffle} ${name}`).digest('hex') : '');
   const order = [...entries.entries()].map(([at, entry]) => ({ at, entry, read: lastRead(entry), rank: rank(entry) }));
   order.sort((a, b) => a.read - b.read || (a.rank < b.rank ? -1 : Number(a.rank > b.rank)));
   const queue = order.values();
   await Promise.all(Array.from({ length: PARALLEL }, async () => {
-    for (const { at, entry } of queue) results[at] = await checkThing(entry, spec, { ...options, deadline });
+    for (const { at, entry } of queue) results[at] = await checkThing(entry, spec, { ...options, lists, deadline });
   }));
   return results;
 };

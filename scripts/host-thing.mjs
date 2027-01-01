@@ -3,7 +3,8 @@
 // own computer.
 //   node scripts/host-thing.mjs <thing-uuid> --master <file> [--key-file <file>] [--new-key] [--known]
 //   node scripts/host-thing.mjs --check --master <file>     prints SETTINGS_CHECK for wrangler.toml, once in the setup
-// With --dev each of them is about the gateway of development, its list gateway/hosted-dev.json and places.json, docs/environments.md.
+//   node scripts/host-thing.mjs <thing-uuid> --moving       writes down that its owner may publish where it goes
+// With --dev each of them is about the gateway of development, its lists with -dev in the name and places.json, docs/environments.md.
 // It adds the Thing to gateway/hosted.json and writes the upload key of its board into a new file that only you can read. The key
 // works once that change is on main and the Worker is deployed. Neither the key nor the master secret is ever shown.
 import { existsSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
@@ -12,11 +13,11 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { checkOf, secretOf } from '../gateway/src/keys.ts';
-import { HOSTED_DEV_FILE, HOSTED_FILE, UUID, boardSettings, checkKeyFile, checkMaster, folderOf, nextVersion, readDevSettings, readHosted, readMaster, readSettings, writeHosted } from './lib/hosting.mjs';
+import { HOSTED_DEV_FILE, HOSTED_FILE, LEAD_MS, MOVING_DEV_FILE, MOVING_FILE, UUID, boardSettings, checkKeyFile, checkMaster, folderOf, nextQuarter, nextVersion, readDevSettings, readHosted, readMaster, readMoving, readSettings, writeHosted } from './lib/hosting.mjs';
 import { ROOT } from './lib/spec.mjs';
 import { complain, say } from './lib/text.mjs';
 
-const usage = 'usage: node scripts/host-thing.mjs <thing-uuid> --master <file> [--key-file <file>] [--new-key] [--known] [--dev], or node scripts/host-thing.mjs --check --master <file> [--dev]';
+const usage = 'usage: node scripts/host-thing.mjs <thing-uuid> --master <file> [--key-file <file>] [--new-key] [--known] [--dev], node scripts/host-thing.mjs <thing-uuid> --moving [--dev], or node scripts/host-thing.mjs --check --master <file> [--dev]';
 
 // Whoever gets the key can replace the Collection of that Thing. So a UUID that is in use already is never given out by accident.
 const inUse = async (id, settings, { things, fetcher }) => {
@@ -65,6 +66,18 @@ export const hostThing = async (id, { master, keyFile, newKey = false, known = f
   return { version, settings };
 };
 
+// The yes of an owner whose Thing moves. It counts from the first quarter of an hour that is a day away, never for older files, and it needs
+// no key.
+export const allowMoving = (id, { dev = false } = {}, { hosted = dev ? HOSTED_DEV_FILE : HOSTED_FILE, file = dev ? MOVING_DEV_FILE : MOVING_FILE, now = Date.now() } = {}) => {
+  if (!UUID.test(id ?? '')) throw new Error('give the UUID of the Thing in lower case');
+  if (!Object.hasOwn(readHosted(hosted), id)) throw new Error(`this Thing is not in the list of ${dev ? 'development' : 'production'}. Give it a key first`);
+  const moving = readMoving(file, now);
+  if (Object.hasOwn(moving, id)) throw new Error(`this Thing has a yes already, since ${moving[id]}`);
+  const since = nextQuarter(now + LEAD_MS);
+  writeHosted({ ...moving, [id]: since }, file);
+  return since;
+};
+
 // The line for the settings of one gateway. The two never have the same master secret, or a key of one would open the other.
 export const checkLine = async (master, dev, [own, other] = dev ? [readDevSettings(), readSettings()] : [readSettings(), readDevSettings()]) => {
   if (other.SETTINGS_CHECK && await checkOf(master, other) === other.SETTINGS_CHECK) throw new Error('this is the master secret of the other gateway. Make one for this gateway alone');
@@ -77,10 +90,18 @@ if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.me
   try {
     const { values, positionals } = parseArgs({
       allowPositionals: true,
-      options: { master: { type: 'string' }, 'key-file': { type: 'string' }, 'new-key': { type: 'boolean' }, check: { type: 'boolean' }, known: { type: 'boolean' }, dev: { type: 'boolean', default: false } },
+      options: { master: { type: 'string' }, 'key-file': { type: 'string' }, 'new-key': { type: 'boolean' }, check: { type: 'boolean' }, known: { type: 'boolean' }, moving: { type: 'boolean' }, dev: { type: 'boolean', default: false } },
     });
     const [id] = positionals;
-    if (positionals.length !== (values.check ? 0 : 1) || !values.master) throw new Error(usage);
+    const { moving, dev, ...others } = values;
+    if (positionals.length !== (values.check ? 0 : 1) || (moving ? Object.keys(others).length > 0 : !values.master)) throw new Error(usage);
+    if (moving) {
+      say(`This Thing may publish files from ${allowMoving(id, { dev })} on, also when it moves.`);
+      say(dev ? 'Next commit gateway/moving-dev.json and run npm run deploy:dev in gateway/.' : 'Next open a pull request with gateway/moving.json, merge it and deploy the Worker.');
+      say('That change must be on main before that time. After it the yes is refused. Then take the line out and run this again.');
+      say('Tell the owner to set the sensor to Moving when the deploy is done and that time is 15 minutes past, not before. A moving file that comes too early is refused for good.');
+      process.exit();
+    }
     if (values.check) {
       say(await checkLine(readMaster(resolve(values.master)), values.dev));
       process.exit();

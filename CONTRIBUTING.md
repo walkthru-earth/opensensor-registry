@@ -28,7 +28,8 @@ another host, and the first entry holds that UUID. Before you merge a new entry
    asked, so close it when the host leaves a doubt.
 6. An address below `https://data.source.coop/walkthru-earth/opensensor-space/dev/` is in the shared place at Source Cooperative. Its UUID must be in
    `gateway/hosted.json`, or be a Thing of Walkthru.Earth. Compare the author with the issue that asked for
-   [the place](docs/hosting.md).
+   [the place](docs/hosting.md). When the Thing moves, that issue can be missing, since its owner may ask by mail. Its line
+   in `gateway/moving.json` is the yes then, and nothing in the pull request may tie a name to it that its author did not give.
 
 ### Remove a Thing
 

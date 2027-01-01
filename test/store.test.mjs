@@ -678,7 +678,7 @@ test('the self test passes with the pinned validator and stops a run when it doe
 // the real one.
 const repository = (code, before = '') => {
   const at = folder();
-  for (const path of ['scripts', 'schema', 'brand', 'intake/public/lang', 'places.json', 'spec.json', 'package.json']) cpSync(join(ROOT, path), join(at, path), { recursive: true });
+  for (const path of ['scripts', 'schema', 'brand', 'intake/public/lang', 'gateway/src', 'gateway/hosted.json', 'gateway/moving.json', 'places.json', 'spec.json', 'package.json']) cpSync(join(ROOT, path), join(at, path), { recursive: true });
   symlinkSync(join(ROOT, 'node_modules'), join(at, 'node_modules'));
   mkdirSync(join(at, '.cache/opensensor-validator'), { recursive: true });
   symlinkSync(join(ROOT, '.cache/stac-opensensor'), join(at, '.cache/stac-opensensor'));

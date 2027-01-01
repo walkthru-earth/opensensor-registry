@@ -110,7 +110,8 @@ A pull request is checked only for the entries it changes.
 6. Its `id` is the file name.
 7. The address ends in `thing=<uuid>/collection.json`, and its `self`, `child` and
    `item` links stay in that folder. In our own account at source.coop it must be a place of
-   production, since [a test has no entry](docs/environments.md#what-marks-a-test).
+   production, since [a test has no entry](docs/environments.md#what-marks-a-test). A hosted Thing
+   that moves needs [the yes of its owner](docs/hosting.md#a-sensor-that-moves).
 8. The author may make the change, as above. If not, the Collection is not read. A pull request that
    changes a file outside `things/` fails unless its author is a maintainer.
 9. Its store follows the profile, see [below](#the-check-of-the-store). This runs only when
