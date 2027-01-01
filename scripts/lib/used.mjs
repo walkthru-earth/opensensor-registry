@@ -10,6 +10,8 @@ import { ROOT } from './spec.mjs';
 export const doubtOf = (id, text, side = 'production') => {
   const { entry, errors } = parseEntry(text);
   if (errors.length > 0) return `things/${id}.yaml cannot be read, ${errors[0]}`;
+  // The pattern of an entry takes some addresses that are none, such as one with a number above 255.
+  if (!URL.canParse(entry.collection)) return `things/${id}.yaml has an address that is none`;
   return isPlaceOf(id, entry.collection, side) ? undefined : `its entry names another store than the one of ${side}`;
 };
 

@@ -88,13 +88,16 @@ test('the step of a deploy makes the tables of production, and the Worker finds 
   assert.equal(await stateOf(HERE), null);
   for (const task of ['hold', 'free', 'end']) {
     assert.throws(() => turn(task, HERE, HOST, { ...mine, hosted: { [HERE]: 5 } }), /a state does nothing for it/);
-    assert.throws(() => turn(task, HERE, HOST, { ...mine, others: { [HERE]: 5 } }), /is in the list of development/);
     assert.throws(() => turn(task, HERE, 'upload-dev.example.org', mine), /belongs to .* Nothing was changed/);
     assert.throws(() => turn(task, NONE, HOST, mine), /no board was stopped\. There is no such place on this side/);
   }
   assert.deepEqual([await stateOf(HERE), (await lines()).some(({ id }: { id: string }) => id === NONE)], [null, false]);
-  turn('end', HERE, HOST, mine);
-  turn('end', HERE, HOST, mine);
+  // A place that is there obeys, also when the list of the other side has the Thing.
+  const tested = { ...mine, others: { [HERE]: 5 } };
+  for (const [task, state] of [['hold', 'hold'], ['free', null], ['end', 'ended'], ['end', 'ended']] as const) {
+    turn(task, HERE, HOST, tested);
+    assert.equal(await stateOf(HERE), state, task);
+  }
   prepare(HOST, doubted);
   assert.equal(await stateOf(HERE), 'ended');
   for (const task of ['hold', 'free']) assert.throws(() => turn(task, HERE, HOST, mine), /has ended at .*, and that stays so/);

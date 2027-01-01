@@ -13,7 +13,7 @@ const countOf = (side) => {
   const ended = endedVersions(ROOT, `gateway/${hosted}`);
   if (ended.length > 0) throw new Error(`${hosted} has a version that was used before, for ${ended.join(', ')}. Run host-thing.mjs with --new-key, or take the line out`);
   const future = futureVersions(ROOT, `gateway/${hosted}`);
-  if (future.length > 0) throw new Error(`${hosted} has or had a version from a time that is still to come, for ${future.join(', ')}. Wait until that time has passed`);
+  if (future.length > 0) throw new Error(`${hosted} has a version from a time that is still to come, for ${future.join(', ')}. Run host-thing.mjs with --new-key and give the owner the new key, or take the line out, which ends the key. Merge that, pull main and deploy again`);
   const strangers = strangersOf(lists);
   if (strangers.length > 0) throw new Error(`${moving} has ${strangers.join(', ')}, which ${hosted} does not have. Take the line out`);
   const old = endedVersions(ROOT, `gateway/${moving}`);
