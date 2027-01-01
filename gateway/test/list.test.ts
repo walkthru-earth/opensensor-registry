@@ -199,7 +199,7 @@ test('only three files ask the database, and a file of a board changes nothing b
   assert.deepEqual([...code['desk.ts'].matchAll(/\b(?:INSERT INTO|DELETE FROM|UPDATE) (?!SET)(\w+)/g)].map(([text]) => text), ['DELETE FROM passes', 'INSERT INTO passes', 'UPDATE things', 'INSERT INTO things']);
   assert.doesNotMatch(code['list.ts'], /\b(?:INSERT|DELETE|REPLACE|DROP|ALTER)\b|\.(?:exec|batch|run)\(/);
   const changes = [...code['list.ts'].matchAll(/UPDATE things SET ([^]*?)\bWHERE id = \?1/g)].map(([, set]) => [...set.matchAll(/(\w+) = /g)].map(([, field]) => field));
-  assert.deepEqual([changes, code['list.ts'].match(/\bUPDATE\b/g)?.length], [[['files', 'bytes', 'pair'], ['day_bytes', 'day'], ['tried'], ['moved', 'moved_files', 'moved_day']], 4]);
+  assert.deepEqual([changes, code['list.ts'].match(/\bUPDATE\b/g)?.length], [[['files', 'bytes', 'pair', 'new_changes', 'new_day'], ['day_bytes', 'day'], ['tried'], ['moved', 'moved_files', 'moved_day']], 4]);
   // A value is never put into the text of a question.
   // The two parts of desk.ts that stand in both of its questions are fixed texts too.
   for (const name of ['list.ts', 'desk.ts']) assert.doesNotMatch(code[name].replaceAll(/\$\{(?:MAY|NOTICE)\}/g, ''), /(?:SELECT|WHERE|JOIN)[^'`]*\$\{/, name);

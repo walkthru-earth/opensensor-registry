@@ -19,6 +19,10 @@ const MIB = 1024 * 1024;
 // How many data files of trips one Thing may send in a day. Each one is a change in the database, which has room for so many a day for all Things together.
 // A board makes 96 in a day, so this is enough for ten days that waited.
 export const TRIPS = 1000;
+// How many files of a new Thing count in a day, since each of these is a change in the database too. A board makes 192 a day with their File Items. The last
+// pair has some more, so that a File Item still follows its data file, also after an answer that was lost.
+export const NEW_DAY = 1000;
+export const NEW_PAIR = 16;
 // A smaller file counts as one of this size, so that many tiny ones are not free.
 export const LEAST = 4096;
 
@@ -29,9 +33,10 @@ const LOOK_UP = `SELECT gateway.host, gateway.is_paused, things.version, things.
 // The limit never ends between a data file and its File Item, or the check would find a fault each day and the Thing would never be full. So the two
 // files of the last name that counted always go in, also again after an answer that was lost. Each is written once, so that is one file more at most.
 // As many bytes again are the end of it, so that nobody can send the same file for ever. What replaces a file, such as the Collection, adds none and
-// goes in after that one file more too.
-const COUNT_NEW = `UPDATE things SET files = files + ?3, bytes = bytes + ?4, pair = coalesce(?7, pair)
+// goes in after that one file more too. The changes of a day have a limit as well, and above it nothing is written.
+const COUNT_NEW = `UPDATE things SET files = files + ?3, bytes = bytes + ?4, pair = coalesce(?7, pair), new_changes = CASE new_day WHEN ?8 THEN new_changes ELSE 0 END + 1, new_day = ?8
   WHERE id = ?1 AND version = ?2 AND valid = 0 AND stopped IS NULL
+  AND (new_day < ?8 OR (new_day = ?8 AND new_changes < ?9 + CASE pair WHEN ?7 THEN ?10 ELSE 0 END))
   AND (((?3 = 0 OR files + ?3 <= ?5) AND bytes + ?4 <= ?6) OR (pair = ?7 AND bytes + ?4 <= 2 * ?6)) RETURNING files`;
 const COUNT_DAY = 'UPDATE things SET day_bytes = CASE day WHEN ?2 THEN day_bytes ELSE 0 END + ?3, day = ?2 WHERE id = ?1 RETURNING day';
 // Once for each key, so that the desk does not give the place to another phone while the first files wait.
@@ -91,8 +96,8 @@ const numberOf = (text: string | undefined) => {
 export const mayStore = async (database: Database, { version, state, day, dayBytes }: Place, thing: string, { bytes, isNew, pair }: { bytes: number; isNew: boolean; pair: string | null }, allowance: Allowance, now: number, random: () => number) => {
   const [files, all, most] = [numberOf(allowance.NEW_FILES), numberOf(allowance.NEW_MIB) * MIB, numberOf(allowance.DAY_MIB) * MIB];
   const size = Math.max(bytes, LEAST);
-  if (state === 'new') return await ask(database, COUNT_NEW, thing, version, isNew ? 1 : 0, size, files, all, pair) !== null;
   const today = dayOf(now);
+  if (state === 'new') return await ask(database, COUNT_NEW, thing, version, isNew ? 1 : 0, size, files, all, pair, today, NEW_DAY, NEW_PAIR) !== null;
   if (day === today && dayBytes >= most) return false;
   // A count that fails is no reason to refuse a file of a Thing that was valid before.
   if (random() * COUNTED < 1) await ask(database, COUNT_DAY, thing, today, size * COUNTED).catch(() => console.error('a count failed'));
