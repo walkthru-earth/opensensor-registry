@@ -189,6 +189,34 @@ const levelOf = ({ rule, severity, writer }, pairs) => {
   return writer !== 'board' && ['error', 'unreachable'].includes(level) ? 'warning' : level;
 };
 
+// A board sends a data file, then its File Item and then the Collection. So a check that meets an upload finds the first without the second, or a
+// Collection that is behind. Both are right some seconds later. onItsWay names that file when nothing else is wrong, and checkThings looks again.
+const onItsWayOf = (levels) => {
+  const broken = levels.filter(({ level }) => level === 'error');
+  const [only] = broken;
+  if (broken.length === 1 && only.rule === 'OST-PAR-002' && only.count === 1) return only.path;
+  return broken.length === 0 && levels.some(({ rule, path }) => rule === 'OST-CRL-008' && path === 'collection.json') ? 'collection.json' : null;
+};
+// The time in which a board tries again by itself, from the end of the window of a file. The validator gives a Collection the same time.
+const YOUNG_MS = 30 * 60_000;
+const WINDOW_MS = 15 * 60_000;
+const isYoung = (path, now) => {
+  const [, ...parts] = /^year=(\d{4})\/month=(\d{2})\/day=(\d{2})\/data_(\d{2})(\d{2})/.exec(path) ?? [];
+  const [year, month, day, hour, minute] = parts.map(Number);
+  return parts.length > 0 && Date.UTC(year, month - 1, day, hour, minute) + WINDOW_MS + YOUNG_MS > now;
+};
+// A data file with no File Item marks its Thing only when the look before, in seen, found the same one and the board had its time. A board that
+// catches up sends one pair after the other, so another file in the second look is none that was left alone. Until then it is a warning. It sets no
+// mark, ends none and is no good check.
+export const unlessOnItsWay = (verdict, { seen, now = Date.now() } = {}) => {
+  const { onItsWay: path, status, errors, warnings, folder } = verdict;
+  if (!path || status !== 'invalid' || (path === seen && !isYoung(path, now))) return verdict;
+  return {
+    ...verdict, status: 'valid', errors: [], warnings: ['the board was sending its newest file', ...errors, ...warnings].slice(0, MAX_LINES),
+    complete: false, settled: false, ...(folder ? { folder: { ...folder, result: 'open' } } : {}),
+  };
+};
+
 // complete says that the newest files were found and read, whatever is wrong with them. The others are for the mark of a
 // Thing, see carry in history.mjs.
 //   read      a File Item was read together with its Parquet file
@@ -209,7 +237,7 @@ export const verdictOf = ({ rules, pairs, complete, settled, cell, cellEnd, noFi
     errors: [...broken, ...unread].slice(0, MAX_LINES),
     // First, so that a cut never takes it away.
     warnings: [...(complete ? [] : ['the store was not checked in full']), ...lines('warning')].slice(0, MAX_LINES),
-    complete, read: pairs > 0, settled: settled === true, missed: false, reported: true, cell: cell ?? null, cellEnd: cellEnd ?? null, noFile: noFile === true, ...(folder ? { folder } : {}),
+    complete, read: pairs > 0, settled: settled === true, missed: false, reported: true, cell: cell ?? null, cellEnd: cellEnd ?? null, noFile: noFile === true, onItsWay: onItsWayOf(levels), ...(folder ? { folder } : {}),
   };
 };
 

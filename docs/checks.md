@@ -68,6 +68,24 @@ read, the Thing shows as `unreachable` only at the third daily run after that be
 find older files that can be read, and until then only a warning and an old `store_checked` show it.
 The table in `scripts/lib/store.mjs` sets this.
 
+### A check that meets an upload
+
+A board sends a data file, then its File Item and then the Collection. So a check can find the first without the second, which is
+`OST-PAR-002`, or a Collection that is behind its files, which is `OST-CRL-008`. Both are right some seconds later.
+
+- When one data file without its File Item is the only error of a Thing, or when only its Collection is behind, the run looks at the Thing again.
+  That is 45 seconds after the first look at all Things ended. They wait together, so many of them cost one wait, and only they are read again.
+- **The second answer counts.** A data file that is alone in both looks is an error and marks the Thing as `invalid`. A file whose window ended less
+  than 30 minutes before is the exception, since a board can still be trying to send the rest. The validator gives a Collection the same time.
+- Another file in the second look is no error, since a board that catches up sends one pair after the other.
+- What is not decided is a warning and says that the board was sending its newest file. It sets no mark and ends no mark of a fault, and the store
+  counts as not checked in full. This is also so when the 10 minutes leave no time for a second look, or when it did not come to its end.
+- Two files that are alone, or another error beside it, are no upload. They count at once.
+- The daily check of [the shared store](hosting.md#the-daily-report) does the same, and reports nothing for a Thing while it is not decided.
+
+The daily run starts at 02:50 UTC, some minutes after the boards sent their files, and mostly ends before they send the next. GitHub can start
+it later.
+
 ### Limits and what a check costs
 
 - One Thing usually costs 410 to 425 requests, however old it is. Each of the 200 files costs two,

@@ -14,25 +14,22 @@ import { entryNames, readEntry } from './lib/entry.mjs';
 import { LIMITS, nextOf, resultOf, thingsOf, turnsAfter, turnsOf, waitingOf } from './lib/hosted.mjs';
 import { HOSTED_DEV_FILE, HOSTED_FILE, readDevSettings, readHosted, readSettings } from './lib/hosting.mjs';
 import { ROOT, loadSpec } from './lib/spec.mjs';
-import { checkStore, selfTest } from './lib/store.mjs';
+import { checkStore, selfTest, unlessOnItsWay } from './lib/store.mjs';
 import { complain, printable, say } from './lib/text.mjs';
 
 const MAX_LAST = 8 * 1024 * 1024;
 
-// Checks the Collection as the build does, and its folder. Without a Collection that can be read it looks at the folder alone. A fault is looked at a
-// second time, since a check between a data file and its File Item misses the one that is on its way. That costs as much again, so after a slow first
-// look there is none.
-export const checkFolder = async (entry, spec, { look, againMs = LIMITS.againMs, ...options }) => {
+// Checks the Collection as the build does, and its folder. Without a Collection that can be read it looks at the folder alone. checkThings
+// looks again at one that was just sending.
+export const checkFolder = async (entry, spec, { look, ...options }) => {
   let how;
-  const twice = async (...args) => {
-    const start = performance.now();
-    how = await look(...args);
-    if (resultOf({ status: how.status, store: how }) === 'faults' && performance.now() - start <= againMs) how = await look(...args);
+  const once = async (...args) => {
+    how = unlessOnItsWay(await look(...args), options);
     return how;
   };
-  const checked = await checkThing(entry, spec, { ...options, store: twice });
+  const checked = await checkThing(entry, spec, { ...options, store: once });
   if (how !== undefined || checked.status !== 'unreachable') return checked;
-  await twice(entry.entry.collection, spec, { deadline: options.deadline });
+  await once(entry.entry.collection, spec, { deadline: options.deadline });
   return how.folder?.isMissing ? { ...checked, status: how.status, errors: how.errors, store: how } : checked;
 };
 
@@ -47,7 +44,7 @@ export const checkHosted = async ({ store, bucket, folders, hosted, entries, tur
     entriesIn(made, store, chosen.map((id) => `thing=${id}`));
     const place = new Map(chosen.map((id, n) => [id, n]));
     const checked = await checkThings(entryNames(made).map((name) => readEntry(made, name)), spec, {
-      budgetMs: limits.budgetMs, lastRead: ({ id }) => place.get(id), side, check: checkFolder, againMs: limits.againMs,
+      budgetMs: limits.budgetMs, lastRead: ({ id }) => place.get(id), side, check: checkFolder,
       look: (url, pins, given) => checkStore(url, pins, { ...given, bucket, mode: 'deep', limits: { totalMs: limits.thingMs, graceMs: limits.graceMs } }), ...options,
     });
     const results = checked.map((one) => ({ id: one.id, status: one.status, errors: one.errors, result: resultOf(one), late: one.status === 'unread' || one.store?.missed === true, isWaiting: one.store?.folder?.isMissing === true, files: one.store?.folder?.files }));

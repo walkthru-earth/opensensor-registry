@@ -158,7 +158,7 @@ all its 885 File Items named the same two cells. **Not tested.** An upload to so
 
 ## Turn the daily store step on
 
-`.github/workflows/daily.yml` runs once a day at 02:41 UTC, and once when a change
+`.github/workflows/daily.yml` runs once a day at 02:50 UTC, and once when a change
 in `things/` is merged. Its jobs for the page and the store are in `publish.yml`, which only it starts. GitHub can delay or drop a
 scheduled run [4]. The workflow leaves the store alone until these steps are done once, and
 the rest runs without them. No key is stored.
