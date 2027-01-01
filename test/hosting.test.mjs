@@ -62,25 +62,31 @@ test('a new key has a higher version, and no version ever comes back', async () 
 
 test('a new key for a place in the database changes its version alone, and never makes a line in the file', async () => {
   const LINE = { id: A, version: 20261228120000, stopped: null, waits: 1766923200, moves: null };
-  const go = async ({ line = LINE, give, used = {}, options = {} } = {}) => {
+  const go = async ({ line = LINE, give, used = {}, options = {}, isMain = true } = {}) => {
     const { options: mine } = place();
     const asked = [];
     const answer = { look: () => line, give: give ?? ((id, old, version) => { asked.push([id, old, version]); return { ...line, version }; }) };
-    const given = await rekeyPlace(A, { ...mine, ...options }, { settings: SETTINGS, place: answer, used: { ended: [], doubts: {}, ...used }, now: NOW }).catch((e) => e.message);
+    const given = await rekeyPlace(A, { ...mine, ...options }, { settings: SETTINGS, place: answer, used: { ended: [], doubts: {}, ...used }, now: NOW, isMain: () => isMain }).catch((e) => e.message);
     return { given, asked, key: existsSync(mine.keyFile) ? readFileSync(mine.keyFile, 'utf8') : undefined };
   };
   const good = await go();
   assert.deepEqual(good.asked, [[A, 20261228120000, 20261228120001]]);
   assert.deepEqual([good.given.waits, good.key], [LINE.waits, `${await secretOf(MASTER, A, 20261228120001)}\n`]);
   // One that had a line in the file stays ended, but for one with a wait, whose key never worked by the file.
-  assert.match((await go({ line: { ...LINE, waits: null }, used: { ended: [[A, 5]] } })).given, /stays ended, since it had a line .* Leave --new-key out/);
+  assert.match((await go({ line: { ...LINE, waits: null }, used: { ended: [[A, 5]] } })).given, /stays ended, since it had a line .* reset the board, which gives it a new UUID, .* leave --new-key out/);
   assert.equal((await go({ used: { ended: [[A, 5]] } })).given.version, 20261228120001);
   // A deploy would stop at it. Only the one with no wait may have a line in the file.
   const doubts = { [A]: 'its entry was taken out' };
-  assert.match((await go({ line: { ...LINE, waits: null }, used: { doubts } })).given, /since its entry was taken out\. Leave --new-key out/);
+  assert.match((await go({ line: { ...LINE, waits: null }, used: { doubts } })).given, /since its entry was taken out\. When its files ever had to wait, .* leave --new-key out/);
   assert.match((await go({ used: { doubts } })).given, /gets no new key, since its entry was taken out, .* Reset the board/);
   const { options } = place();
-  await assert.rejects(rekeyPlace(A, options, { settings: SETTINGS, place: { look: () => undefined, give: () => assert.fail() }, used: { ended: [], doubts: {} } }), /is not hosted in production, so it has no old key/);
+  await assert.rejects(rekeyPlace(A, options, { settings: SETTINGS, place: { look: () => undefined, give: () => assert.fail() }, used: { ended: [], doubts: {} }, isMain: () => true }), /is not hosted in production, so it has no old key\. When its files ever had to wait, .* must get no line .* reset the board/);
+  // With an old list here the key of a line on main would go on. Nothing is asked or changed.
+  for (const isMain of [false, null]) {
+    const old = await go({ isMain, line: { get version() { return assert.fail(); } } });
+    assert.deepEqual([old.asked, old.key], [[], undefined]);
+    assert.match(old.given, /^nothing was changed, and the old key goes on\. This checkout is not main/);
+  }
   // No key file stays when the change was not made or nobody knows.
   for (const give of [() => LINE, () => undefined, () => { throw new Error('not known'); }]) {
     const { given, key } = await go({ give });
@@ -111,8 +117,9 @@ if (version && Number(old) === line.version) writeFileSync(${JSON.stringify(stat
 console.log(JSON.stringify([{ results: [before] }, { results: [line] }]));
 `, { mode: 0o755 });
   const git = (...args) => assert.equal(spawnSync('git', ['-C', copy, '-c', 'user.name=t', '-c', 'user.email=t@example.org', '-c', 'commit.gpgsign=false', ...args]).status, 0);
-  git('init', '-q');
-  git('add', 'gateway/hosted.json');
+  git('init', '-q', '-b', 'main');
+  git('remote', 'add', 'origin', copy);
+  git('add', 'gateway/hosted.json', 'gateway/hosted-dev.json');
   git('commit', '-qm', 'x');
   const { options } = place();
   const run = (id, line) => {
@@ -132,6 +139,18 @@ console.log(JSON.stringify([{ results: [before] }, { results: [line] }]));
   rmSync(options.keyFile);
   assert.match(run(A, { waits: null, moves: null, stopped: 'hold' }).stdout, /It has no yes for moving\. It is still on hold\./);
   rmSync(options.keyFile);
+  assert.match(run(A, { is_paused: 1, moves: null }).stdout, /this one works after desk:resume, since all Things of the database wait now\. [^]* its yes for moving has ended\. Who wants it again needs a new one\./);
+  rmSync(options.keyFile);
+  // A list that is not the one of main. No key is made, and the line stays.
+  git('commit', '-q', '--allow-empty', '-m', 'y');
+  git('branch', 'ahead');
+  git('reset', '-q', '--hard', 'HEAD~1');
+  git('checkout', '-q', '-b', 'mine');
+  git('branch', '-f', 'main', 'ahead');
+  const behind = run(A, {});
+  assert.deepEqual([behind.status, behind.line.version, existsSync(options.keyFile)], [1, 5, false]);
+  assert.match(behind.stderr, /the old key goes on\. This checkout is not main as it is on GitHub/);
+  git('merge', '-q', '--ff-only', 'main');
   // One in the list never asks, and its line there changes.
   const listed = run(B, { fails: true });
   assert.equal(listed.status, 0, listed.stderr);

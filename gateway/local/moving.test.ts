@@ -20,9 +20,13 @@ test('no new key and no deploy takes a wait away, and a yes comes back with its 
   const { look, give } = place();
   assert.deepEqual([look(OTHER)?.waits, look('11111111-2222-4333-8444-888888888888')], [waits, undefined]);
   assert.equal(give(OTHER, VERSION, VERSION + 5)?.version, VERSION + 5);
-  const given = { version: VERSION + 5, stopped: null, valid: 1, tried: 1, waits, moves };
+  // It had ended, so its yes ends too, or the trips from the time between would go in. The wait stays.
+  const given = { version: VERSION + 6, stopped: null, valid: 1, tried: 1, waits, moves };
+  assert.deepEqual(await line(), { ...given, version: VERSION + 5, moves: null });
+  await list.prepare('UPDATE things SET moves = ?2 WHERE id = ?1').bind(OTHER, moves).run();
+  // One in use and one on hold keep their yes.
+  assert.deepEqual([give(OTHER, VERSION + 5, VERSION + 6)?.moves, give(OTHER, VERSION + 5, VERSION + 9)?.version], [moves, VERSION + 6]);
   assert.deepEqual(await line(), given);
-  assert.equal(give(OTHER, VERSION, VERSION + 9)?.version, VERSION + 5);
   // One on hold stays so.
   await list.prepare("UPDATE things SET stopped = 'hold' WHERE id = ?1").bind(THING).run();
   assert.equal(give(THING, VERSION, VERSION + 1)?.stopped, 'hold');

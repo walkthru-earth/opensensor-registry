@@ -111,18 +111,33 @@ const tokenFor = async (host, env, fetcher) => {
 };
 
 // Sends it, up to three times, each time with a new token since one counts once. It gives what happened and throws when the gateway did not take it.
+const pausedOf = async (answer) => {
+  const parts = [];
+  let size = 0;
+  try {
+    for await (const part of answer.body ?? []) {
+      size += part.length;
+      if (size > 1024) return false;
+      parts.push(part);
+    }
+    return JSON.parse(Buffer.concat(parts).toString('utf8')).paused === true;
+  } catch { return false; }
+};
 export const sendReport = async (report, host, { env = process.env, fetcher = fetch, wait = (ms) => new Promise((done) => { setTimeout(done, ms); }) } = {}) => {
   let why;
   for (const pause of [0, 20_000, 60_000]) {
     await wait(pause);
     const token = await tokenFor(host, env, fetcher);
     let status;
+    let isPaused = false;
     try {
       const answer = await fetcher(`https://${host}${REPORT_PATH}`, { method: 'POST', redirect: 'error', signal: AbortSignal.timeout(MS), headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, body: JSON.stringify(report) });
       ({ status } = answer);
-      await answer.body?.cancel();
+      // Only this one word is read of it, and an answer that is long or none at all says nothing.
+      if (status === 200) isPaused = await pausedOf(answer);
+      else await answer.body?.cancel();
     } catch { status = 0; }
-    if (status === 200) return 'taken';
+    if (status === 200) return isPaused ? 'paused' : 'taken';
     // A gateway from before the report, which is no fault of the run.
     if (status === 405) return 'unknown';
     // A newer report was there first, or an answer got lost and the one before it was taken.

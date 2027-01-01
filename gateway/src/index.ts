@@ -7,7 +7,7 @@
 import { DROPPED_BYTES, answerOf, encoded, isAhead, kindOf, mayMoveBy, movingSince, pairOf, startOf, waitsUntil, type Fault } from './files.ts';
 import { handleDesk } from './desk.ts';
 import { checkOf, secretOf, versionOf, type Settings } from './keys.ts';
-import { markMoved, markTried, mayStore, placeOf, type Allowance, type Database } from './list.ts';
+import { markMoved, markTried, mayMark, mayStore, placeOf, type Allowance, type Database } from './list.ts';
 import { OUTSIDE, type Outside } from './outside.ts';
 import { REPORT_PATH, handleReport, type ReportEnv } from './report.ts';
 import { isSignedWith, sha256, type Signed } from './sigv4.ts';
@@ -172,17 +172,20 @@ const take = async (request: Request, env: Env, { fetcher, clock, memory, hosted
   if (fault) return wrong(fault);
 
   // A Thing of the database has an allowance. Above it the board waits, and the file stays on its card.
+  const isTripData = isTrip && place !== undefined && name.endsWith('.parquet');
+  const tooMuch = () => refuse(429, 'SlowDown', 'This Thing has sent all that it may for now');
+  if (isTripData && !mayMark(place, pairOf(name), clock())) return tooMuch();
   if (place && env.THINGS) {
     const isIn = await mayStore(env.THINGS, place, thing, { bytes: body.length, isNew: kind.once, pair: pairOf(name) }, env, clock(), random).catch(() => 'unknown' as const);
     if (isIn === 'unknown') return unanswered();
-    if (!isIn) return refuse(429, 'SlowDown', 'This Thing has sent all that it may for now');
+    if (!isIn) return tooMuch();
   }
 
   // A Content-MD5 of the board ends here. The SHA-256 says the same, and a wrong MD5 of one file must not trouble the session of all.
   const answer = await put({ path, kind, body, payload }, env, fetcher, clock, memory);
   // The board sends the file again after a fault, and then the store has it already.
   const isThere = (answer.status >= 200 && answer.status < 300) || (answer.status === 412 && kind.once);
-  if (isThere && isTrip && place && env.THINGS && name.endsWith('.parquet') && !await markMoved(env.THINGS, place, thing, pairOf(name)).then(() => true, () => false)) return unanswered();
+  if (isThere && isTripData && env.THINGS && !await markMoved(env.THINGS, place, thing, pairOf(name), clock()).then(() => true, () => false)) return unanswered();
   // Text of source.coop, so only the form of an ETag passes.
   const etag = /^"[0-9a-f]{32}(-[0-9]{1,5})?"$/.test(answer.etag ?? '') ? { etag: answer.etag as string } : undefined;
   if (answer.status >= 200 && answer.status < 300) return new Response(null, { status: 200, headers: { 'cache-control': 'no-store', ...etag } });

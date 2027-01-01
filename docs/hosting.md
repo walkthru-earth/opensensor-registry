@@ -342,10 +342,12 @@ It writes a time into `gateway/moving.json` from which the yes counts, the first
 | The Thing has | What the script changes | When the new key works |
 | --- | --- | --- |
 | A line in `gateway/hosted.json` | That line | After the deploy, and the old key ends with it |
-| A place in [the database](#the-list-in-the-database) | The version in its line there, with the sign in of a deploy. All else in the line stays, so its state, its yes for moving and its wait. One that had ended goes on | At once, and the old key ends at once |
+| A place in [the database](#the-list-in-the-database) | The version in its line there, with the sign in of a deploy. All else in the line stays, so its state, its yes for moving and its wait. One that had ended goes on with its wait and **without its yes**, since trips from the time between would go in at once. Who wants it again gets [a new one](#the-yes-of-a-thing-in-the-database) | At once, and the old key ends at once |
 
 - **A Thing whose files wait by the database never gets a line in `gateway/hosted.json`**, since its wait would not count there. `npm run deploy` stops when it finds one and deploys nothing. Then take the line out in a pull request and deploy. Its place in the database goes on as before.
 - For a place in the database that [stays ended](#what-stays-ended) the script says why. Without `--new-key` it adds the Thing to `gateway/hosted.json`, and never do that by hand for one whose files wait.
+- **A Thing whose line in the database is gone or has lost its wait**, as after [the database went back in time](#when-the-database-goes-back-in-time), gets no line in `gateway/hosted.json` either, when its files had to wait before. Nothing here can tell that, so look at what you wrote down. That board needs a factory reset, which gives it a new UUID.
+- For production the checkout has to be `main` as it is on GitHub, or the script changes nothing. With an old list the old key could go on.
 - When the answer of the database was lost, no key file stays. Run the same command again, which makes a newer key.
 
 ### End the key of one Thing
@@ -610,7 +612,7 @@ Each day the jobs `hosted` and `report` of the daily workflow look at the files 
 
 1. **The list** is made of the folders in the public store and of `gateway/hosted.json`. The run never asks the gateway which Things it has. A Thing of the database that sent no file has no folder, and there is nothing to look at.
 2. **The check** is the one of the daily build, and it also reads the rows of each file, which is the deep mode of opensensor-validator. It gives `good` for a Thing with at least one good data file and one good File Item, no file with a fault, a Collection that is right or not there yet, and no gap. A gap is a file or a listing that the check should have read in full and did not, and it is never counted as a fault. It gives `faults` for one with a file or a Collection that breaks a rule, and a Thing that was [just sending](checks.md#a-check-that-meets-an-upload) gets a second look first. Everything else is `not checked yet`, has its reason in the log and is not reported, such as a store that gave no answer or a run with a gap. **A Collection that is missing is not there yet and no fault.** opensensor-validator says what a folder without one has.
-3. **The report** has the time of the check and the result of each Thing. It goes to `POST /v1/report` of the gateway.
+3. **The report** has the time of the check and the result of each Thing. It goes to `POST /v1/report` of the gateway. When [the database is paused](#when-the-database-goes-back-in-time), the answer says so and the run has a warning, each day until `desk:resume`.
 
 | Result | What the gateway changes |
 | --- | --- |
@@ -618,7 +620,7 @@ Each day the jobs `hosted` and `report` of the daily workflow look at the files 
 | `faults` | Counts one day with faults, also when there are more reports on that day. **It holds nothing.** The run has a warning with the UUID, and a person looks and uses [`desk:hold`](#hold-free-and-end-a-thing) |
 
 - It changes only a line that is there and has no state. It never touches a hold, an end, a version or a key. A full Thing never becomes new again.
-- **The answer is the same for each UUID**, so nobody learns from it which Things are in the database.
+- **The answer is the same for each UUID**, also during a pause, so nobody learns from it which Things are in the database.
 - A Thing in `hosted.json` has none of this, and one that has an entry too is left to the daily build.
 
 **Who may report.** GitHub signs a token for each run, for the host name of this gateway alone. The gateway checks the signature with [the public keys of GitHub](https://docs.github.com/en/actions/reference/security/oidc), the number of this repository and of its owner, the workflow `daily.yml` on `main`, a start by the clock or by hand, and a runner of GitHub. So there is no secret for it on either side. The numbers and the workflow stand in `gateway/wrangler.toml`. Development takes `dev.yml` of any branch, for its own database only.
@@ -679,7 +681,7 @@ Deploy development first with `npm run deploy:dev`, write a yes down for a test 
 
 *Way back to the version without states.* Only while no Thing in the database has a state. That version reads none, so a Thing on hold or ended could upload again.
 
-**Limits.** The free plan has 100,000 rows written a day [15]. A new Thing writes one for each file and a full one for one file in 32. Each data file of a trip writes one more. It also has 5 million rows read a day [15]. By the numbers of the local D1 one file reads four at most, which was not measured at Cloudflare. **When one of the two is used up, no question gets an answer until midnight UTC** [15], so each Thing in the database waits with a 503, also a full one. One in `hosted.json` notices nothing. Both limits are for the whole account, so the database of development uses them too. The database can go back to any minute of the last 7 days [16]. That brings
+**Limits.** The free plan has 100,000 rows written a day [15]. A new Thing writes one for each file and a full one for one file in 32. Each data file of a trip writes one more, and **one Thing may send 1,000 of them in a day** in UTC. That is what a board makes in ten days. Above it the board gets a 429 and waits until midnight, writes nothing more and loses nothing, and the others go on. The number is `TRIPS` in `gateway/src/list.ts`. It also has 5 million rows read a day [15]. By the numbers of the local D1 one file reads four at most, which was not measured at Cloudflare. **When one of the two is used up, no question gets an answer until midnight UTC** [15], so each Thing in the database waits with a 503, also a full one. One in `hosted.json` notices nothing. Both limits are for the whole account, so the database of development uses them too. The database can go back to any minute of the last 7 days [16]. That brings
 an older version back too, so follow the steps below.
 
 ### Go back to the version before
@@ -718,6 +720,8 @@ npx wrangler d1 execute opensensor-gateway --remote --command "SELECT id, versio
 
 Write `npm run desk:pause` behind the command that takes it back, with `&&` between the two, so that it runs at once.
 
+When the database goes back to before `0007_pause.sql`, it has no pause. Then first add the tables with `npx wrangler d1 migrations apply opensensor-gateway --remote`, and pause after that.
+
 1. **`npm run desk:pause` in `gateway/`.** From then on each Thing of the database gets a 503, so its board waits and loses nothing. It needs no deploy. It closes [the desk](desk.md#owner-setup) too, since that switch goes back with the rest. The boards in `hosted.json` notice nothing.
 2. **Bring each yes for moving back** to what you wrote down, one command for each Thing that had `waits`. It works only during the pause.
 
@@ -728,8 +732,8 @@ Write `npm run desk:pause` behind the command that takes it back, with `&&` betw
 
    *Check.* It names the two times. Use only times that you wrote down. For a yes that stands nowhere use [`desk:moving`](#the-yes-of-a-thing-in-the-database) with its three steps, and the files of trips from before its new time are refused for good, so tell the owner to copy them first.
 3. Run `npm run deploy`. It writes the lines of [what stays ended](#what-stays-ended) again. It can stop and name places that had ended and are in use again. End each of them as it says, and run it again.
-4. Look at the Things that changed since that minute. Set each hold and each end that you wrote down again, with [the commands](#hold-free-and-end-a-thing). A Thing whose key was changed needs another new one, and one that came after that minute is gone and stops with a 403 until a maintainer gives it a key.
-5. `npm run desk:resume`. The boards go on by themselves, within an hour.
+4. Look at the Things that changed since that minute. Set each hold and each end that you wrote down again, with [the commands](#hold-free-and-end-a-thing). A Thing whose key was changed needs another new one, and one that came after that minute is gone and stops with a 403 until a maintainer gives it a key. **One that you wrote down with `waits` and that is gone now, or that `desk:moving-back` refuses, never gets a line in `gateway/hosted.json`**, since its files would wait no more. Ask its owner for a factory reset, which gives the board a new UUID.
+5. `npm run desk:resume`. The boards go on by themselves, within an hour. Until then each deploy, `desk:open`, a new key and the daily run say that all of them wait.
 6. Set the places of a day again when you had changed them, and open the desk.
 
 For development each of these has `:dev` at its end, such as `npm run desk:pause:dev`, `npm run desk:resume:dev` and `npm run desk:moving-back:dev`.

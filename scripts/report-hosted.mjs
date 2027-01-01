@@ -10,6 +10,7 @@ import { complain, say } from './lib/text.mjs';
 const MAX_BYTES = 8 * 1024 * 1024;
 const WORDS = {
   taken: 'The gateway took the report',
+  paused: 'The gateway took the report. It is paused, so each Thing of its database waits until desk:resume, docs/hosting.md#when-the-database-goes-back-in-time',
   old: 'The gateway has a report that is as new or newer, so this one changed nothing',
   unknown: 'This gateway takes no report yet. Deploy it, docs/hosting.md#its-deploy-and-its-limits',
 };
@@ -27,6 +28,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     const { HOSTNAME } = side ? readDevSettings() : readSettings();
     const what = WORDS[await sendReport(report, HOSTNAME)];
     say(`${what}. It has ${report.things.length} Things`);
+    if (process.env.GITHUB_ACTIONS && what === WORDS.paused) console.log(`::warning title=The gateway is paused::${what}`);
     if (process.env.GITHUB_ACTIONS && what === WORDS.unknown) console.log(`::notice title=Report not taken::${what}`);
   } catch (e) {
     complain(e.message);

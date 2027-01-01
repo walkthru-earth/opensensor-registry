@@ -14,7 +14,7 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { checkOf, secretOf } from '../gateway/src/keys.ts';
-import { HOSTED_DEV_FILE, HOSTED_FILE, LEAD_MS, MOVING_DEV_FILE, MOVING_FILE, UUID, boardSettings, checkKeyFile, checkMaster, folderOf, highestVersion, nextQuarter, nextVersion, readDevSettings, readHosted, readMaster, readMoving, readSettings, writeHosted } from './lib/hosting.mjs';
+import { HOSTED_DEV_FILE, HOSTED_FILE, LEAD_MS, MOVING_DEV_FILE, MOVING_FILE, UUID, boardSettings, checkKeyFile, checkMaster, folderOf, highestVersion, isOnMain, nextQuarter, nextVersion, readDevSettings, readHosted, readMaster, readMoving, readSettings, writeHosted } from './lib/hosting.mjs';
 import { ROOT } from './lib/spec.mjs';
 import { complain, say } from './lib/text.mjs';
 
@@ -71,15 +71,18 @@ export const hostThing = async (id, { master, keyFile, newKey = false, known = f
 // A new key for a Thing of the database. Its line stays there with all that it says, and so does its wait. So it never gets a line in the file, which
 // would win over that. An answer that is lost takes the key file away, since a second run makes a newer key.
 export const rekeyPlace = async (id, { master, keyFile, dev = false }, {
-  settings = dev ? readDevSettings() : readSettings(), place, used, now = Date.now(),
+  settings = dev ? readDevSettings() : readSettings(), place, used, now = Date.now(), isMain = () => dev || isOnMain(),
 } = {}) => {
   if (!UUID.test(id ?? '')) throw new Error('give the UUID of the Thing in lower case');
+  // A line on main wins over the database. With an old list here the new key would not work, and the old one would go on.
+  if (isMain() !== true) throw new Error('nothing was changed, and the old key goes on. This checkout is not main as it is on GitHub, or GitHub did not say so, so its gateway/hosted.json can be old. Run git switch main and git pull, and then the same command again');
   const kind = dev ? 'development' : 'production';
   checkKeyFile(keyFile);
   const text = readMaster(master);
   await checkMaster(text, settings);
   const line = place?.look(id);
-  const inFile = `Leave --new-key out, which gives it a line in gateway/${dev ? 'hosted-dev' : 'hosted'}.json`;
+  // A line in the file knows no wait. And a database that went back in time can have lost the one that was there, which only a person can say.
+  const inFile = `When its files ever had to wait, as after a yes for moving, it must get no line in the list of the repository. Then reset the board, which gives it a new UUID, docs/hosting.md#a-new-key. When you are sure that they never had to, leave --new-key out, which gives it a line in gateway/${dev ? 'hosted-dev' : 'hosted'}.json`;
   if (!line) throw new Error(`this Thing is not hosted in ${kind}, so it has no old key. ${inFile}`);
   // What a deploy ends again, or stops at, gets no key here.
   const why = used.doubts[id] ?? (line.waits === null && used.ended.some(([one]) => one === id) ? 'it had a line in the list of the repository once' : undefined);
@@ -144,8 +147,8 @@ if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.me
       const kind = dev ? 'development' : 'production';
       const side = sideOf(kind);
       const line = await rekeyPlace(id, { master: resolve(values.master), keyFile, dev }, { place: side && placeIn(side), used: await readUsed(kind) });
-      say(`The key of the board is in ${keyFile}. It works now, and the old one does not. Nothing has to be deployed.`);
-      say(`${line.waits === null ? 'It has no yes for moving' : `Its files still wait for a day, and its yes for moving ${line.moves === null ? 'has ended' : 'goes on'}`}${line.stopped === 'hold' ? '. It is still on hold' : ''}.`);
+      say(`The key of the board is in ${keyFile}. ${line.is_paused ? 'The old one does not work any more, and this one works after desk:resume, since all Things of the database wait now' : 'It works now, and the old one does not'}. Nothing has to be deployed.`);
+      say(`${line.waits === null ? 'It has no yes for moving' : `Its files still wait for a day, and its yes for moving ${line.moves === null ? 'has ended. Who wants it again needs a new one' : 'goes on'}`}${line.stopped === 'hold' ? '. It is still on hold' : ''}.`);
       say('Then give the key to the owner in private and delete the file.');
       process.exit();
     }

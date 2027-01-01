@@ -764,6 +764,10 @@ test('a Thing that was fixed and now moves with a fault shows no place from befo
   }
   // It has its place again when it is good again.
   assert.deepEqual((await run(5, example(FIXED))).thing.grid_code, good.grid_code);
+  // The same when a check itself throws on the document.
+  const broken = await run(6, changed(FIXED, (d) => { d['opensensor:mobility'] = 'moving'; d['partition:glob'] = { toString: null }; }));
+  assert.deepEqual(shown(broken.thing), gone);
+  assert.ok(!broken.all.includes(good.grid_code));
   // Only a row of the last index may lack it, and only a moving one.
   assert.throws(() => factsOf(JSON.parse(changed(FIXED, (d) => { d['opensensor:mobility'] = 'moving'; d.extent.spatial.bbox = [null]; })), spec), /bbox/);
   const old = { title: 'Old', mobility: 'moving', bbox: null, grid_code: null, temporal: [null, null], updated: null };

@@ -186,7 +186,7 @@ if (args[0] === 'd1') {
       console.log(JSON.stringify([{ results: [] }, { results: [] }, { results: [{ missing: cloud.fails === 'used' ? 1 : 0 }] }]));
       process.exit(0);
     }
-    if (command.includes('is_paused')) {
+    if (command.includes('SET is_paused')) {
       if (cloud.answer === 'old') process.exit(1);
       const paused = Number(/is_paused = (\\d)/.exec(command)[1]);
       cloud.paused = { ...cloud.paused, [args[2]]: paused };
@@ -199,7 +199,7 @@ if (args[0] === 'd1') {
     const [, isOpen, host] = /SET (?:is_open|places) = (\\d+) WHERE host = '([^']+)'/.exec(command) ?? [];
     if (host && host === cloud.databases[args[2]]) cloud[command.includes('SET places') ? 'places' : 'open'] = { ...cloud[command.includes('SET places') ? 'places' : 'open'], [args[2]]: Number(isOpen) };
     keep();
-    console.log(JSON.stringify([{ results: [] }, { results: [{ host: cloud.databases[args[2]], is_open: cloud.open?.[args[2]] ?? 0, places: cloud.places?.[args[2]] ?? 25 }] }]));
+    console.log(JSON.stringify([{ results: [] }, { results: [{ host: cloud.databases[args[2]], is_open: cloud.open?.[args[2]] ?? 0, places: cloud.places?.[args[2]] ?? 25, ...(command.includes('is_paused') ? { is_paused: cloud.paused?.[args[2]] ?? 0 } : {}) }] }]));
   }
   process.exit(0);
 }
@@ -314,6 +314,10 @@ test('the switch of the desk moves for its own side alone, with one question and
     assert.deepEqual([run(script, 'resume').status, pauses()], [0, [{ [name]: 0 }, { [name]: 0, [other]: 1 }]]);
     at({ answer: 'old' });
     assert.match(run(script, 'pause').stderr, /from before this command/);
+    // Who opens the desk during a pause hears of it. To close it needs no such word.
+    at({ paused: { [name]: 1 } });
+    assert.doesNotMatch(run(script, 'close').stderr, /all wait/);
+    if (script === 'dev.mjs') assert.match(run(script, 'open').stderr, /^warning, the Things in the database of .* all wait until desk:resume/m);
     at({ states: { [name]: { [ENTRY]: 'hold' } } });
     assert.match(run(script, 'moving', ENTRY).stderr, /is still on hold/);
     at({ states: { [name]: { [ENTRY]: null } }, answer: 'old' });
@@ -404,7 +408,7 @@ test('a deploy makes its database once, and stops at one of the other side befor
     at({});
     const first = startWith(development.gateway, args, script);
     assert.equal(first.status, 0, first.stderr);
-    const steps = [`d1 migrations apply ${name} --remote`, `d1 execute ${name} --remote --json --command INSERT INTO gateway (one, host) VALUES (1, '${host}') ON CONFLICT DO NOTHING; SELECT host FROM gateway`, ...(Object.keys(HOSTED_HERE[name]).length > 0 ? [`d1 execute ${name} --remote --json --command THE WAITS`] : []), `d1 execute ${name} --remote --json --command THE DOUBTS`, `d1 execute ${name} --remote --json --command THE ENDED`, ...args];
+    const steps = [`d1 migrations apply ${name} --remote`, `d1 execute ${name} --remote --json --command INSERT INTO gateway (one, host) VALUES (1, '${host}') ON CONFLICT DO NOTHING; SELECT host, is_paused FROM gateway`, ...(Object.keys(HOSTED_HERE[name]).length > 0 ? [`d1 execute ${name} --remote --json --command THE WAITS`] : []), `d1 execute ${name} --remote --json --command THE DOUBTS`, `d1 execute ${name} --remote --json --command THE ENDED`, ...args];
     assert.deepEqual(first.calls, ['d1 list --json', `d1 create ${name} --update-config=false`, ...steps]);
     assert.deepEqual(startWith(development.gateway, args, script).calls, ['d1 list --json', ...steps]);
     const { databases, used } = JSON.parse(readFileSync(cloud, 'utf8'));
@@ -428,6 +432,11 @@ test('a deploy makes its database once, and stops at one of the other side befor
     at({}, { doubts: [{ id: AWAY, stopped: 'hold' }] });
     const held = startWith(development.gateway, args, script);
     assert.deepEqual([held.status, held.stdout.includes(`${AWAY} stays on hold at ${host}`)], [0, true]);
+    // It runs in the last steps of a pause, and also when somebody forgot one.
+    assert.doesNotMatch(held.stderr, /all wait/);
+    at({}, { paused: { [name]: 1 } });
+    const paused = startWith(development.gateway, args, script);
+    assert.deepEqual([paused.status, paused.stderr.includes(`warning, the Things in the database of ${host} all wait until desk:resume`)], [0, true]);
     at({}, { fails: 'used' });
     const without = startWith(development.gateway, args, script);
     assert.deepEqual([without.status, without.run, /stay ended\. Nothing is deployed/.test(without.stderr)], [1, undefined, true]);

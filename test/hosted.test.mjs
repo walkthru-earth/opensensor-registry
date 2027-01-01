@@ -229,7 +229,7 @@ test('a file of another job or of an earlier run counts as hostile', () => {
 });
 
 const HOST = 'upload.example.org';
-const sending = async (answers) => {
+const sending = async (answers, body = '{}') => {
   const calls = [];
   const waits = [];
   let n = 0;
@@ -239,7 +239,7 @@ const sending = async (answers) => {
     if (url.startsWith('https://github.example/')) { n += 1; return Response.json({ value: `canary-token-${n}` }); }
     const answer = answers.shift();
     if (answer === undefined) throw new TypeError('canary-token fetch failed');
-    return new Response('{}', { status: answer });
+    return new Response(body, { status: answer });
   };
   const report = { at: 5, things: [[A, 'good']] };
   const end = await sendReport(report, HOST, { env, fetcher, wait: async (ms) => { waits.push(ms); } }).catch((e) => e);
@@ -262,6 +262,10 @@ test('the report goes to the gateway only, with a token made for it, and each ne
     assert.doesNotMatch(failed.end.message, /canary/);
     assert.equal(failed.calls.length, calls2);
   }
+  // One word of the answer counts, and only of a good one. Anything else says nothing.
+  assert.equal((await sending([200], '{"paused":true}')).end, 'paused');
+  for (const body of ['', 'x', 'null', '[]', '{"paused":"true"}', '{"paused":1}', `{"paused":true${' '.repeat(2000)}}`]) assert.equal((await sending([200], body)).end, 'taken', body.slice(0, 20));
+  assert.equal((await sending([409], '{"paused":true}')).end, 'old');
   await assert.rejects(sendReport({ at: 5, things: [] }, HOST, { env: {}, fetcher: () => assert.fail() }), /no job that may ask GitHub/);
 });
 

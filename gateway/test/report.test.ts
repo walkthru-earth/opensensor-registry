@@ -107,6 +107,15 @@ test('a token counts once, also for two requests at the same moment', async () =
   assert.equal(line().valid, valid);
 });
 
+test('the answer says that all Things of the database wait, the same for each UUID', async () => {
+  const { send, sqlite, later } = await start();
+  sqlite.exec('UPDATE gateway SET is_paused = 1');
+  for (const things of [[], [[OTHER, 'good']], [[THING, 'good']]]) { later(5); assert.deepEqual(await send(things), [200, { paused: true }]); }
+  sqlite.exec('UPDATE gateway SET is_paused = 0');
+  later(5);
+  assert.deepEqual(await send([]), TAKEN);
+});
+
 test('a report of an older check never comes after a newer one, and none is from after its token or from days ago', async () => {
   const { send, line, later, now } = await start();
   const first = now() - 60;

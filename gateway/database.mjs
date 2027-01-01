@@ -179,6 +179,9 @@ export const openDoubts = (wrangler, { name, host, kind = 'production' }, where,
     `  When you are not sure, or when this deploy has to end another key now, ${run('hold')}. Its board waits and loses nothing, and the deploy goes on. Later ${run('free')}`].join('\n'));
 };
 
+// Nothing else says it for days, since a board that waits looks as in a fault of the network.
+const remindOfPause = ({ is_paused: isPaused }, host) => { if (isPaused === 1) complain(`warning, the Things in the database of ${host} all wait until desk:resume, docs/hosting.md#when-the-database-goes-back-in-time`); };
+
 // The desk opens only when what stays ended is in the database, as after a deploy.
 export const setDesk = ({ field, value, also = '', ...one }, { used, hosted, others, ...given }) => {
   if (one.id) return setState(one, { hosted, others, ...given });
@@ -190,10 +193,13 @@ export const setDesk = ({ field, value, also = '', ...one }, { used, hosted, oth
     if (isMissing(startWrangler(side), name, where, partsOf(used).map(({ missing }) => missing))) throw new Error(`${stays} The database ${name} does not have each Thing that stays ended. Deploy the gateway first, and then open it again`);
   }
   const isPause = field === 'is_paused';
-  const { line } = change(side, where, `UPDATE gateway SET ${field} = ${value}${also} WHERE host = '${host}'; SELECT host, is_open, places${isPause ? ', is_paused' : ''} FROM gateway`, isPause && OLD_GATEWAY);
+  // The desk opens only after a deploy, so that one can ask for it too.
+  const asksPause = isPause || used !== undefined;
+  const { line } = change(side, where, `UPDATE gateway SET ${field} = ${value}${also} WHERE host = '${host}'; SELECT host, is_open, places${asksPause ? ', is_paused' : ''} FROM gateway`, asksPause && OLD_GATEWAY);
   if (line[field] !== value) throw new Error('nothing was changed');
   if (isPause) say(`The Things in the database of ${host} ${value ? 'all wait now and lose nothing, until desk:resume' : 'go on as their lines say'}`);
   say(`The desk of ${host} is ${line.is_open ? 'open' : 'closed'}, for ${line.places} Things a day`);
+  if (!isPause) remindOfPause(line, host);
 };
 
 // The lines of the Things that had a key or an entry, as questions to the database. One that had a key ends, and one that had none gets an ended line
@@ -221,13 +227,13 @@ const keepWaits = (wrangler, { name }, where, listed) => {
 };
 
 // The line of one Thing for a new key, for host-thing.mjs. look gives it or undefined. give changes its version and nothing that it may do, but an
-// ended one goes on. It is in use from then on, so the desk gives it to no other phone.
+// ended one goes on. That one loses its yes, since the end was a word against it, and trips from the time between would go in at once. Its wait stays. It is in use from then on, so the desk gives it to no other phone.
 export const placeIn = ({ where = ['--remote'], ...side }) => {
-  const look = (id) => `SELECT gateway.host, things.id, things.version, things.stopped, things.waits, things.moves FROM gateway LEFT JOIN things ON things.id = '${id}'`;
+  const look = (id) => `SELECT gateway.host, gateway.is_paused, things.id, things.version, things.stopped, things.waits, things.moves FROM gateway LEFT JOIN things ON things.id = '${id}'`;
   const found = ({ line }, id) => (line.id === id ? line : undefined);
   return {
     look: (id) => found(change(side, where, look(id), OLD_GATEWAY), id),
-    give: (id, old, version) => found(change(side, where, `${look(id)}; UPDATE things SET version = ${version}, stopped = CASE stopped WHEN 'ended' THEN NULL ELSE stopped END, tried = 1 WHERE id = '${id}' AND version = ${old} AND EXISTS (SELECT 1 FROM gateway WHERE host = '${side.host}'); ${look(id)}`, OLD_GATEWAY), id),
+    give: (id, old, version) => found(change(side, where, `${look(id)}; UPDATE things SET version = ${version}, moves = CASE stopped WHEN 'ended' THEN NULL ELSE moves END, moves_notice = CASE stopped WHEN 'ended' THEN NULL ELSE moves_notice END, stopped = CASE stopped WHEN 'ended' THEN NULL ELSE stopped END, tried = 1 WHERE id = '${id}' AND version = ${old} AND EXISTS (SELECT 1 FROM gateway WHERE host = '${side.host}'); ${look(id)}`, OLD_GATEWAY), id),
   };
 };
 
@@ -253,13 +259,15 @@ export const prepareDatabase = ({ where = ['--remote'], used, ...side }) => {
   const wrangler = startWrangler(side);
   if (where[0] === '--remote' && !wrangler(['list', '--json'], true).some((database) => database.name === name)) wrangler(['create', name, '--update-config=false']);
   wrangler(['migrations', 'apply', name, ...where]);
-  const answers = wrangler(['execute', name, ...where, '--json', '--command', `INSERT INTO gateway (one, host) VALUES (1, '${host}') ON CONFLICT DO NOTHING; SELECT host FROM gateway`], true);
-  const owner = answers.at(-1)?.results?.[0]?.host;
+  const answers = wrangler(['execute', name, ...where, '--json', '--command', `INSERT INTO gateway (one, host) VALUES (1, '${host}') ON CONFLICT DO NOTHING; SELECT host, is_paused FROM gateway`], true);
+  const line = answers.at(-1)?.results?.[0];
+  const owner = line?.host;
   if (owner !== host) throw new Error(`the database ${name} belongs to ${owner}, and not to ${host}. Nothing is deployed`);
   keepWaits(wrangler, side, where, used.listed ?? []);
   openDoubts(wrangler, side, where, used.doubts, 'Nothing is deployed.');
   if (isMissing(wrangler, name, where, linesOf(used))) throw new Error(`the database ${name} did not take the Things that stay ended. Nothing is deployed`);
   say(`The database ${name} is ready for ${host}`);
+  remindOfPause(line, host);
 };
 
 // With links resolved, or a start through one would do nothing and still end well.
