@@ -7,7 +7,7 @@
 import { DROPPED_BYTES, answerOf, encoded, isAhead, kindOf, mayMoveBy, movingSince, pairOf, startOf, waitsUntil, type Fault } from './files.ts';
 import { handleDesk } from './desk.ts';
 import { checkOf, secretOf, versionOf, type Settings } from './keys.ts';
-import { mayStore, placeOf, type Allowance, type Database } from './list.ts';
+import { markTried, mayStore, placeOf, type Allowance, type Database } from './list.ts';
 import { OUTSIDE, type Outside } from './outside.ts';
 import { REPORT_PATH, handleReport, type ReportEnv } from './report.ts';
 import { isSignedWith, sha256, type Signed } from './sigv4.ts';
@@ -18,7 +18,8 @@ export type Env = SourceEnv & Settings & Allowance & ReportEnv & {
   LIMITER: { limit(options: { key: string }): Promise<{ success: boolean }> };
   // Without it the list is hosted.json alone.
   THINGS?: Database;
-  // "on" when the files of a Thing with a yes for moving wait. Without it none waits, and any other value is a fault of ours.
+  // "on" when the files of a Thing in moving.json wait. Without it none of these waits, and any other value is a fault of ours. Those of a Thing of the
+  // database with a yes always wait.
   MOVING_WAIT?: string;
 };
 
@@ -138,12 +139,16 @@ const take = async (request: Request, env: Env, { fetcher, clock, memory, hosted
   if (isAhead(name, clock())) return wrong('DateInFuture');
   // Before the body is looked at. A board that does not know the code waits as for any other 429, and the file stays on its card.
   if (env.MOVING_WAIT !== undefined && env.MOVING_WAIT !== 'on') throw new Error('MOVING_WAIT is wrong');
-  const [since, start] = [env.MOVING_WAIT ? movingSince(moving, thing) : undefined, startOf(name)];
-  // A Collection and a guide have no time in their name and never wait. A board writes them from the files that are in the store already, so they say
-  // nothing new. And it sends its guides first, so each round with a 429 for the Collection alone would begin again after 30 seconds.
+  const start = startOf(name);
+  // The yes of a Thing stands where its key does. In the database the wait goes on after the yes has ended.
+  const since = place ? place.waits : env.MOVING_WAIT ? movingSince(moving, thing) : undefined;
+  // A Collection and a guide have no time in their name and never wait. A board writes them from the files that are in the store already, so they name
+  // no new time and no new place. And it sends its guides first, so each round with a 429 for the Collection alone would begin again after 30 seconds.
   const until = since === undefined || start === undefined ? undefined : waitsUntil(start, since, clock());
   if (until !== undefined) {
     await drop(request);
+    // Without this the board could lose its place while it waits, so it hears a fault and tries again soon.
+    if (place && env.THINGS && !await markTried(env.THINGS, place, thing).then(() => true, () => false)) return unanswered();
     return refuse(429, 'ObjectTooEarly', 'This file may come later', `<NotBefore>${new Date(until).toISOString().replace('.000Z', 'Z')}</NotBefore>`);
   }
   if (!/^[0-9a-f]{64}$/.test(payload)) return refuse(400, 'InvalidRequest', 'The SHA-256 of the body is missing');
@@ -154,9 +159,10 @@ const take = async (request: Request, env: Env, { fetcher, clock, memory, hosted
   const body = await read(request, Number(length));
   if (!body) return refuse(408, 'RequestTimeout', 'The body did not arrive whole');
   if (await sha256(body) !== payload) return refuse(400, 'XAmzContentSHA256Mismatch', 'The body is not the one that was signed');
-  const fault = kind.faultOf?.(body, {
-    thing, platform: env.UPSTREAM, bucket: env.BUCKET, prefix: env.PREFIX, now: clock(), start, mayMove: mayMoveBy(moving, thing),
-  });
+  // A Collection tells of files that went in, so it may say moving also after the yes has ended. Else a board would stop on it until a fixed file went in.
+  const from = start === undefined ? place?.waits : place?.moves;
+  const mayMove = place ? (time?: number) => time !== undefined && from !== undefined && time >= from : mayMoveBy(moving, thing);
+  const fault = kind.faultOf?.(body, { thing, platform: env.UPSTREAM, bucket: env.BUCKET, prefix: env.PREFIX, now: clock(), start, mayMove });
   if (fault) return wrong(fault);
 
   // A Thing of the database has an allowance. Above it the board waits, and the file stays on its card.

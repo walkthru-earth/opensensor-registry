@@ -92,7 +92,7 @@ test('the step of a deploy makes the tables of production, and the Worker finds 
   assert.deepEqual(await send(OTHER), [403, 'InvalidAccessKeyId']);
   await assert.rejects(set('stopped = NULL'), /needs a new version/);
   // An end is for good. One for a Thing with no place makes no line, and nothing of the file or of the other side is touched.
-  const [HERE, NONE] = ['11111111-2222-4333-8444-777777777777', '11111111-2222-4333-8444-888888888888'];
+  const [HERE, NONE, MOVES] = ['11111111-2222-4333-8444-777777777777', '11111111-2222-4333-8444-888888888888', '11111111-2222-4333-8444-aaaaaaaaaaaa'];
   const stateOf = (id: string) => list.prepare('SELECT stopped FROM things WHERE id = ?1').bind(id).first('stopped');
   const mine = { hosted: {}, others: {} };
   await list.prepare('INSERT INTO things (id, version) VALUES (?1, 5)').bind(HERE).run();
@@ -113,8 +113,27 @@ test('the step of a deploy makes the tables of production, and the Worker finds 
   assert.deepEqual([await fields(HERE), await fields(OTHER)], [{ ...waits, valid: 1 }, other]);
   turn('free', HERE, HOST, mine);
   assert.equal(await stateOf(HERE), null);
-  for (const task of ['hold', 'free', 'end', 'full']) {
-    assert.throws(() => turn(task, HERE, HOST, { ...mine, hosted: { [HERE]: 5 } }), /a state does nothing for it/);
+  // The yes for moving begins with the next quarter of an hour by the clock of the database, and its end leaves the wait.
+  const yesOf = () => list.prepare('SELECT moves, waits FROM things WHERE id = ?1').bind(HERE).first();
+  const was = await fields(HERE);
+  turn('moving', HERE, HOST, mine);
+  const begun = await yesOf();
+  const ahead = begun.moves - Date.now() / 1000;
+  assert.deepEqual([begun.moves % 900, begun.waits, ahead > -60 && ahead <= 900], [0, begun.moves, true]);
+  turn('moving', HERE, HOST, mine);
+  assert.deepEqual(await yesOf(), begun);
+  for (let twice = 0; twice < 2; twice += 1) turn('moving-end', HERE, HOST, mine);
+  assert.deepEqual([await yesOf(), await fields(HERE)], [{ moves: null, waits: begun.waits }, was]);
+  turn('moving', HERE, HOST, mine);
+  const again = await yesOf();
+  assert.deepEqual([again.waits, again.moves >= begun.moves], [begun.waits, true]);
+  await assert.rejects(list.prepare('UPDATE things SET waits = NULL WHERE id = ?1').bind(HERE).run(), /a wait stays/);
+  // The Worker asks the same tables. A file of today has to wait, and that is written down once.
+  await list.prepare('INSERT INTO things (id, version, waits, moves) VALUES (?1, ?2, 1761393600, 1761393600)').bind(MOVES, VERSION).run();
+  const early = await handle(await boardPut(PARQUET.replaceAll(THING, MOVES), { key: MOVES, body: parquet('', `{"thing":{"id":"${MOVES}","mobility":"moving"}}`) }), { ...source.env, THINGS: list }, source.outside);
+  assert.deepEqual([early.status, /ObjectTooEarly/.test(await early.text()), await list.prepare('SELECT tried FROM things WHERE id = ?1').bind(MOVES).first('tried')], [429, true, 1]);
+  for (const task of ['hold', 'free', 'end', 'full', 'moving', 'moving-end']) {
+    assert.throws(() => turn(task, HERE, HOST, { ...mine, hosted: { [HERE]: 5 } }), task.startsWith('moving') ? /Its yes stands there too/ : /a state does nothing for it/);
     assert.throws(() => turn(task, HERE, 'upload-dev.example.org', mine), /belongs to .* Nothing was changed/);
     assert.throws(() => turn(task, NONE, HOST, mine), /no board was stopped\. There is no such place on this side/);
   }
@@ -127,7 +146,7 @@ test('the step of a deploy makes the tables of production, and the Worker finds 
   }
   prepare(HOST, doubted);
   assert.equal(await stateOf(HERE), 'ended');
-  for (const task of ['hold', 'free', 'full']) assert.throws(() => turn(task, HERE, HOST, mine), /has ended at .*, and that stays so/);
+  for (const task of ['hold', 'free', 'full', 'moving']) assert.throws(() => turn(task, HERE, HOST, mine), /has ended at .*, and that stays so/);
   await list.prepare('DROP TABLE things').run();
   assert.deepEqual([await send(OTHER), await send(THING)], [[503, 'ServiceUnavailable'], [200, undefined]]);
 });

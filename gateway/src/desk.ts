@@ -29,9 +29,11 @@ const LOOK = 'SELECT at FROM passes WHERE yes = ?1 AND at > ?2';
 const MAY = `EXISTS (SELECT 1 FROM passes JOIN gateway WHERE passes.yes = ?2 AND passes.at > ?5 AND gateway.is_open = 1)
   AND ?6 = 0 AND (SELECT count(*) FROM things WHERE made >= ?7 AND id <> ?1) < (SELECT places FROM gateway)`;
 const NOTICE = '(SELECT notice FROM passes WHERE yes = ?2)';
-// A line is never replaced, so this changes one. Only when no board ever used the key, and either the same phone asks again or a day has passed.
-const GIVE_AGAIN = `UPDATE things SET version = ?3, yes = ?2, notice = ${NOTICE}, made = ?4
-  WHERE id = ?1 AND ${MAY} AND yes IS NOT NULL AND bytes = 0 AND valid = 0 AND stopped IS NULL AND version < ?3 AND (yes = ?2 OR made <= ?8) RETURNING version`;
+// A line is never replaced, so this changes one. Only when no board ever used the key, and either the same phone asks again or a day has passed. A yes for
+// moving is the word of the phone before, so another one does not get it.
+const GIVE_AGAIN = `UPDATE things SET version = ?3, yes = ?2, notice = ${NOTICE}, made = ?4,
+  moves = CASE yes WHEN ?2 THEN moves END, moves_notice = CASE yes WHEN ?2 THEN moves_notice END
+  WHERE id = ?1 AND ${MAY} AND yes IS NOT NULL AND bytes = 0 AND tried = 0 AND valid = 0 AND stopped IS NULL AND version < ?3 AND (yes = ?2 OR made <= ?8) RETURNING version`;
 const GIVE = `INSERT INTO things (id, version, yes, notice, made)
   SELECT ?1, ?3, ?2, ${NOTICE}, ?4 WHERE ${MAY} AND ?8 IS NOT NULL AND NOT EXISTS (SELECT 1 FROM things WHERE id = ?1) RETURNING version`;
 

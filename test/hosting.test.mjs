@@ -453,7 +453,7 @@ test('the guide for the app names each setting of both places and both desks, an
   assert.equal(guide.match(/^\| `up\.[a-z0-9_.]+` \|/gm).length, sides[0].length);
   assert.ok(guide.includes(`| The desk | \`https://${PLACES.production.desk.host}\` | \`https://${PLACES.development.desk.host}\` |`));
   const { scripts } = JSON.parse(readFileSync(join(ROOT, 'gateway/package.json'), 'utf8'));
-  const named = ['hosting', 'desk'].flatMap((name) => [...readFileSync(join(ROOT, `docs/${name}.md`), 'utf8').matchAll(/npm run (desk:[a-z:]+)/g)].map(([, script]) => script));
+  const named = ['hosting', 'desk'].flatMap((name) => [...readFileSync(join(ROOT, `docs/${name}.md`), 'utf8').matchAll(/npm run (desk:[a-z:-]+)/g)].map(([, script]) => script));
   assert.deepEqual([...new Set(named)].sort(), Object.keys(scripts).filter((script) => script.startsWith('desk:')).sort());
 });
 

@@ -7,7 +7,8 @@ export type Database = { prepare(query: string): { bind(...values: unknown[]): {
 // How much a Thing may send, as texts of wrangler.toml.
 export type Allowance = { NEW_FILES?: string; NEW_MIB?: string; DAY_MIB?: string };
 export type State = 'new' | 'full' | 'hold' | 'ended';
-export type Place = { version: number; state: State; day: number; dayBytes: number };
+// moves and waits are times in ms, docs/hosting.md#the-yes-of-a-thing-in-the-database. isUnused is true until its board sent a file.
+export type Place = { version: number; state: State; day: number; dayBytes: number; moves?: number; waits?: number; isUnused: boolean };
 
 // A board waits 30 seconds for an answer. There are at most two questions for a file, and source.ts takes up to 25 seconds.
 export const ANSWER_MS = 2000;
@@ -19,7 +20,7 @@ const MIB = 1024 * 1024;
 export const LEAST = 4096;
 
 // The line of the gateway comes back also when there is none of the Thing, so a database that is not ready is no empty list.
-const LOOK_UP = `SELECT gateway.host, things.version, things.stopped, things.valid, things.day, things.day_bytes
+const LOOK_UP = `SELECT gateway.host, things.version, things.stopped, things.valid, things.day, things.day_bytes, things.bytes, things.tried, things.moves, things.waits
   FROM gateway LEFT JOIN things ON things.id = ?1`;
 // The count and the limit are one question, so many files at once cannot pass it together. A Thing that is no longer new has no line here.
 // The limit never ends between a data file and its File Item, or the check would find a fault each day and the Thing would never be full. So the two
@@ -30,6 +31,8 @@ const COUNT_NEW = `UPDATE things SET files = files + ?3, bytes = bytes + ?4, pai
   WHERE id = ?1 AND version = ?2 AND valid = 0 AND stopped IS NULL
   AND (((?3 = 0 OR files + ?3 <= ?5) AND bytes + ?4 <= ?6) OR (pair = ?7 AND bytes + ?4 <= 2 * ?6)) RETURNING files`;
 const COUNT_DAY = 'UPDATE things SET day_bytes = CASE day WHEN ?2 THEN day_bytes ELSE 0 END + ?3, day = ?2 WHERE id = ?1 RETURNING day';
+// Once for each key, so that the desk does not give the place to another phone while the first files wait.
+const MARK_TRIED = 'UPDATE things SET tried = 1 WHERE id = ?1 AND version = ?2 RETURNING tried';
 
 export const ask = async (database: Database, query: string, ...values: unknown[]) => {
   const answer = database.prepare(query).bind(...values).first();
@@ -38,6 +41,9 @@ export const ask = async (database: Database, query: string, ...values: unknown[
   return Promise.race([answer, late]).finally(() => clearTimeout(timer));
 };
 
+// A time of a yes is the start of a quarter of an hour, as in moving.json.
+const isQuarter = (time: unknown) => time === null || (Number.isSafeInteger(time) && (time as number) > 0 && (time as number) % 900 === 0);
+
 // The place of a Thing, or undefined when it has none. It throws when the database does not say, which is never the fault of the board.
 export const placeOf = async (database: Database | undefined, host: string, thing: string): Promise<Place | undefined> => {
   if (!database || !UUID.test(thing)) return undefined;
@@ -45,11 +51,19 @@ export const placeOf = async (database: Database | undefined, host: string, thin
   if (line?.host !== host) throw new Error('this is not the database of this gateway');
   if (line.version === null) return undefined;
   const version = versionOf({ [thing]: line.version as number }, thing);
-  const { stopped, valid, day, day_bytes: dayBytes } = line;
-  const isRight = [null, 'hold', 'ended'].includes(stopped as string | null) && (valid === 0 || valid === 1) && Number.isSafeInteger(day) && Number.isSafeInteger(dayBytes);
+  const { stopped, valid, day, day_bytes: dayBytes, bytes, tried, moves, waits } = line;
+  const isRight = [null, 'hold', 'ended'].includes(stopped as string | null) && (valid === 0 || valid === 1) && Number.isSafeInteger(day) && Number.isSafeInteger(dayBytes)
+    && Number.isSafeInteger(bytes) && (tried === 0 || tried === 1) && isQuarter(moves) && isQuarter(waits) && (moves === null || (waits !== null && (waits as number) <= (moves as number)));
   if (!version || !isRight) throw new Error('the database has a line that cannot be read');
-  return { version, state: stopped as 'hold' | 'ended' | null ?? (valid ? 'full' : 'new'), day: day as number, dayBytes: dayBytes as number };
+  const msOf = (time: unknown) => (time === null ? undefined : (time as number) * 1000);
+  return {
+    version, state: stopped as 'hold' | 'ended' | null ?? (valid ? 'full' : 'new'), day: day as number, dayBytes: dayBytes as number,
+    moves: msOf(moves), waits: msOf(waits), isUnused: valid === 0 && bytes === 0 && tried === 0,
+  };
 };
+
+// A file that has to wait counts as the use of its key. It throws as placeOf does.
+export const markTried = async (database: Database, { version, isUnused }: Place, thing: string) => { if (isUnused) await ask(database, MARK_TRIED, thing, version); };
 
 const numberOf = (text: string | undefined) => {
   if (!/^[1-9]\d{0,8}$/.test(text ?? '')) throw new Error('an allowance is missing or wrong');

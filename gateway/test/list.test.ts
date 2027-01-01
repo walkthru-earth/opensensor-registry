@@ -150,7 +150,7 @@ test('a slow database has two seconds, which leaves source.coop its 25', async (
     await isAsked;
     t.mock.timers.tick(ANSWER_MS - 1);
     if (late) t.mock.timers.tick(1);
-    answer({ host: HOST, version: VERSION, stopped: null, valid: 1, day: 0, day_bytes: 0 });
+    answer({ host: HOST, version: VERSION, stopped: null, valid: 1, day: 0, day_bytes: 0, bytes: 0, tried: 0, moves: null, waits: null });
     assert.equal((await got).status, late ? 503 : 200);
   }
   // The look up and the count, and then the upload.
@@ -189,7 +189,7 @@ test('the tables keep a version that only rises, and each line for good', () => 
   assert.throws(() => sqlite.exec(`INSERT INTO gateway (one, host) VALUES (2, 'x')`));
 });
 
-test('only three files ask the database, and a file of a board changes nothing but counts', () => {
+test('only three files ask the database, and a file of a board changes nothing but counts and that its key is in use', () => {
   const folder = new URL('../src/', import.meta.url);
   const code = Object.fromEntries(readdirSync(folder).map((name) => [name, readFileSync(new URL(name, folder), 'utf8')]));
   assert.deepEqual(Object.keys(code).filter((name) => /\.prepare\(|\bSELECT\b/.test(code[name])), ['desk.ts', 'list.ts', 'report.ts']);
@@ -199,7 +199,7 @@ test('only three files ask the database, and a file of a board changes nothing b
   assert.deepEqual([...code['desk.ts'].matchAll(/\b(?:INSERT INTO|DELETE FROM|UPDATE) (?!SET)(\w+)/g)].map(([text]) => text), ['DELETE FROM passes', 'INSERT INTO passes', 'UPDATE things', 'INSERT INTO things']);
   assert.doesNotMatch(code['list.ts'], /\b(?:INSERT|DELETE|REPLACE|DROP|ALTER)\b|\.(?:exec|batch|run)\(/);
   const changes = [...code['list.ts'].matchAll(/UPDATE things SET ([^]*?)\bWHERE id = \?1/g)].map(([, set]) => [...set.matchAll(/(\w+) = /g)].map(([, field]) => field));
-  assert.deepEqual([changes, code['list.ts'].match(/\bUPDATE\b/g)?.length], [[['files', 'bytes', 'pair'], ['day_bytes', 'day']], 2]);
+  assert.deepEqual([changes, code['list.ts'].match(/\bUPDATE\b/g)?.length], [[['files', 'bytes', 'pair'], ['day_bytes', 'day'], ['tried']], 3]);
   // A value is never put into the text of a question.
   // The two parts of desk.ts that stand in both of its questions are fixed texts too.
   for (const name of ['list.ts', 'desk.ts']) assert.doesNotMatch(code[name].replaceAll(/\$\{(?:MAY|NOTICE)\}/g, ''), /(?:SELECT|WHERE|JOIN)[^'`]*\$\{/, name);
