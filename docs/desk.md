@@ -139,41 +139,38 @@ The choice comes before step 1 and decides every address and setting below, whic
 
 #### When the app offers the page again
 
-**This is the one rule for both pages**, and each other place in this contract points here. `refused` often means only not now, and it never says why. So the app asks again on another day, but not for ever.
+**This is the one rule for both pages**, and each other place in this contract points here. The app offers a page only when the board needs a key or the sensor needs a time, since each new key ends the one before.
 
-1. **A visit begins when the app was able to open the page in the browser.** When the browser did not open, it is none. For one hour after that the app may open the same link again, and all of it is the same visit.
-2. **The next visit is offered 24 hours after the last one began**, and always with the same receipt.
-3. **The app stops after five visits that did not help**, and names hi@walkthru.earth. The first one that counts is the first after which the key or the time was refused, or after which the new key ended before the first file. From then on each visit counts.
-4. **To ask the service again is no visit.** When an answer got lost, the app asks again with the same receipt and without the page.
-5. **Keep the time of the last visit and the count with the receipt**, also over a restart of the app. Both are empty again when the first file was sent, and after that each time `/v1/moving` gives a time. A new receipt, as for the new UUID after a factory reset, starts with none.
-6. **A clock that was set back locks nobody out.** When the time of the last visit is later than the clock of the phone, the app offers the page at once. The count stays.
+1. **A visit begins when the app was able to open the page in the browser.** For one hour the app may open the same link again, and that is the same visit.
+2. **The next visit is offered 24 hours after the last one began**, always with the same receipt, and this goes on for as long as it is needed. Each of the two pages has its own 24 hours. When the last visit is later than the clock of the phone, the clock was set back, and the page is offered at once.
+3. **From the third visit on that brought no first file** the card also says that something may be wrong and names hi@walkthru.earth, beside the button and not in place of it. One count for both pages, and each visit counts. It is empty again after the first file. It decides only about this sentence.
+
+Keep the times and the count with the receipt, also over a restart of the app. A new receipt starts with none. The first line that fits counts.
 
 | What happened | What the app shows | When it offers the page |
 | --- | --- | --- |
-| `GET /v1/state` does not say `open` for this page | For `full`, all places of today are given and new ones come after midnight in UTC. Else, this does not work right now. A sensor that had no visit yet shows nothing for that, as above | When it says `open` |
-| The browser did not open | The page could not be opened | At once |
-| A 503 or no answer | The service does not answer, and the app asks again by itself | Not for this. It asks again for an hour, with longer and longer waits |
-| `refused`, or the board did not take the key, in the hour of the visit | Please say yes on the page. If you did, it does not work right now | The same link, until the hour is over |
-| The hour is over with no key on the board or no time, or the new key ended before the first file | This does not work right now. Please try again, with the day and the time from when on | 24 hours after the visit began |
-| That was the fifth visit that counts | This phone cannot do it. Please write to hi@walkthru.earth with the id of the sensor | Never |
-| The key has ended, and a file was sent before, by step 5 | The same, at once | Never |
-| Page 11 says `server` | The sensor waits and goes on by itself | No need, the key is still good |
+| The key has ended, and a file was sent before, by step 5 | This phone cannot do it. Please write to hi@walkthru.earth with the id of the sensor | Never |
+| Page 11 says `server` | The sensor waits and goes on by itself | Not now, the key is still good |
+| A 503 or no answer | The service does not answer. The app asks again by itself, with no page and with longer and longer waits | The same link, in the hour of the visit |
+| `refused`, or the board did not take the key, in the hour of the visit | Please say yes on the page. If you did, it does not work right now | The same link, in that hour |
+| The hour is over and the key or the time is still missing, or the key ended before the first file | Please try again, with the day and the time from when on | 24 hours after the visit began |
+| A visit is due, and `GET /v1/state` does not say `open` for this page | For `full`, new places come after midnight in UTC. Else, this does not work right now, and before the first visit nothing | When it says `open` |
 
-The app asks for the state before each visit, and it never opens the page by itself. It may ask for the key or the time whenever the person wants, also when the hour is over.
+`refused` never says why, and no answer says that it is for good. The app never opens a page by itself, and it may ask for the key or the time at any moment.
 
 #### When the key has ended
 
-Page 11 says `auth` with `InvalidAccessKeyId`, and the board stops until it gets another key. **The app does what [the one rule](#when-the-app-offers-the-page-again) says.** It takes the page for trips for a sensor with a yes for trips, and the other one for a fixed sensor. It need not know how the key ended. This is only what is behind it, before the first file.
+Page 11 says `auth` with `InvalidAccessKeyId`, and the board stops until it gets another key. **The app does what [the one rule](#when-the-app-offers-the-page-again) says**, with the page for trips for a sensor with a yes for trips and the other one for a fixed sensor. It need not know how the key ended. This is what is behind it, before the first file.
 
-| How the key ended | What `/v1/key` says to this phone after a new yes | Who can help |
-| --- | --- | --- |
-| This phone took a newer key, which never came to the board | 200 | The app |
-| The place is not in the database any more, as after [the database went back in time](hosting.md#when-the-database-goes-back-in-time) | 200, when no list and no store has the sensor | The app |
-| All keys ended by [a new master secret](hosting.md#owner-setup) | 200 | The app |
-| Another phone got the place, since this one did not use it | `refused` while that phone uses it. 200 when that one did not use it for a day either, or for four days after a first file that had to wait | The app on a later day, or a maintainer |
-| A maintainer [ended the place](hosting.md#hold-free-and-end-a-thing) or made [a new key](hosting.md#a-new-key) | `refused` for good | Only a maintainer |
+| How the key ended | What `/v1/key` says to this phone after a new yes |
+| --- | --- |
+| This phone took a newer key, which never came to the board | 200 |
+| The place is not in the database any more, as after [the database went back in time](hosting.md#when-the-database-goes-back-in-time) | 200, when no list and no store has the sensor |
+| All keys ended by [a new master secret](hosting.md#owner-setup) | 200 |
+| Another phone got the place, since this one did not use it | `refused` while that phone uses it, and 200 when it did not for a day, or for four days after a first file that had to wait |
+| A maintainer [ended the place](hosting.md#hold-free-and-end-a-thing) or made [a new key](hosting.md#a-new-key) | `refused` for good, so only a maintainer helps |
 
-A 200 can also come a few days later. The places of a day can be given, and after a first file that had to wait the same phone gets no other key for four days. The five visits of the rule are far enough apart for both.
+After a first file that had to wait a 200 takes up to four days, also for the same phone.
 
 **After the first file in its folder no phone gets another key here.** A test with `up.test` lies in no folder, so after a test alone the desk would give one when the place is gone from the database. The app counts a test as a file all the same, and a maintainer helps.
 
@@ -218,7 +215,7 @@ A board with that target and a phone with no receipt for it get no yes here. Say
 
 1. **Take the receipt.** In case A make one as for a fixed sensor, or use the one that is there for this UUID and side. In case B it has to be the one that is there, and a new one is always refused.
 2. **Open the link** and show the same four characters in the app. A yes waits for one hour. One phone has one yes at a time for a sensor, and the last page counts.
-3. **Only in case A, get the key and give it to the board**, by steps 3 and 4 of the fixed button, but **leave out `up.on=1`**, so the upload stays off until step 7. In case B never ask for a key, but for one that [has ended](#when-the-key-has-ended).
+3. **Only in case A, get the key and give it to the board**, by steps 3 and 4 of the fixed button, but **leave out `up.on=1`**, so the upload stays off until step 7. **Write down with the receipt that the app left it off.** In case B never ask for a key, but for one that [has ended](#when-the-key-has-ended).
 
    **When the key is refused, ask step 4 first.** With a time there, and when the board has the target of the table and page 11 does not say `InvalidAccessKeyId`, this is case B, so go on with step 5. In each other case do what [the one rule](#when-the-app-offers-the-page-again) says. A yes for trips that runs keeps its time with the next key.
 4. **Ask from when on trips count**, when the app is in front again and also by a button.
@@ -243,7 +240,7 @@ A board with that target and a phone with no receipt for it get no yes here. Say
    **On `refused`** the yes can be missing or over, and it can also still be there while a maintainer holds the sensor. Do what [the one rule](#when-the-app-offers-the-page-again) says.
 5. **Look at the clocks.** Compare the phone with the header `date` of that answer. When they differ by more than 2 minutes, set nothing, say that the clock of the phone is wrong, and ask again later. Then set the clock of the board with `SET_TIME`, also when it has one. The wait of each file counts from the day in its name, which is [the clock of the board](hosting.md#files-that-come-too-early).
 6. **Wait until 15 minutes after `from`**, or go on at once when that is over, and show that time in the zone of the phone. Say that nobody should carry the sensor until then, since a Fixed one writes the place where it stood. It can close, and step 4 gives the time again.
-7. **Set the sensor to Moving**, by `thing.mobility` `moving`, when the person presses the button for it, and never before that time and never by itself. Page 1 has to say `moving` after it. Then, in case A, send `up.on=1`. In case B send it only when the person turned the upload off before and wants it on. A sensor that is on Moving already stays so, and then this step is only the upload.
+7. **Set the sensor to Moving**, by `thing.mobility` `moving`, when the person presses the button for it, and never before that time and never by itself. Page 1 has to say `moving` after it. Then send `up.on=1` when the app left the upload off in step 3, **also when the app was closed in between and this is case B by now**, and take that note away. Else send it only when the person turned the upload off before and wants it on. A sensor that is on Moving already stays so, and then this step is only the upload.
 8. **Say what happens to the files from before.** Files that the sensor made as Moving before `from` never go up here. They stay on the card, and the phone can copy them. Say this sentence with the time of `from` and with no number. `refused` on page 11 counts them together with each other file that is not taken and does not say why, so show it as no count of them and as no fault.
 9. **Say what comes next.** Each file comes 24 to 48 hours after it was made, or later, also one made as Fixed after `from`. So the first trip is public on the day after the next one.
 

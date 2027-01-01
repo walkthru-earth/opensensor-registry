@@ -522,9 +522,9 @@ test('a key that ended gets another one by the same phone only before the first 
   }
 });
 
-// The one rule in docs/desk.md#when-the-app-offers-the-page-again. The app comes back a day later, five times at most, and that has to be enough for each
-// refusal that is only for now.
-test('a refusal that is only for now ends within five visits that are a day apart', async () => {
+// The one rule in docs/desk.md#when-the-app-offers-the-page-again. The app comes back each day, so each refusal that is only
+// for now has to end that way.
+test('a refusal that is only for now ends by a visit on a later day', async () => {
   type Desk = Awaited<ReturnType<typeof startTrips>>;
   const set = (text: string) => ({ sqlite }: Desk) => sqlite.exec(text);
   // What is in the way at the first visit, what happens before the second one, and the visit that gives the key.
@@ -557,6 +557,32 @@ test('a refusal that is only for now ends within five visits that are a day apar
   }
 });
 
+test('a phone that comes back each day takes one place a day at most, and none when it is refused', async () => {
+  for (const page of ['trips', 'pass'] as const) {
+    const desk = await startTrips();
+    const { key, later, line, sqlite } = desk;
+    const today = () => sqlite.prepare('SELECT count(*) AS n FROM things WHERE made >= ?').get(Math.floor(desk.source.clock.now / 86_400_000) * 86_400)?.n;
+    // A board that never takes its key. Each day has a key, also the second one of the same hour, and that is one place.
+    for (let day = 0; day < 10; day += 1) {
+      for (let n = 0; n < 2; n += 1) {
+        await desk[page]();
+        assert.equal(typeof (await key())[1].secret, 'string');
+        later(60);
+      }
+      assert.equal(today(), 1);
+      later(UNUSED - 120);
+    }
+    // A place that ended says no each day and changes nothing.
+    sqlite.exec("UPDATE things SET stopped = 'ended'");
+    const before = line();
+    for (let day = 0; day < 10; day += 1) {
+      await desk[page]();
+      assert.deepEqual([await key(), today(), line()], [NOTHING, 0, before]);
+      later(UNUSED);
+    }
+  }
+});
+
 test('in the hour of a visit the same link gives the next key when the first one got lost', async () => {
   for (const page of ['trips', 'pass'] as const) {
     const desk = await startTrips();
@@ -568,6 +594,15 @@ test('in the hour of a visit the same link gives the next key when the first one
       desk.later(60);
     }
   }
+});
+
+test('a person who got a fixed place gets a yes for trips in the same hour, with no new key', async () => {
+  const { pass, key, trips, move, begin, put } = await startTrips();
+  await pass();
+  const secret = (await key())[1].secret;
+  await trips();
+  assert.deepEqual(await move(), [200, { moves: begin() }]);
+  assert.equal((await put(OVERWRITE, secret)).status, 200);
 });
 
 test('after a test alone there is a key only when the place is gone too, and then the time is a later one', async () => {
