@@ -10,9 +10,9 @@ import { join } from 'node:path';
 import { after, test } from 'node:test';
 import YAML from 'yaml';
 import { stacErrors } from '../scripts/lib/collection.mjs';
-import { buildCatalog, childrenOf } from '../scripts/lib/network.mjs';
+import { NETWORK_ID, buildCatalog, childrenOf } from '../scripts/lib/network.mjs';
 import { ROOT, loadSpec } from '../scripts/lib/spec.mjs';
-import { ARCHIVE, OWN_LINE, copyOf, guidesOf, planCopy } from '../scripts/network-copy.mjs';
+import { OWN_LINE, copyOf, guidesOf, planCopy } from '../scripts/network-copy.mjs';
 import { PLAN_FILE } from '../scripts/store-catalog.mjs';
 import { COPY_FILE, upload } from '../scripts/store-upload.mjs';
 
@@ -46,8 +46,9 @@ const storeOf = (files = {}) => ({ files, read: async (path) => (path in files ?
 const plan = (files, { copy, guides, index }) => planCopy(storeOf(files), copy, guides, index);
 // The store after the writes of a plan.
 const written = (files, { writes }) => ({ ...files, ...Object.fromEntries(writes.map(({ path, body }) => [path, body.toString('utf8')])) });
-const OLD = { 'catalog.json': '{"id": "air-quality-archive", "links": []}', 'README.md': '# Air Quality Archive\n', 'AGENTS.md': '# Agent guide\n' };
-const ARCHIVED = Object.fromEntries(Object.entries(OLD).map(([name, text]) => [`${ARCHIVE}/${name}`, text]));
+// An earlier copy of ours, and files of somebody else.
+const OLD = { 'catalog.json': JSON.stringify({ id: NETWORK_ID, links: [{ rel: 'canonical', href: `${SITE}/catalog.json` }] }), 'README.md': `# Old\n${OWN_LINE}\n`, 'AGENTS.md': `# Old\n${OWN_LINE}\n` };
+const FOREIGN = { 'catalog.json': '{"id": "another-catalog", "links": []}', 'README.md': '# Something else\n', 'AGENTS.md': '# Agent guide\n' };
 
 test('the copy lists the Things of all stores as the registry does, and says what it is a copy of', async () => {
   const { site, copy } = made([thing(1), thing(2), thing(3, { status: 'invalid' })]);
@@ -81,11 +82,11 @@ test('the two guides follow the profile, have whole addresses and name each Thin
     `- [Thing 1](<${SITE}/#${idOf(1)}>), a sensor in one place, data since 2026-12-18, [collection.json](<${urlOf(1)}>)`,
     `- [Thing 2](<${SITE}/#${idOf(2)}>), a sensor that moves, [collection.json](<${urlOf(2)}>)`,
   ]);
-  assert.match(guides['README.md'], /^`dev\/` is for development and `_archive\/` is old data\. Both will leave this place\.$/m);
+  assert.match(guides['README.md'], /^`dev\/` is for development and will leave this place\.$/m);
   // Said only while it is true.
   assert.match(guides['README.md'], /^A Thing with `\/dev\/` in its address keeps its files there until the public folder opens\. Its address changes then\.$/m);
   assert.doesNotMatch(made([thing(2)]).guides['README.md'], /public folder/);
-  for (const text of Object.values(guides)) assert.doesNotMatch(text, /opensensor-space-dev/);
+  for (const text of Object.values(guides)) assert.doesNotMatch(text, /opensensor-space-dev|archive/);
   assert.match(guides['README.md'], /does not cover everything in this place/);
   assert.match(guides['README.md'], /^## Add your sensor$/m);
 });
@@ -114,15 +115,15 @@ test('a new root is written with its Catalog last, and a second run writes nothi
   assert.deepEqual(more.writes.map((w) => [w.path, w.etag]), ['README.md', 'catalog.json'].map((name) => [name, etagOf(files[name])]));
 });
 
-test('an old file is replaced only when the archive has the same bytes', async () => {
+test('only a file of ours is replaced, and one of somebody else stops the plan', async () => {
   const now = made([thing(1)]);
-  assert.equal((await plan({ ...OLD, ...ARCHIVED }, now)).writes.length, 3);
-  await assert.rejects(plan(OLD, now), /README\.md is not from this script, and _archive\/air-quality-archive\/README\.md is not a copy/);
+  assert.equal((await plan(OLD, now)).writes.length, 3);
   for (const name of NAMES) {
-    await assert.rejects(plan({ ...OLD, ...ARCHIVED, [`${ARCHIVE}/${name}`]: 'other' }, now), new RegExp(`^Error: ${name.replace('.', '\\.')} is not from`));
+    await assert.rejects(plan({ ...OLD, [name]: FOREIGN[name] }, now), new RegExp(`^Error: ${name.replace('.', '\\.')} is not from this script, so nothing is replaced$`));
+    await assert.rejects(plan({ [name]: FOREIGN[name] }, now), /is not from this script/);
   }
-  // A first upload that stopped half way goes on, and a file that somebody else put there later stays.
-  const files = { ...OLD, ...ARCHIVED, 'README.md': now.guides['README.md'] };
+  // An upload that stopped half way goes on, and a file that somebody else put there later stays.
+  const files = { ...OLD, 'README.md': now.guides['README.md'] };
   assert.deepEqual((await plan(files, now)).writes.map((w) => w.path), ['AGENTS.md', 'catalog.json']);
   await assert.rejects(plan({ ...written({}, await plan({}, now)), 'catalog.json': '{"id": "opensensor-space", "links": []}' }, now), /catalog\.json is not from/);
 });
@@ -167,7 +168,7 @@ test('the command reads three files with no key, and only those three are upload
   writeFileSync(join(site, 'index.json'), JSON.stringify(index));
   writeFileSync(join(site, 'catalog.json'), JSON.stringify(catalog));
   // The texts name the real address, so a run for another one stops.
-  const { url, asked } = await serve({ ...OLD, ...ARCHIVED });
+  const { url, asked } = await serve(OLD);
   const other = await command(url, '--site', site, '--out', out);
   assert.equal(other.status, 1);
   assert.match(other.stderr, /store-root\/README\.md does not have http:/);
@@ -181,7 +182,7 @@ test('the command reads three files with no key, and only those three are upload
   const address = addressOf(url, { copy: true });
   const { writes } = await planCopy(await openS3(store, address), copy, guides, index);
   await savePlan(store, out, address, writes);
-  assert.ok(asked.length === 6 && asked.every((line) => line.startsWith('GET ') && line.endsWith(' no key')), asked.join('\n'));
+  assert.ok(asked.length === 3 && asked.every((line) => line.startsWith('GET ') && line.endsWith(' no key')), asked.join('\n'));
   const calls = [];
   assert.equal(upload(out, STORE, (args) => calls.push(args.join(' ')), COPY_FILE), 3);
   assert.deepEqual(calls.map((call) => / --key (\S+) /.exec(call)[1]), NAMES.map((name) => `opensensor-space/${name}`));
