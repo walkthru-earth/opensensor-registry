@@ -59,7 +59,7 @@ Things. The gateway of development writes only into the folders for Things and a
 - type the folder in each command by hand that writes or deletes, such as `.../opensensor-space-dev/dev/`, and look at `--dryrun` first
 - never delete the product to clean up. Delete the files of one folder.
 
-These old folders are gone from production, the first ones since 2027-01-01. Their files are here and in the second copy, and nowhere else is a copy to rely on.
+These old folders were deleted from production on 2027-01-01. Their files are here and in the second copy, and nowhere else is a copy to rely on.
 
 | Deleted folder | Files | Where they are now |
 | --- | --- | --- |
@@ -69,6 +69,8 @@ These old folders are gone from production, the first ones since 2027-01-01. The
 | `openaq-aggregates/` | 17 | `archive/air-quality-archive/openaq-aggregates/` |
 | `share/` | 1 | `archive/share/` |
 | `_archive/`, a first copy of a part of the old data | 16,047 | The same paths in `archive/` |
+
+`dev/_probe/` was deleted that day too, 3 test files of 227 bytes in all. They have no copy in the archive. The next test upload of a board makes new ones.
 
 `dev/` is not in the archive. What step 8 says about it comes first.
 
