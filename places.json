@@ -1,0 +1,23 @@
+{
+  "account": "walkthru-earth",
+  "production": {
+    "product": "opensensor-space",
+    "folders": ["dev", "things"]
+  },
+  "development": {
+    "product": "opensensor-space-dev",
+    "folders": ["dev", "staging", "poc"],
+    "gateway": {
+      "worker": "opensensor-gateway-dev",
+      "host": "upload-dev.opensensor.space",
+      "folder": "dev",
+      "settings_check": ""
+    },
+    "run": {
+      "account": "registry-catalog-dev",
+      "title": "OpenSensor.Space development",
+      "description": "Data of tests, which can change or go at any time. The network for everyone is at https://registry.opensensor.space."
+    }
+  },
+  "archive": ["archive", "_archive"]
+}

@@ -8,9 +8,9 @@ import { after, test } from 'node:test';
 import YAML from 'yaml';
 import { kindOf } from '../gateway/src/files.ts';
 import { checkOf, secretOf } from '../gateway/src/keys.ts';
-import { hostThing as realHostThing } from '../scripts/host-thing.mjs';
+import { checkLine, hostThing as realHostThing } from '../scripts/host-thing.mjs';
 import { parseEntry } from '../scripts/lib/entry.mjs';
-import { boardSettings, checkKeyFile, endedVersions, folderOf, nextVersion, readHosted, readMaster, readSettings, textOf } from '../scripts/lib/hosting.mjs';
+import { HOSTED_DEV_FILE, boardSettings, checkKeyFile, endedVersions, folderOf, nextVersion, onBothSides, readDevSettings, readHosted, readMaster, readSettings, textOf } from '../scripts/lib/hosting.mjs';
 import { MAX_FILES, MAX_STORED } from '../scripts/lib/plan-guard.mjs';
 import { ROOT, checkout } from '../scripts/lib/spec.mjs';
 import { addressOf } from '../scripts/store-catalog.mjs';
@@ -71,6 +71,39 @@ test('a UUID that is in use is given out only when the maintainer says so', asyn
   assert.deepEqual(Object.keys(readHosted(file)), [A]);
 });
 
+test('a Thing gets a place on one side only, and no option changes that', async () => {
+  const settings = { ...readDevSettings(), SETTINGS_CHECK: await checkOf(MASTER, readDevSettings()) };
+  const [dev, real] = [place(), place({ [B]: 7 })];
+  const asked = [];
+  const go = (id, more = {}, outside = {}) => realHostThing(id, { ...dev.options, dev: true, ...more }, { file: dev.file, other: real.file, things: real.things, settings, now: NOW, fetcher: (url) => { asked.push(url); return dev.empty(); }, ...outside });
+  for (const known of [false, true]) await assert.rejects(go(B, { known }), /in the list of production/);
+  writeFileSync(join(real.things, `${A}.yaml`), '');
+  for (const known of [false, true]) await assert.rejects(go(A, { known }), /has an entry in things\//);
+  rmSync(join(real.things, `${A}.yaml`));
+  assert.deepEqual([readHosted(dev.file), existsSync(dev.options.keyFile), asked], [{}, false, []]);
+  await go(A);
+  assert.deepEqual([Object.keys(readHosted(dev.file)), Object.keys(readHosted(real.file))], [[A], [B]]);
+  assert.match(asked[0], /prefix=opensensor-space-dev%2Fdev%2Fthing%3D/);
+  for (const known of [false, true]) await assert.rejects(hostThing(A, { ...real.options, known }, { file: real.file, other: dev.file, things: real.things, fetcher: real.empty }), /in the list of development/);
+  assert.deepEqual(onBothSides(readHosted(real.file), readHosted(dev.file)), []);
+  assert.deepEqual(onBothSides({ [A]: 1, [B]: 1 }, { [B]: 2 }), [B]);
+  assert.deepEqual(onBothSides(), []);
+  readHosted(HOSTED_DEV_FILE);
+  const board = Object.fromEntries(boardSettings(A, settings));
+  assert.deepEqual([board['up.endpoint'], board['up.prefix'], board['up.host_url']], [`https://${settings.HOSTNAME}`, settings.PREFIX, 'https://source.coop/walkthru-earth/opensensor-space-dev']);
+  // A test has no row in the registry.
+  assert.doesNotMatch(board['up.source_url'], /registry\.opensensor\.space/);
+  assert.ok(board['up.source_url'].length <= 96);
+});
+
+test('the two gateways cannot get one master secret', async () => {
+  const [mine, theirs] = [readDevSettings(), SETTINGS];
+  await assert.rejects(checkLine(MASTER, true, [mine, theirs]), /master secret of the other gateway/);
+  const other = `${MASTER}-another`;
+  assert.equal(await checkLine(other, true, [mine, theirs]), `"settings_check": "${await checkOf(other, mine)}"`);
+  assert.equal(await checkLine(MASTER, false, [theirs, mine]), `SETTINGS_CHECK = "${theirs.SETTINGS_CHECK}"`);
+});
+
 test('no key and no master secret lies in this repository, and no key file is overwritten', async () => {
   const { file, things, options, empty } = place();
   const go = (more, id = A) => hostThing(id, { ...options, ...more }, { file, things, fetcher: empty });
@@ -118,7 +151,7 @@ test('the command shows neither the key nor the master secret', () => {
   }
   // A copy of the repository, so that the whole way changes nothing here. --known asks no store.
   const copy = join(scratch, 'copy');
-  for (const path of ['scripts', 'gateway/src', 'gateway/hosted.json', 'gateway/wrangler.toml', 'package.json', 'spec.json']) cpSync(join(ROOT, path), join(copy, path), { recursive: true });
+  for (const path of ['scripts', 'gateway/src', 'gateway/hosted.json', 'gateway/hosted-dev.json', 'gateway/wrangler.toml', 'package.json', 'places.json', 'spec.json']) cpSync(join(ROOT, path), join(copy, path), { recursive: true });
   const toml = join(copy, 'gateway/wrangler.toml');
   writeFileSync(toml, readFileSync(toml, 'utf8').replace(/^SETTINGS_CHECK = .*$/m, `SETTINGS_CHECK = "${SETTINGS.SETTINGS_CHECK}"`));
   const { status, stdout, stderr } = spawnSync(process.execPath, [join(copy, 'scripts/host-thing.mjs'), A, '--master', options.master, '--key-file', options.keyFile, '--known'], { encoding: 'utf8' });
@@ -277,7 +310,7 @@ test('CI and the deploy both compare the versions with the past', () => {
   assert.equal(scripts.deploy, 'node ready.mjs && wrangler deploy');
   // The script itself, in a copy of the repository with a past of its own.
   const { root, git, commit } = historyOf({ [A]: 5 }, {}, {});
-  for (const path of ['scripts', 'gateway/src', 'gateway/ready.mjs', 'gateway/wrangler.toml', 'package.json', 'spec.json']) cpSync(join(ROOT, path), join(root, path), { recursive: true });
+  for (const path of ['scripts', 'gateway/src', 'gateway/ready.mjs', 'gateway/hosted-dev.json', 'gateway/wrangler.toml', 'package.json', 'places.json', 'spec.json']) cpSync(join(ROOT, path), join(root, path), { recursive: true });
   const ready = (...args) => spawnSync(process.execPath, [join(root, 'gateway/ready.mjs'), ...args], { encoding: 'utf8' });
   commit({});
   assert.equal(ready('--list').status, 0, ready('--list').stderr);
@@ -296,11 +329,41 @@ test('CI and the deploy both compare the versions with the past', () => {
   commit({ [B]: 1 });
   assert.match(ready().stderr, /not main/);
   commit({ [A]: 5 });
-  for (const args of [[], ['--list']]) {
+  for (const args of [[], ['--list'], ['--dev']]) {
     const { status, stderr } = ready(...args);
     assert.equal(status, 1);
     assert.match(stderr, new RegExp(`used before, for ${A}`));
   }
+  // The gateway of development goes out from any branch, with its own list compared with its own past.
+  commit({ [A]: 6 });
+  const listDev = (list) => writeFileSync(join(root, 'gateway/hosted-dev.json'), textOf(list));
+  const places = JSON.parse(readFileSync(join(root, 'places.json'), 'utf8'));
+  writeFileSync(join(root, 'places.json'), JSON.stringify({ ...places, development: { ...places.development, gateway: { ...places.development.gateway, settings_check: '' } } }));
+  assert.match(ready('--dev').stderr, /places\.json is empty/);
+  writeFileSync(join(root, 'places.json'), JSON.stringify({ ...places, development: { ...places.development, gateway: { ...places.development.gateway, settings_check: '0123456789abcdef' } } }));
+  listDev({ [B]: 1 });
+  assert.match(ready('--dev').stderr, /not committed/);
+  commit({ [A]: 6 });
+  assert.equal(ready('--dev').status, 0, ready('--dev').stderr);
+  assert.match(ready('--dev').stdout, /for 1 Things and write them to \S+opensensor-space-dev\/dev$/m);
+  listDev({ [A]: 1 });
+  for (const args of [['--dev'], ['--list']]) assert.match(ready(...args).stderr, new RegExp(`both have ${A}`));
+  // A fault on the side of development stops no deploy of production, since that can be the end of a key.
+  git('checkout', '-q', '-B', 'main');
+  commit({ [A]: 6 });
+  assert.equal(ready().status, 0, ready().stderr);
+  const good = readFileSync(join(root, 'places.json'), 'utf8');
+  writeFileSync(join(root, 'places.json'), JSON.stringify({ ...places, development: { ...places.development, gateway: {} } }));
+  writeFileSync(join(root, 'gateway/hosted-dev.json'), 'x');
+  commit({ [A]: 6 });
+  assert.equal(ready().status, 0, ready().stderr);
+  for (const args of [['--dev'], ['--list']]) assert.equal(ready(...args).status, 1);
+  writeFileSync(join(root, 'places.json'), good);
+  listDev({});
+  commit({ [A]: 6 });
+  listDev({ [B]: 1 });
+  commit({ [A]: 6 });
+  for (const args of [['--dev'], ['--list']]) assert.match(ready(...args).stderr, new RegExp(`hosted-dev\\.json has a version that was used before, for ${B}`));
 });
 
 test('the master secret must be the one of the Worker', async () => {

@@ -1,0 +1,43 @@
+// Runs wrangler for the gateway of development, docs/environments.md. The npm scripts start it.
+//   node dev.mjs check                 bundles it and sends nothing
+//   node dev.mjs deploy                npm run deploy:dev, after ready.mjs --dev
+//   node dev.mjs delete                npm run delete:dev, which asks first
+//   node dev.mjs secret <NAME> < file  npm run secret:dev -- <NAME> < file
+// Its settings come from places.json each time, and each command names their file, so none of them can reach the Worker of production.
+// The package has a name that no Worker has, since wrangler falls back to that one when the settings have none.
+import { spawnSync } from 'node:child_process';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { devConfig } from '../scripts/lib/hosting.mjs';
+import { complain } from '../scripts/lib/text.mjs';
+
+const here = fileURLToPath(new URL('.', import.meta.url));
+const [task, name, ...rest] = process.argv.slice(2);
+const tasks = {
+  check: name === undefined && ['deploy', '--dry-run'],
+  deploy: name === undefined && ['deploy'],
+  delete: name === undefined && ['delete'],
+  secret: ['MASTER_SECRET', 'SOURCE_KEY'].includes(name) && ['secret', 'put', name],
+};
+const args = Object.hasOwn(tasks, task ?? '') && tasks[task];
+if (!args || rest.length > 0) {
+  complain('usage: node dev.mjs check, node dev.mjs deploy, node dev.mjs delete, or node dev.mjs secret <MASTER_SECRET or SOURCE_KEY> < file');
+  process.exit(2);
+}
+const config = join(here, '.dev/wrangler.json');
+let settings;
+try {
+  settings = devConfig();
+} catch (e) {
+  complain(`wrangler was not started, ${e.message}`);
+  process.exit(1);
+}
+mkdirSync(join(here, '.dev'), { recursive: true });
+writeFileSync(config, `${JSON.stringify(settings, null, 2)}\n`);
+// A variable that names an environment of wrangler has no meaning here, and one that names another Worker would win over the settings.
+// wrangler also reads it from a file .env when it is not set or empty, so it gets the right name.
+const env = { ...process.env, CLOUDFLARE_ENV: '', WRANGLER_CI_OVERRIDE_NAME: settings.name };
+const { status, error } = spawnSync(join(here, 'node_modules/.bin/wrangler'), [...args, '--config', config], { stdio: 'inherit', env });
+if (error) complain(`wrangler did not start, ${error.message}. Run npm ci --ignore-scripts in gateway/`);
+process.exitCode = status ?? 1;

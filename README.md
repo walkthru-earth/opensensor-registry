@@ -109,7 +109,8 @@ A pull request is checked only for the entries it changes.
    profile.
 6. Its `id` is the file name.
 7. The address ends in `thing=<uuid>/collection.json`, and its `self`, `child` and
-   `item` links stay in that folder.
+   `item` links stay in that folder. In our own account at source.coop it must be a place of
+   production, since [a test has no entry](docs/environments.md#what-marks-a-test).
 8. The author may make the change, as above. If not, the Collection is not read. A pull request that
    changes a file outside `things/` fails unless its author is a maintainer.
 9. Its store follows the profile, see [below](#the-check-of-the-store). This runs only when
@@ -244,6 +245,7 @@ the files and the rules that hold for all of them.
 | [docs/store-catalogs.md](docs/store-catalogs.md) | The Catalogs inside one store |
 | [docs/network-copy.md](docs/network-copy.md) | The copy of the network Catalog at the root of the product |
 | [docs/hosting.md](docs/hosting.md) | A place for a Thing that has no store, for owners and maintainers |
+| [docs/environments.md](docs/environments.md) | Production and development, and each step of the owner for them |
 | [docs/languages.md](docs/languages.md) | The texts of the pages and how to translate them |
 | [docs/brand.md](docs/brand.md) | The logo, colors and fonts |
 
