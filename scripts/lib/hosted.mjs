@@ -7,7 +7,7 @@ import { UUID } from './hosting.mjs';
 
 // What one run looks at, and how long. A Thing that was left out waits longest the next time. The time of one Thing keeps a slow or a large folder
 // from using up that of the others.
-export const LIMITS = { things: 150, budgetMs: 10 * 60_000, thingMs: 90_000, graceMs: 10_000, againMs: 20_000, sizesMs: 60_000 };
+export const LIMITS = { things: 150, budgetMs: 10 * 60_000, thingMs: 90_000, graceMs: 10_000, sizesMs: 60_000 };
 const THING = /^thing=(.{36})$/;
 
 // The Things of this place. The names of the folders are public, and a Thing of the database with no file has no folder and nothing to look at. What
