@@ -490,6 +490,15 @@ npm run setup
 node .cache/opensensor-validator/$(node -p "require('./spec.json').validator.commit")/bin/cli.mjs --mode deep --max-files 200 --max-months 3 https://data.source.coop/walkthru-earth/opensensor-space/dev/thing=<uuid>/collection.json
 ```
 
+**The registry finds some causes by itself, and this command says nothing about them.** It can even say `PASS`. The log has them in full after `collection.json`, and with these there is no need for the command.
+
+| The log says | What it is |
+| --- | --- |
+| The Thing moves, and the shared place has no yes | [A sensor that moves](#a-sensor-that-moves) |
+| More than so many items or values, larger than so many bytes, or the checks took longer than so many seconds | The Collection is over [a limit of the check](checks.md) |
+| `HTTP` with a number, no answer or the answer stopped early | The store did not give the Collection. Look again after the next run |
+| `with no more in this log` | A text of the document would be in the line. Run the command |
+
 It looks at the newest 200 files, as the build does. Some of its errors are only a warning here, see [the table](../README.md#the-check-of-the-store). What it prints can have texts of the owner in it, so do not copy them into an issue or a pull request.
 
 ### The daily report

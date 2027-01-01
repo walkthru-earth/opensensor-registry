@@ -202,7 +202,7 @@ test('the log says why a Thing is not decided, and nothing about a good one', ()
   const one = { id: ID, status: 'valid', errors: [], warnings: ['OST-CRL-013 A title, 1 found, first collection.json, x'], late: false, isWaiting: false };
   assert.deepEqual(linesOf(one), [`not checked yet ${THING}`, '  OST-CRL-013 A title, 1 found, first collection.json']);
   assert.deepEqual(linesOf({ ...one, result: 'good', isWaiting: true }), [`good ${THING}, with no Collection yet`]);
-  assert.deepEqual(linesOf({ ...one, result: 'faults', status: 'invalid', errors: ['x'] }), [`faults ${THING}`, '  invalid, OST-..., with no more in this log']);
+  assert.deepEqual(linesOf({ ...one, result: 'faults', status: 'invalid', errors: ['x'] }), [`faults ${THING}`, '  invalid, collection.json, with no more in this log']);
   assert.deepEqual(linesOf({ ...one, late: true, warnings: [] }), [`no time ${THING}`]);
 });
 

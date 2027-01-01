@@ -4,6 +4,7 @@ import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:f
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
+import { checkThing } from '../scripts/lib/collection.mjs';
 import { linesOf } from '../scripts/lib/hosted.mjs';
 import { plainLine, ruleOf } from '../scripts/lib/neutral.mjs';
 import { loadSpec } from '../scripts/lib/spec.mjs';
@@ -67,8 +68,39 @@ test('a text of our own stays without what comes after it, and each other one go
   assert.equal(plainLine('the store was not checked in full'), 'the store was not checked in full');
   assert.equal(plainLine(notChecked(`the validator failed, ${WORD}`).warnings[0]), 'the store was not checked');
   assert.equal(plainLine(`the store could not be read, ${WORD}`), 'the store could not be read');
-  assert.equal(plainLine('HTTP 404'), 'HTTP 404');
-  for (const line of [WORD, `/title ${WORD}`, `HTTP 404 ${WORD}`, `the store was not checked ${WORD}`, `x\nOST-ITM-002 ${WORD}`]) assert.equal(plainLine(line), 'OST-..., with no more in this log');
+  for (const line of [WORD, `/title ${WORD}`, `HTTP 404 ${WORD}`, `${WORD}, HTTP 404`, `https://data.example.org/${WORD} x/collection.json, HTTP 404`, `no answer, ${WORD} x`, `the document has more than 5 values ${WORD}`, `the store was not checked ${WORD}`, `x\nOST-ITM-002 ${WORD}`]) assert.equal(plainLine(line), 'collection.json, with no more in this log');
+});
+
+test('a cause that the registry finds itself is in the log, and the address and the texts of the owner are not', async () => {
+  const MOVING = '7c1e4b9a-3d52-4f86-a0b7-e9d2c5f81a46';
+  const doc = { ...JSON.parse(readFileSync(join(spec.folder, 'examples', `thing=${MOVING}`, 'collection.json'), 'utf8')), title: WORD };
+  const url = `https://data.source.coop/walkthru-earth/opensensor-space/dev/thing=${MOVING}/collection.json`;
+  const logOf = async (answer, more) => {
+    const { status, errors, warnings } = await checkThing({ name: null, id: MOVING, entry: { collection: url }, errors: [] }, spec, {
+      tries: 1, lists: { hosted: { [MOVING]: 1 }, moving: {} }, store: async () => assert.fail('no check of the store'), fetcher: async () => (answer instanceof Response ? answer : Response.json(answer)), ...more,
+    });
+    const [, ...lines] = linesOf({ id: MOVING, status, errors, warnings, result: undefined, late: false, isWaiting: false });
+    assert.doesNotMatch(lines.join('\n'), new RegExp(WORD, 'i'));
+    return lines.join('\n');
+  };
+  const free = { lists: { hosted: {}, moving: {} } };
+  for (const [want, answer, more] of [
+    ['invalid, collection.json, the Thing moves, and the shared place has no yes of its owner for that, see docs/hosting.md#a-sensor-that-moves', doc],
+    ['invalid, collection.json, a list or an object of the document has more than 1000 items', { ...doc, keywords: Array(1001).fill(WORD) }],
+    ['invalid, collection.json, the document has more than 20 values', doc, { checkLimits: { values: 20 } }],
+    ['invalid, collection.json, the checks of the document took longer than 0.001 seconds', doc, { ...free, checkLimits: { ms: 1 } }],
+    ['invalid, collection.json, the document is not a STAC Collection', { type: WORD }],
+    ['invalid, collection.json, a Collection has no features', { ...doc, features: [WORD] }],
+    ['invalid, collection.json, stac_version is not 1.1.0', { ...doc, stac_version: WORD }],
+    ['unreachable, collection.json, HTTP 503', new Response(WORD, { status: 503 })],
+    ['unreachable, collection.json, no answer, ECONNRESET', undefined, { fetcher: async () => { throw Object.assign(new TypeError(WORD), { cause: { code: 'ECONNRESET' } }); } }],
+    ['invalid, collection.json, it is larger than 1048576 bytes', new Response(WORD.repeat(200_000))],
+    ['invalid, collection.json, it redirects to no valid address', new Response('', { status: 302 })],
+    ['unread, collection.json, not read, the time for this run was used up', doc, { deadline: 0 }],
+    // The text of a parser and of a schema can have words of the document.
+    ['invalid, collection.json, with no more in this log', new Response(`${WORD} {`)],
+    ['invalid, collection.json, with no more in this log', { ...doc, stac_extensions: [`https://${WORD}.example`] }, free],
+  ]) assert.match(await logOf(answer, more), new RegExp(`^ {2}${want.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'm'), want);
 });
 
 test('a document that is no JSON is not repeated in a note about a map preview', async () => {
