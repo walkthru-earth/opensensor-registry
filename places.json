@@ -16,7 +16,7 @@
       "worker": "opensensor-gateway-dev",
       "host": "upload-dev.opensensor.space",
       "folder": "dev",
-      "settings_check": ""
+      "settings_check": "53269ac00d6a132e"
     },
     "desk": {
       "worker": "opensensor-desk-dev",
