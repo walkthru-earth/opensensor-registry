@@ -7,6 +7,8 @@
 /intake/.wrangler/
 /gateway/node_modules/
 /gateway/.wrangler/
+# dev.mjs writes it at each start, docs/environments.md.
+/gateway/.dev/
 # ready.mjs writes it at each deploy, docs/languages.md.
 /intake/public/lang/index.json
 # A dump can have private data and a key opens a service. Keep both outside of any repository, docs/guest.md.

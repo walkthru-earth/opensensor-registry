@@ -11,6 +11,7 @@ import { join } from 'node:path';
 import { Worker } from 'node:worker_threads';
 import { withCell } from './facts.mjs';
 import { OutOfTime, Unreachable, fetchDocument } from './fetch.mjs';
+import { addressError, storeError } from './places.mjs';
 import { checkStore, notChecked, placeOf } from './store.mjs';
 
 // A check can take the square of the length of a list, so a document of 1 MiB could run for hours. The largest known
@@ -109,6 +110,10 @@ const storeOf = async (store, url, spec, options, collection) => {
 const readThing = async ({ name, id, entry, errors }, spec, options) => {
   const result = { name, id, url: entry?.collection, status: 'invalid', errors: [...errors] };
   if (errors.length > 0) return result;
+  // misplaced keeps an entry of a test out of the whole output, see build.mjs. Any other fault only marks its Thing.
+  const misplaced = (error) => ({ ...result, errors: [error], misplaced: true });
+  const elsewhere = addressError(id, entry.collection, options?.side);
+  if (elsewhere) return misplaced(elsewhere);
   let collection;
   try {
     collection = JSON.parse((await fetchDocument(entry.collection, options)).toString('utf8'));
@@ -120,6 +125,8 @@ const readThing = async ({ name, id, entry, errors }, spec, options) => {
   const limits = { ...CHECK_LIMITS, ...options?.checkLimits };
   const wrong = shapeError(collection) ?? sizeError(collection, limits);
   if (wrong) return { ...result, errors: [wrong] };
+  const foreign = storeError(collection, options?.side);
+  if (foreign) return misplaced(foreign);
   // Only code that calls checkThing can give another check. The tests give one that runs checkCollection once for each
   // document. Neither an entry, a document nor the environment reaches it.
   const { errors: found, facts, factsError, notes } = await (options?.checkCollection ?? checkCollection)(id, entry.collection, collection, spec, limits);

@@ -1120,7 +1120,7 @@ test('the jobs that can sign in run no package and no check, and the settings th
     }
   }
   // No workflow names a secret, and the check knows the bot from a variable.
-  for (const name of ['daily', 'test', 'validate']) assert.doesNotMatch(read(`.github/workflows/${name}.yml`), /\bsecrets\b/, name);
+  for (const name of ['daily', 'dev', 'test', 'validate']) assert.doesNotMatch(read(`.github/workflows/${name}.yml`), /\bsecrets\b/, name);
   assert.deepEqual(YAML.parse(read('.github/workflows/validate.yml')).jobs.entries.steps.at(-1).env, { INTAKE_BOT_LOGIN: '${{ vars.INTAKE_BOT_LOGIN }}' });
   assert.ok(YAML.parse(read('.github/workflows/validate.yml')).on.pull_request.types.includes('edited'));
   // The last rule that matches a path wins, and one without an owner frees it.
@@ -1221,7 +1221,7 @@ test('the upload needs https and no npm package, and stops at the first failed w
   assert.throws(() => upload(planned(), STORE, () => { calls += 1; throw Object.assign(new Error('x'), { stderr: 'PreconditionFailed' }); }), /was not uploaded, PreconditionFailed/);
   assert.equal(calls, 1);
   const bare = folder();
-  for (const path of ['scripts', 'spec.json', 'package.json']) cpSync(join(ROOT, path), join(bare, path), { recursive: true });
+  for (const path of ['scripts', 'places.json', 'spec.json', 'package.json']) cpSync(join(ROOT, path), join(bare, path), { recursive: true });
   const { status, stderr } = spawnSync(process.execPath, [join(bare, 'scripts/store-upload.mjs')], { encoding: 'utf8' });
   assert.equal(status, 2);
   assert.match(stderr, /usage/);

@@ -7,6 +7,8 @@
   <img src="../brand/source-cooperative-light.svg" alt="Source Cooperative" width="182">
 </picture></a>
 
+A board for tests goes to a gateway and a store of its own, see [environments.md](environments.md#the-gateway-of-development).
+
 There are two ways. An owner who has an object store uses their own, and nothing here is needed. An owner without one can get a
 place that is **hosted by [Source Cooperative](https://source.coop)**, with no account there. **The files in it are public under
 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).** Anyone may use them, also for business, when they name the owner.

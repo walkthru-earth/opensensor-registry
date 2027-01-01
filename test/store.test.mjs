@@ -678,7 +678,7 @@ test('the self test passes with the pinned validator and stops a run when it doe
 // the real one.
 const repository = (code, before = '') => {
   const at = folder();
-  for (const path of ['scripts', 'schema', 'brand', 'intake/public/lang', 'spec.json', 'package.json']) cpSync(join(ROOT, path), join(at, path), { recursive: true });
+  for (const path of ['scripts', 'schema', 'brand', 'intake/public/lang', 'places.json', 'spec.json', 'package.json']) cpSync(join(ROOT, path), join(at, path), { recursive: true });
   symlinkSync(join(ROOT, 'node_modules'), join(at, 'node_modules'));
   mkdirSync(join(at, '.cache/opensensor-validator'), { recursive: true });
   symlinkSync(join(ROOT, '.cache/stac-opensensor'), join(at, '.cache/stac-opensensor'));
@@ -1395,7 +1395,7 @@ test('both commands stop before they read a Thing when the validator does not wo
 
 test('the pinned checkouts are installed from their lock files with no script, and the validator without its test packages', () => {
   const at = folder();
-  for (const path of ['scripts', 'spec.json', 'package.json']) cpSync(join(ROOT, path), join(at, path), { recursive: true });
+  for (const path of ['scripts', 'places.json', 'spec.json', 'package.json']) cpSync(join(ROOT, path), join(at, path), { recursive: true });
   const bin = folder({
     git: '#!/bin/sh\nif [ "$3" = rev-parse ]; then basename "$2"; fi\n',
     npm: `#!/bin/sh\necho "$(basename "$(dirname "$PWD")") $*" >> ${JSON.stringify(join(at, 'calls'))}\n`,

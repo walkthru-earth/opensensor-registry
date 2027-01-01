@@ -3,22 +3,28 @@
 // catalog.json, README.md, AGENTS.md, index.json, index.html, favicon.ico, brand/, admin/ when the repository has one, and
 // a folder with an index.html for each other language of intake/public/lang/.
 // A Thing that fails its check stays in index.json with its status and errors, and leaves catalog.json after 30 days.
+// An entry that points at a place for tests is left out of all of it, docs/environments.md.
 // SITE_URL, when set, is where the site is published. The build reads the last index.json there and names it in catalog.json,
 // and the pages name each other and the Portolan browser with it.
 // FORM_SIGN_IN, when true, says that the sign in of admin/ works, and the page then links to it.
 // FORM_GUEST, when true, says that the guest page of the intake Worker works, and the start page of admin/ then links to
 // admin/guest.html, the form without an account.
+// With --dev <folder> it is about a folder of development, docs/environments.md. It has no entries, so the Things are those that lie in
+// the folder, and the site has no address, no history and no form.
 // It does not fail the build, since the store of one owner must not stop the network. A Catalog that is not valid does.
-import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { adminErrors, brandErrors, withGuestLink } from './lib/admin.mjs';
 import { checkThings, stacErrors } from './lib/collection.mjs';
+import { developmentStore, entriesIn, foldersOf } from './lib/development.mjs';
 import { entryNames, readEntry } from './lib/entry.mjs';
 import { lastRead, loadHistory, siteOf } from './lib/history.mjs';
 import { LANGUAGES, readLanguages } from './lib/languages.mjs';
 import { buildCatalog, buildIndex, indexText, isCarried, renderAgents, renderPages, renderReadme } from './lib/network.mjs';
+import { PLACES } from './lib/places.mjs';
 import { ROOT, loadSpec } from './lib/spec.mjs';
 import { selfTest } from './lib/store.mjs';
 import { complain, printable, say } from './lib/text.mjs';
@@ -36,7 +42,13 @@ export const build = async ({ things, out, admin, brand = BRAND, languages = LAN
   // First, since it says which Things were read longest ago.
   const history = await loadHistory(site, options);
   const entries = entryNames(things).map((name) => readEntry(things, name));
-  const results = await checkThings(entries, spec, { shuffle: now, lastRead: (entry) => lastRead(entry, history, now), ...options });
+  const checked = await checkThings(entries, spec, { shuffle: now, lastRead: (entry) => lastRead(entry, history, now), ...options });
+  // A test never shows in the public list, not even as a Thing that fails and not for the 30 days of one that did pass.
+  const results = checked.filter(({ misplaced }) => !misplaced);
+  for (const { name, errors: [why] } of checked.filter(({ misplaced }) => misplaced)) {
+    say(`left out ${name}, ${why}`);
+    if (process.env.GITHUB_ACTIONS) console.log(`::error title=Entry left out::${printable(name).replaceAll('%', '%25')} is not in the right place, see the log of the build step`);
+  }
   const index = buildIndex(results, spec, now, history);
   const catalog = buildCatalog(index, spec, site);
   const errors = await stacErrors(catalog, spec);
@@ -64,15 +76,31 @@ export const build = async ({ things, out, admin, brand = BRAND, languages = LAN
 };
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const { values } = parseArgs({ options: { out: { type: 'string' } } });
-  const out = values.out ? resolve(process.env.INIT_CWD ?? process.cwd(), values.out) : join(ROOT, '_site');
+  const { values } = parseArgs({ options: { out: { type: 'string' }, dev: { type: 'string' } } });
+  const isDev = values.dev !== undefined;
+  const out = values.out ? resolve(process.env.INIT_CWD ?? process.cwd(), values.out) : join(ROOT, isDev ? 'artifacts/development-site' : '_site');
+  if (isDev && !PLACES.development.folders.includes(values.dev)) {
+    complain(`--dev needs a folder of development, ${PLACES.development.folders.join(', ')}`);
+    process.exit(2);
+  }
   // The output folder is deleted first, so it may only be new, empty or an earlier build.
   if (existsSync(out) && !existsSync(join(out, 'index.json'))) {
     complain(`${out} exists and is not an earlier build`);
     process.exit(2);
   }
-  const index = await build({
-    things: join(ROOT, 'things'), out, admin: join(ROOT, 'admin'), now: new Date().toISOString(),
+  const now = new Date().toISOString();
+  const buildDevelopment = async () => {
+    const store = developmentStore(values.dev);
+    const things = mkdtempSync(join(tmpdir(), 'opensensor-development-'));
+    try {
+      entriesIn(things, store, await foldersOf(store));
+      return await build({ things, out, admin: join(things, 'none'), now, options: { side: 'development' } });
+    } finally {
+      rmSync(things, { recursive: true, force: true });
+    }
+  };
+  const index = isDev ? await buildDevelopment() : await build({
+    things: join(ROOT, 'things'), out, admin: join(ROOT, 'admin'), now,
     site: siteOf(process.env.SITE_URL), form: process.env.FORM_SIGN_IN === 'true', guest: process.env.FORM_GUEST === 'true',
   });
   const { things, history } = index;
