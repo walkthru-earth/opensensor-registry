@@ -124,6 +124,21 @@ test('the good store is valid and complete, with and without a listing', async (
   assert.deepEqual([closed.status, closed.errors, closed.complete], ['valid', [], true]);
 });
 
+test('the mobility of a Collection that is not the one of the newest file is a warning, and each file is compared with itself', async () => {
+  const says = (mobility) => (at) => edit(join(at, 'collection.json'), (d) => { d['opensensor:mobility'] = mobility; });
+  // Only the Collection says it, such as when its board wrote the setting before the first file of a trip.
+  const ahead = await readsOf({ root: storeWith(says('moving')) });
+  assert.deepEqual([ahead.status, ids(ahead.errors), ids(ahead.warnings)], ['valid', [], ['OST-COL-009']]);
+  assert.deepEqual([ahead.complete, ahead.settled], [true, true]);
+  // A File Item that differs from its own data file is broken, whatever the Collection says.
+  for (const mobility of ['fixed', 'moving']) {
+    const { status, errors } = await readsOf({ root: storeWith((at) => { says(mobility)(at); edit(join(at, `${ITEM}.json`), (d) => { d.properties['opensensor:mobility'] = 'moving'; }); }) });
+    assert.equal(status, 'invalid', mobility);
+    assert.ok(ids(errors).includes('OST-ITM-008'), errors.join());
+    assert.ok(!ids(errors).includes('OST-ITM-002') && !ids(errors).includes('OST-PQT-008'), errors.join());
+  }
+});
+
 const unlist = (at) => edit(join(at, YEAR, 'catalog.json'), (d) => { d.links = d.links.filter((l) => l.rel !== 'child'); });
 const HOSTS = {
   'no thumbnail': without('thumbnail.png'),
