@@ -47,7 +47,7 @@ guides and for `items.parquet`, which the catalog host writes later, for the thu
 and for a listing. A month Catalog that links a File Item which is gone is a warning too,
 since the stale document is the one of the host. Lost data keeps its own rules. A File Item
 without its Parquet file is `OST-PAR-001`, and with a listing a Parquet file that lost its
-File Item is `OST-PAR-002`. When the store answers 403 for that File Item, it is a failed read,
+File Item is `OST-PAR-002`, once [its board had the time to send it](#a-check-that-meets-an-upload). When the store answers 403 for that File Item, it is a failed read,
 `OST-CRL-001`. Without a listing, a newest File Item that is gone means that the store was not
 checked in full. The thumbnail counts as one only when its `href` is `./` and a
 plain file name that ends in `.png`, `.jpg`, `.jpeg` or `.webp`, in lower case.
@@ -70,19 +70,22 @@ The table in `scripts/lib/store.mjs` sets this.
 
 ### A check that meets an upload
 
-A board sends a data file, then its File Item and then the Collection. So a check can find the first without the second, which is
-`OST-PAR-002`, or a Collection that is behind its files, which is `OST-CRL-008`. Both are right some seconds later.
+A board sends a data file, then its File Item, the oldest first, and the Collection when no other file waits. So a check can find a data file with no
+File Item, or a Collection that is behind its files. opensensor-validator says by the time of the upload whether the rest can still come.
 
-- When one data file without its File Item is the only error of a Thing, or when only its Collection is behind, the run looks at the Thing again.
-  That is 45 seconds after the first look at all Things ended. They wait together, so many of them cost one wait, and only they are read again.
-- **The second answer counts.** A data file that is alone in both looks is an error and marks the Thing as `invalid`. A file whose window ends less
-  than 30 minutes before or after the check is the exception, since a board can still be trying to send the rest. The validator gives a Collection the same time.
-- Another file in the second look is no error by itself, since a board that catches up sends one pair after the other. Its Collection comes after all files that
-  waited. Until then it is older than its File Items, which is `OST-COL-003`, and that is an error at once.
-- What is not decided is a warning and says that the board was sending its newest file. It sets no mark and ends no mark of a fault, and the store
-  counts as not checked in full. This is also so when the 10 minutes leave no time for a second look, or when that one got no answer.
-- Two files that are alone, or another error beside it, are no upload. They count at once.
+| The check finds | While the board can still send the rest | After that |
+| --- | --- | --- |
+| A data file with no File Item | `OST-CRL-013`, for 75 minutes after the upload of the data file | `OST-PAR-002`, an error |
+| A Collection that is behind its files | `OST-CRL-008` on `collection.json`, for 75 minutes, and for up to 8 hours while the board sends files that waited | `OST-COL-003`, an error |
+
+- **Until then nothing is decided.** It is a warning, sets no mark and ends no mark of a fault, and the store counts as not checked in full.
+- When nothing else is an error, the run looks at the Thing again, 45 seconds after the first look at all Things ended. They wait together, so many of them
+  cost one wait, and only they are read again. **The second answer counts.** The first one stays when the 10 minutes leave no time for it, or when it got no answer.
+- An error is final and gets no second look.
+- A store that does not say when a file was uploaded has 30 minutes from the end of the file in place of these times.
 - The daily check of [the shared store](hosting.md#the-daily-report) does the same, and reports nothing for a Thing while it is not decided.
+
+The [README of the validator](https://github.com/walkthru-earth/opensensor-validator#a-board-that-is-still-sending) has the reasons for these times.
 
 The daily run is planned for 02:50 UTC, some minutes after the boards sent their files. GitHub often starts it hours later and at any minute, so the
 second look does the work and not the time.
@@ -203,6 +206,7 @@ A check that did not end does not clear a mark either.
 | `OST-CRL-001`, `OST-CRL-008` or `OST-CRL-011` on a document of the board | Yes, it was not read, or not in full |
 | The same on a document of the host, the thumbnail or a listing | No, the board did not write it |
 | `OST-CRL-001` or `OST-CRL-008` on a File Item that starts after the check and that a full listing does not have, when `OST-NAM-004` names its folder | No, only a left over Catalog of the host names it. The line on `OST-NAM-004` comes first |
+| `OST-CRL-013`, a data file whose File Item can still come | Yes, nobody knows yet whether the pair is good |
 | `OST-CRL-002`, a crash or no time | Yes, the check did not run to its end |
 | `OST-CRL-008` on a folder that is no part of the layout, or on too many names or years | No, none of the newest files is there. The next but one line comes first |
 | `OST-CRL-003` or `OST-CRL-012`, older files or months were left out | No, the check was not asked to read them |

@@ -64,7 +64,6 @@ test('each rule keeps its title, and a path counts only when it is one of the la
 });
 
 test('a text of our own stays without what comes after it, and each other one goes', () => {
-  assert.equal(plainLine('the board was sending its newest file'), 'the board was sending its newest file');
   assert.equal(plainLine('the store was not checked in full'), 'the store was not checked in full');
   assert.equal(plainLine(notChecked(`the validator failed, ${WORD}`).warnings[0]), 'the store was not checked');
   assert.equal(plainLine(`the store could not be read, ${WORD}`), 'the store could not be read');

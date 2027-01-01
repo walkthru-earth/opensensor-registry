@@ -1073,7 +1073,7 @@ test('each reason for a check that is not complete keeps a mark or does not', ()
   const [guide, file, host, picture, store] = ['README.md', `${ITEM}.parquet`, `${MONTH}/catalog.json`, 'thumbnail.png', ''];
   const all = [guide, file, host, picture, store];
   for (const [rule, keeps] of Object.entries({
-    'OST-CRL-001': [guide, file], 'OST-CRL-002': all, 'OST-CRL-008': [guide, file], 'OST-CRL-009': [], 'OST-CRL-010': [guide, file, store], 'OST-CRL-011': [guide, file],
+    'OST-CRL-001': [guide, file], 'OST-CRL-002': all, 'OST-CRL-008': [guide, file], 'OST-CRL-009': [], 'OST-CRL-010': [guide, file, store], 'OST-CRL-011': [guide, file], 'OST-CRL-013': [guide, file],
     'OST-LNK-001': [], 'OST-LNK-005': [],
   })) assert.deepEqual(all.filter((path) => !settled(rule, path)), keeps, rule);
   assert.equal(settled('OST-LNK-001', 'collection.json'), false);

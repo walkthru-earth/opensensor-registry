@@ -6,7 +6,7 @@ const RULE = /^OST-[A-Z]{3}-[0-9]{3}(?= )/;
 const FINDING = /^(OST-[A-Z]{3}-[0-9]{3} [^,]+(?:, [^,]+)*?, [0-9]+ found), first (.*)$/su;
 const PATH = /^(?:the store|collection\.json|thumbnail\.png|(?:year=[0-9]{4}\/(?:month=[0-9]{2}\/(?:day=[0-9]{2}\/data_[0-9]{4}(?:_[0-9]{2})?\.(?:json|parquet)|day=[0-9]{2})?)?)?(?:catalog\.json|README\.md|AGENTS\.md|items\.parquet)?)(?=, )/;
 // The texts of our own code that say why nothing is known. What comes after them can be the text of an error.
-const OURS = ['the board was sending its newest file', 'the store was not checked in full', 'the store was not checked', 'the store could not be read'];
+const OURS = ['the store was not checked in full', 'the store was not checked', 'the store could not be read'];
 
 // For a file of the network, the number of the rule and no more.
 export const ruleOf = (line) => RULE.exec(line)?.[0] ?? 'OST-...';

@@ -5,6 +5,7 @@
 //   listing   false when nobody may list it
 //   more      { folder, count }, so many names of a folder of the Thing that only the listing has
 //   hidden    the start of paths of the Thing that came after the listing, so it does not have them
+//   uploaded  when each path of the Thing was sent, in ms, or one time for all. Without it the store does not say
 //   delay     how long each answer takes, in ms
 //   asked     a list that gets each path that is read
 import { existsSync, lstatSync, readFileSync, readdirSync } from 'node:fs';
@@ -15,7 +16,8 @@ const PREFIX = 'opensensor-space/dev/';
 export const BASE = `${BUCKET}/${PREFIX}`;
 
 const PAGE = 1000;
-export const webFetcher = ({ root, busy = {}, missing = 404, listing = true, more, hidden = [], delay = 0, asked = [] }) => {
+export const webFetcher = ({ root, busy = {}, missing = 404, listing = true, more, hidden = [], uploaded, delay = 0, asked = [] }) => {
+  const sentAt = (path) => (typeof uploaded === 'object' ? uploaded[path] : uploaded);
   // The names of a listing in pieces, so that a very long one is never built in full.
   const namesOf = (prefix) => {
     const thing = prefix.slice(PREFIX.length).split('/')[0];
@@ -27,7 +29,10 @@ export const webFetcher = ({ root, busy = {}, missing = 404, listing = true, mor
     const { names, extra } = namesOf(prefix);
     const count = extra?.startsWith(prefix) ? more.count : 0;
     const size = (key) => lstatSync(join(root, key.slice(PREFIX.length))).size;
-    const entry = (key, bytes) => `<Contents><Key>${key}</Key><Size>${bytes}</Size></Contents>`;
+    const entry = (key, bytes) => {
+      const at = sentAt(key.slice(PREFIX.length).replace(/^[^/]*\//, ''));
+      return `<Contents><Key>${key}</Key>${at === undefined ? '' : `<LastModified>${new Date(at).toISOString()}</LastModified>`}<Size>${bytes}</Size></Contents>`;
+    };
     if (query.has('delimiter')) {
       const inside = [...names, ...(count > 0 ? [`${extra}x`] : [])].map((name) => name.slice(prefix.length));
       const folders = new Set(inside.filter((name) => name.includes('/')).map((name) => name.split('/')[0]));
