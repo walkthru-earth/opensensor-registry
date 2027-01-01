@@ -205,9 +205,9 @@ test('no fault of the copy holds up the Catalogs of the store or the page, and e
   const [build, store] = [jobs.build.steps, jobs.store.steps];
   const at = (steps, name) => steps.find((s) => s.name === name);
   const planned = at(build, 'Plan the copy of the network Catalog');
-  // In build the steps of the copy are the last ones, and none of them can end the job or use up its time.
-  assert.deepEqual(build.slice(-2).map((s) => s.name), ['Plan the copy of the network Catalog', 'Hand the copy over']);
-  for (const step of build.slice(-2)) assert.deepEqual([step['continue-on-error'], step['timeout-minutes']], [true, 3], step.name);
+  // In build only the map previews come after the steps of the copy, and none of them can end the job or use up its time.
+  assert.deepEqual(build.slice(-4, -2).map((s) => s.name), ['Plan the copy of the network Catalog', 'Hand the copy over']);
+  for (const step of build.slice(-4, -2)) assert.deepEqual([step['continue-on-error'], step['timeout-minutes']], [true, 3], step.name);
   // In store everything of the copy comes after the upload of the Catalogs. The first step may only have more reasons to run.
   const first = store.findIndex((s) => /network-copy|Report/.test(JSON.stringify(s)));
   assert.equal(store[first - 1].name, 'Upload the planned files');

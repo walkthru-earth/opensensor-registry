@@ -25,7 +25,8 @@ jobs:
     name: Build
     if: github.repository == 'walkthru-earth/opensensor-registry' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-26.04
-    timeout-minutes: 75
+    # More than all limits of its steps together, which a test adds up.
+    timeout-minutes: 90
     permissions:
       contents: read # To check out the repository
       pages: read # To see whether Pages is set up
@@ -36,6 +37,7 @@ jobs:
       planned: ${{ steps.planned.outcome }}
       copy: ${{ steps.parts.outputs.copy }}
       copied: ${{ steps.copied.outcome }}
+      drawn: ${{ steps.drawn.outcome }}
     steps:
       - name: See which parts are set up
         id: parts
@@ -137,6 +139,27 @@ jobs:
           path: artifacts/network-copy
           retention-days: 1
 
+      # The map preview of each Thing that needs a new one, with no sign in. It
+      # is optional, so a fault of it is a warning here and nothing more.
+      - name: Plan the map previews
+        id: previews
+        if: steps.parts.outputs.store == 'true'
+        continue-on-error: true
+        timeout-minutes: 10
+        env:
+          STORE_URL: ${{ vars.CATALOG_STORE_URL }}
+        run: node scripts/previews.mjs "${STORE_URL}" --minutes 8
+      - name: Hand the map previews over
+        id: drawn
+        if: steps.previews.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: map-previews
+          path: artifacts/previews
+          retention-days: 1
+
   store:
     name: Store
     needs: build
@@ -160,14 +183,14 @@ jobs:
           path: ${{ runner.temp }}/store-plan
       - name: Sign in to Source Cooperative
         id: login
-        if: ${{ !cancelled() && (needs.build.outputs.planned == 'success' || needs.build.outputs.copied == 'success') }}
+        if: ${{ !cancelled() && (needs.build.outputs.planned == 'success' || needs.build.outputs.copied == 'success' || needs.build.outputs.drawn == 'success') }}
         uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
         with:
           role-to-assume: ${{ vars.CATALOG_ROLE_ARN }}
           audience: https://data.source.coop
           sts-endpoint: https://data.source.coop/.sts
           aws-region: us-west-2
-          # Only the two steps that upload get the credentials.
+          # Only the three steps that upload get the credentials.
           output-env-credentials: false
           output-credentials: true
       - name: Upload the planned files
@@ -198,6 +221,27 @@ jobs:
           AWS_REQUEST_CHECKSUM_CALCULATION: when_required
           AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
         run: node scripts/store-upload.mjs "${RUNNER_TEMP}/network-copy" "${COPY_URL}" --network-copy
+      # The map previews come last, and no fault of them ends the job.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        id: previews
+        if: ${{ !cancelled() && needs.build.outputs.drawn == 'success' }}
+        continue-on-error: true
+        timeout-minutes: 3
+        with:
+          name: map-previews
+          path: ${{ runner.temp }}/map-previews
+      - name: Upload the map previews
+        if: ${{ !cancelled() && steps.previews.outcome == 'success' && steps.login.outcome == 'success' }}
+        continue-on-error: true
+        timeout-minutes: 5
+        env:
+          STORE_URL: ${{ vars.CATALOG_STORE_URL }}
+          AWS_ACCESS_KEY_ID: ${{ steps.login.outputs.aws-access-key-id }}
+          AWS_SECRET_ACCESS_KEY: ${{ steps.login.outputs.aws-secret-access-key }}
+          AWS_SESSION_TOKEN: ${{ steps.login.outputs.aws-session-token }}
+          AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+          AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
+        run: node scripts/store-upload.mjs "${RUNNER_TEMP}/map-previews" "${STORE_URL}" --previews
       - name: Report a copy that was not planned
         if: ${{ !cancelled() && needs.build.outputs.copy == 'true' && needs.build.outputs.copied != 'success' }}
         run: |

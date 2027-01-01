@@ -125,6 +125,37 @@ sees it, in a thread with 10 seconds and a limit on memory.
 A link that is published stays in each case. The log names the Thing and the reason. The plan of the others is written and uploaded, and
 then the job `store` fails, so that somebody looks. A Thing with a problem is looked at again in each run.
 
+## The map preview
+
+The Collection of a Thing names `./thumbnail.png`, a picture of its H3 cells, and the spec asks the host for it. After the plan of
+the Catalogs the daily run draws it with `scripts/previews.mjs`.
+
+```sh
+node scripts/previews.mjs https://data.source.coop/<account>/<product>/<prefix>
+```
+
+This changes nothing online. The pictures go into `artifacts/previews/`.
+
+- It is drawn here and not in the host tool of stac-opensensor. That tool writes no picture yet, and the daily run already has the
+  Catalogs, the sign in and the upload with its checks. The drawing itself is the one of the spec, `renderThumbnail` at the commit
+  in [spec.json](../spec.json), so there is no second version of it.
+- It shows cells on a plain ground, with no map and no service of anybody else.
+- It lists nothing. The Catalogs name the File Items, and `grid:code` of a File Item names its cell. The `bbox` of the Collection covers
+  each cell the Thing was ever in, so the run knows when it has them all. A Thing that never moved costs one File Item. For one that
+  moved the run looks for the places where the cell changes, with 100 File Items at most.
+- A picture is drawn only when the cells found fill that `bbox`. Otherwise the one in the store stays and the log says why. A cell where
+  the Thing was only for a short time between two stays in one other cell can be missing, when the others fill the `bbox` without it.
+- **Only a Thing with `opensensor:mobility` `fixed` gets one.** For one that moves each File Item would have to be read each day, and that is
+  not built. `OST-FIL-001` stays a warning there.
+- It is written when there is none yet or when the cells change. A file with this name that is not from here stays.
+- `store-upload.mjs --previews` takes this one name and no other, so no document of a board is in its reach.
+- It comes after the Catalogs and the copy of the network Catalog, and a fault of it is a warning in the run and nothing more. One Thing with a
+  fault does not stop the others.
+- The run of [development](environments.md) makes no pictures.
+
+Tested on 2027-01-01 from a computer. A dry run against the public store made the pictures of both stations. One of them moved once, and a read of
+all its 885 File Items named the same two cells. **Not tested.** An upload to source.coop, which the first daily run with this does.
+
 ## Turn the daily store step on
 
 `.github/workflows/daily.yml` runs once a day at 02:41 UTC, and once when a change
@@ -172,7 +203,7 @@ write, about a day of them.
 
 - To see a plan first, run the script on a computer. **Run workflow** on the
   Actions page does the whole daily job at once.
-- Only the upload step gets the credentials, and the one of the [copy of the network Catalog](network-copy.md).
+- Only the upload step gets the credentials, and those of the [copy of the network Catalog](network-copy.md) and of the [map previews](#the-map-preview).
 - A failed sign in or write, and exit code 3 or 4 of the plan, do not stop the network
   page. The job `store` then fails, so the owner sees it.
 - The access covers the whole product, not one prefix. The environment keeps the
