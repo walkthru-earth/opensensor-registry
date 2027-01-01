@@ -15,6 +15,8 @@ export const ANSWER_MS = 2000;
 export const COUNTED = 32;
 const DAY_MS = 24 * 60 * 60_000;
 const MIB = 1024 * 1024;
+// A smaller file counts as one of this size, so that many tiny ones are not free.
+export const LEAST = 4096;
 
 // The line of the gateway comes back also when there is none of the Thing, so a database that is not ready is no empty list.
 const LOOK_UP = `SELECT gateway.host, things.version, things.stopped, things.valid, things.day, things.day_bytes
@@ -52,10 +54,11 @@ const numberOf = (text: string | undefined) => {
 // Whether a file that is good may go in now. It is asked last, so that only such a file counts. It throws as placeOf does.
 export const mayStore = async (database: Database, { version, state, day, dayBytes }: Place, thing: string, { bytes, isNew }: { bytes: number; isNew: boolean }, allowance: Allowance, now: number, random: () => number) => {
   const [files, all, most] = [numberOf(allowance.NEW_FILES), numberOf(allowance.NEW_MIB) * MIB, numberOf(allowance.DAY_MIB) * MIB];
-  if (state === 'new') return await ask(database, COUNT_NEW, thing, version, isNew ? 1 : 0, bytes, files, all) !== null;
+  const size = Math.max(bytes, LEAST);
+  if (state === 'new') return await ask(database, COUNT_NEW, thing, version, isNew ? 1 : 0, size, files, all) !== null;
   const today = Math.floor(now / DAY_MS);
   if (day === today && dayBytes >= most) return false;
   // A count that fails is no reason to refuse a file of a Thing that was valid before.
-  if (random() * COUNTED < 1) await ask(database, COUNT_DAY, thing, today, bytes * COUNTED).catch(() => console.error('a count failed'));
+  if (random() * COUNTED < 1) await ask(database, COUNT_DAY, thing, today, size * COUNTED).catch(() => console.error('a count failed'));
   return true;
 };

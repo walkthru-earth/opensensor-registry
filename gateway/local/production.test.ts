@@ -29,13 +29,14 @@ test('the step of a deploy makes the tables of production, and the Worker finds 
   assert.deepEqual(await send(OTHER), [200, undefined]);
   assert.deepEqual(await send(OTHER, { secret: await secretOf(MASTER, OTHER, VERSION + 1) }), [403, 'SignatureDoesNotMatch']);
   await assert.rejects(list.prepare('UPDATE things SET version = version - 1').run(), /rises/);
-  await assert.rejects(list.prepare('REPLACE INTO things (id, version) VALUES (?1, 1)').bind(OTHER).run(), /rises/);
+  await assert.rejects(list.prepare('REPLACE INTO things (id, version) VALUES (?1, 1)').bind(OTHER).run(), /never replaced/);
+  await assert.rejects(list.prepare('REPLACE INTO things (id, version) VALUES (?1, ?2)').bind(OTHER, VERSION + 1).run(), /never replaced/);
   await assert.rejects(list.prepare('DELETE FROM things').run(), /stays/);
   // The counts and the states, with the numbers of this database.
   const set = (text: string) => list.prepare(`UPDATE things SET ${text}`).run();
   const counts = () => list.prepare('SELECT files, bytes, day > 0 AS counted FROM things').first();
-  assert.deepEqual(await counts(), { files: 0, bytes: 1, counted: 0 }, 'one byte was sent above');
-  await set(`bytes = ${64 * 1024 * 1024 - 1}`);
+  assert.deepEqual(await counts(), { files: 0, bytes: 4096, counted: 0 }, 'one small file was sent above');
+  await set(`bytes = ${64 * 1024 * 1024 - 4096}`);
   assert.deepEqual([await send(OTHER), await send(OTHER)], [[200, undefined], [429, 'SlowDown']]);
   await set("stopped = 'hold'");
   assert.deepEqual(await send(OTHER), [503, 'ServiceUnavailable']);

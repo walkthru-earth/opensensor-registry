@@ -20,11 +20,11 @@ BEGIN
   SELECT RAISE(ABORT, 'a version only rises');
 END;
 
--- REPLACE takes a line away without the next trigger.
-CREATE TRIGGER things_version_stays BEFORE INSERT ON things
-WHEN EXISTS (SELECT 1 FROM things WHERE id = NEW.id AND version >= NEW.version)
+-- REPLACE takes a line away without the next trigger, and with it all that the line says. So a new key is always an UPDATE.
+CREATE TRIGGER things_line_stays BEFORE INSERT ON things
+WHEN EXISTS (SELECT 1 FROM things WHERE id = NEW.id)
 BEGIN
-  SELECT RAISE(ABORT, 'a version only rises');
+  SELECT RAISE(ABORT, 'a line is never replaced');
 END;
 
 CREATE TRIGGER things_stay BEFORE DELETE ON things

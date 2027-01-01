@@ -129,6 +129,7 @@ Rules that hold in every repo.
   `hosted.json` comes first, and a Thing in it never touches the database. No answer, a late one and a wrong one are 503. Each side has its own, with the name of its Worker and its host name inside. Tests check it.
 - A Thing of the database is new, full, on hold or ended, [docs/hosting.md](docs/hosting.md#the-four-states). Hold and an allowance that is used up are 503 and 429, so the board waits. Only an end is 403. An allowance is asked last, so only a good file counts,
   and the count of a new Thing and its limit are one question. The Worker writes nothing but counts. A Thing in `hosted.json` has none of it. Tests check it.
+  A Worker from before the states reads none, so never go back to one once a Thing has a state.
 - A file in `gateway/migrations/` never changes once it is on main, and a new one only adds. The Worker of before must work with the tables of after, since the tables come first in a deploy.
 - In `gateway/` nothing of a request goes on before its signature, name, size, SHA-256 and content are checked, in the order of
   [docs/hosting.md](docs/hosting.md#what-the-worker-checks). The path is signed, compared and written as one text and never decoded or tidied.

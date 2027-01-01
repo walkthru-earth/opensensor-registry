@@ -374,7 +374,7 @@ A second list of hosted Things is in a small database at Cloudflare, D1, for Thi
 - **For every other key the Worker asks once for each file**, by the UUID. So a change of the list counts from the next file on, with no deploy.
 - **When the database gives no answer in 2 seconds, or a wrong one, the answer is 503.** The board waits and loses nothing. An empty list gives a key that is in no list the same 403 as before.
 - One line has the UUID, the version of the key, [the state](#the-four-states) and rough counts. It has no key, no name and no address. The key is made from the master secret, the UUID and the version, as for a line of the file.
-- **A version only rises and a line is never deleted**, so an old key never works again. The tables themselves refuse both.
+- **A version only rises, and a line is never deleted or replaced**, so an old key never works again. A new key is a change of the line. The tables themselves refuse the rest.
 - **Each side has its own database**, with the name of its Worker. Inside is the host name that it belongs to. A deploy stops at the database of the other side, and the Worker answers 503 and takes nothing from it.
 
 ### The four states
@@ -389,7 +389,7 @@ A Thing in the database has one of them. A Thing in `hosted.json` has none of th
 | Ended | `stopped` is `ended` | Nothing | 403 `InvalidAccessKeyId`. The board stops, and only a new key goes on |
 
 - A change counts from the next file on.
-- **Only a file that passed each other check counts.** Each try counts, also one that source.coop did not take or had already. A Collection, a guide and the second test file replace one that is there, so they count by their bytes only.
+- **Only a file that passed each other check counts.** Each try counts, also one that source.coop did not take or had already. A Collection, a guide and the second test file replace one that is there, so they count by their bytes only. **Each file counts as at least 4 KiB**, so very small ones are not free.
 - **For a new Thing each file is counted before it is written**, so many at once cannot pass the limit together. When that fails the answer is 503.
 - For a full Thing one file in 32 is counted, for 32 of them. So the sum of a day is rough, and the daily workflow has [the exact one](#a-thing-with-too-much-data). When that fails the file goes in all the same.
 - 2,000 files are about 10 days of a board, with a Parquet file and a File Item for each 15 minutes. A board sends its Collection only when no other file waits. So a card with more than that has sent no Collection when it starts to wait, and **the check
@@ -399,12 +399,18 @@ A Thing in the database has one of them. A Thing in `hosted.json` has none of th
 ### Its deploy and its limits
 
 `npm run deploy` makes the database when there is none, adds the tables that are missing from `gateway/migrations/`, and then deploys. `npm run deploy:dev` does the same for development. So there is no step of its own.
-It needs the same sign in as a deploy. When it stops, nothing was deployed and the Worker at Cloudflare goes on as before.
+It needs the same sign in as a deploy. With more than one account at Cloudflare, set `CLOUDFLARE_ACCOUNT_ID` to the one that has the domain.
+
+- **When it stops, nothing was deployed**, and the Worker at Cloudflare goes on as before. So **a key that this deploy should end goes on too**, also one of `hosted.json`. A deploy needs the service of the database, and when that one is away it stops. When the key cannot wait, stop
+  all hosted uploads with the service account, as in [End the key of one Thing](#end-the-key-of-one-thing). The boards wait and lose nothing.
+- **Never delete the database while the Worker uses it.** Each Thing that is only in the database waits with a 503, its version is gone, and each later deploy makes a new database and then stops. *Way out.* Go the way back below first, which is a deploy without the block. Then put the block in again and deploy. That one
+  is empty, so each Thing that was only in the old one needs a new line and a new key.
 
 *Check.* The output of the deploy has the line `The database opensensor-gateway is ready for` with the host name.
-*Way back.* Take the block `[[d1_databases]]` out of `gateway/wrangler.toml` in a pull request and deploy. Then `hosted.json` is the whole list, and each Thing that is only in the database gets a 403 and stops. The database stays as it is.
+*Way back.* Take the block `[[d1_databases]]` out of `gateway/wrangler.toml` in a pull request and deploy. Then `hosted.json` is the whole list, and each Thing that is only in the database gets a 403 and stops. The database stays as it is. Some tests want the block and fail without it. They are `each side has a database of its own` and `a deploy makes its database once` in `npm test`, and the one of production in `npm run test:local`. So the check of that pull request is red, and that is expected.
+*Way back to the version without states.* Only while no Thing in the database has a state. That version reads none, so a Thing on hold or ended could upload again.
 
-**Limits.** The free plan has 100,000 rows written a day [15]. A new Thing writes one for each file and a full one for one file in 32. When they are used up, a new Thing waits and a full one goes on. It also has 5 million rows read a day [15], and by its query one file reads two, which was not measured there. When they are used up, a Thing in the database waits until midnight UTC, and one in `hosted.json` notices nothing. The database can go back to any minute of the last 7 days [16]. That brings
+**Limits.** The free plan has 100,000 rows written a day [15]. A new Thing writes one for each file and a full one for one file in 32. It also has 5 million rows read a day [15]. By the numbers of the local D1 one file reads four at most, which was not measured at Cloudflare. **When one of the two is used up, no question gets an answer until midnight UTC** [15], so each Thing in the database waits with a 503, also a full one. One in `hosted.json` notices nothing. Both limits are for the whole account, so the database of development uses them too. The database can go back to any minute of the last 7 days [16]. That brings
 an older version back too, so give each Thing whose key was changed since then another new one.
 
 ## Owner setup

@@ -16,7 +16,7 @@ export const prepareDatabase = ({ name, host, config, env = process.env, where =
   const wrangler = (args, isRead = false) => {
     const { status, stdout, error } = spawnSync(join(here, 'node_modules/.bin/wrangler'), ['d1', ...args, '--config', config], { encoding: 'utf8', stdio: ['ignore', isRead ? 'pipe' : 'inherit', 'inherit'], env });
     if (error) throw new Error(`wrangler did not start, ${error.message}. Run npm ci --ignore-scripts in gateway/`);
-    if (status !== 0) throw new Error(`the database ${name} is not ready, wrangler d1 ${args[0]} failed. Run npx wrangler login when it asks for a sign in, and then this again`);
+    if (status !== 0) throw new Error(`the database ${name} is not ready, wrangler d1 ${args[0]} failed. Run npx wrangler login when it asks for a sign in, or set CLOUDFLARE_ACCOUNT_ID when you have more than one account, and then this again`);
     return isRead ? JSON.parse(stdout) : undefined;
   };
   if (!/^[a-z0-9.-]+$/.test(host)) throw new Error('the host name is none');

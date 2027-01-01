@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { after, test } from 'node:test';
 import { handle, type Env } from '../src/index.ts';
 import { secretOf } from '../src/keys.ts';
-import { COUNTED, type Database } from '../src/list.ts';
+import { COUNTED, LEAST, type Database } from '../src/list.ts';
 import { readDevSettings, readSettings } from '../../scripts/lib/hosting.mjs';
 import { startDatabase } from './database.ts';
 import { COLLECTION, CREATE, HOST, ITEM, MASTER, NOW, OTHER, OVERWRITE, PARQUET, THING, VERSION, amzDate, boardPut, collection, item, parquet, startSource, type Change } from './support.ts';
@@ -43,7 +43,7 @@ test('a new Thing can send so many files, and then it waits', async () => {
   const { source, send, now, set } = await start({ files: 1997 });
   for (const n of [11, 12, 13]) assert.deepEqual(await send(at(n)), GOOD);
   assert.deepEqual(await send(at(14)), WAIT);
-  assert.deepEqual(now(), { files: 2000, bytes: 3 * body.length, day: 0, day_bytes: 0 });
+  assert.deepEqual(now(), { files: 2000, bytes: 3 * LEAST, day: 0, day_bytes: 0 });
   // What replaces a file adds none, so the Collection can still change.
   assert.deepEqual(await send(OVERWRITE), GOOD);
   assert.deepEqual(await send(COLLECTION, { body: mine(JSON.stringify(collection(source.env.UPSTREAM))) }), GOOD);
@@ -55,9 +55,19 @@ test('a new Thing can send so many files, and then it waits', async () => {
 });
 
 test('a new Thing can send so many bytes, to the last one', async () => {
-  const { send, now } = await start({ bytes: 64 * MIB - 2 * body.length });
+  const { send, now } = await start({ bytes: 64 * MIB - 2 * LEAST });
   assert.deepEqual([await send(at(11)), await send(at(12)), await send(at(13)), await send(OVERWRITE)], [GOOD, GOOD, WAIT, WAIT]);
   assert.deepEqual(now(), { files: 2, bytes: 64 * MIB, day: 0, day_bytes: 0 });
+});
+
+test('a small file counts as 4 KiB and a larger one as what it is', async () => {
+  const { send, now } = await start();
+  const fill = 4096 - body.length + 'rows'.length;
+  for (const [n, [rows, more]] of ([[0, 4096], [fill, 4096], [fill + 1, 4097]] as const).entries()) {
+    const before = now().bytes as number;
+    assert.deepEqual(await send(at(11 + n), { body: parquet('', `{"thing":{"id":"${OTHER}","mobility":"fixed"}}`, 'r'.repeat(rows)) }), GOOD);
+    assert.equal(now().bytes, before + more);
+  }
 });
 
 test('many files at once cannot pass the limit together', async () => {
@@ -92,7 +102,7 @@ test('a valid Thing has so many bytes in one day, and the next day starts again'
   // The first file of a day that is written down starts the count again.
   source.outside.random = () => 0;
   assert.deepEqual(await send(at(13), { date: amzDate(tomorrow) }), GOOD);
-  assert.deepEqual([now().day, now().day_bytes, now().files], [DAY + 1, COUNTED * body.length, 1_000_000]);
+  assert.deepEqual([now().day, now().day_bytes, now().files], [DAY + 1, COUNTED * LEAST, 1_000_000]);
 });
 
 test('one file in 32 is written down, for 32, which comes near the real sum', async () => {
@@ -100,8 +110,8 @@ test('one file in 32 is written down, for 32, which comes near the real sum', as
   let n = 0;
   source.outside.random = () => (n++ % 64) / 64;
   for (let file = 0; file < 64; file += 1) assert.deepEqual(await send(at(11 + file)), GOOD);
-  assert.deepEqual([now().day, now().day_bytes], [DAY, 64 * body.length]);
-  for (const [random, more] of [[1 / COUNTED, 0], [1 / COUNTED - 0.001, COUNTED * 7]] as const) {
+  assert.deepEqual([now().day, now().day_bytes], [DAY, 64 * LEAST]);
+  for (const [random, more] of [[1 / COUNTED, 0], [1 / COUNTED - 0.001, COUNTED * LEAST]] as const) {
     const before = now().day_bytes as number;
     source.outside.random = () => random;
     assert.deepEqual(await send(OVERWRITE, { body: 'seven b' }), GOOD);
