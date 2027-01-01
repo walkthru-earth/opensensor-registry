@@ -37,7 +37,7 @@ export const foldersOfIndex = (history, store) => [...history.things.values()]
 // The Thing that a link of a root Catalog of the store names. Only a UUID is one. Any other child is a dataset of somebody else.
 export const thingOf = (link) => (link?.rel === 'child' ? [/^(?:\.\/)?thing=([^/]+)\/collection\.json$/.exec(link.href)?.[1]].find((id) => UUID.test(id ?? '')) : undefined);
 
-// The same from the root Catalog, for a run that lost the last index. The planner keeps each link there, so a listing that lacks a Thing does not hide it
+// The same from the root Catalog, for a run on a site that has no last index. The planner keeps each link there, so a listing that lacks a Thing does not hide it
 // then. It is checked as a new one, so one whose data is gone does not come in.
 export const foldersOfRoot = (page) => {
   const { links } = JSON.parse(page?.body.toString('utf8') ?? '{}');

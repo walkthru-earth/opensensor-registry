@@ -765,7 +765,7 @@ const web = webFetcher({ root: ${JSON.stringify(storeWith())} });
 globalThis.fetch = (...args) => { writeFileSync(${JSON.stringify(asked)}, 'x'); return web(...args); };
 ${before}`);
   const run = (script, env = {}) => spawnSync(process.execPath, ['--import', pathToFileURL(join(at, 'fetch.mjs')).href, join(at, 'scripts', script)], { encoding: 'utf8', env: { PATH: process.env.PATH, ...env } });
-  return { run, wasRead: () => existsSync(asked) };
+  return { run, at, wasRead: () => existsSync(asked) };
 };
 
 test('both commands show the warnings of a store as plain text, and the build says when it was last checked', () => {
@@ -1420,6 +1420,26 @@ syncBuiltinESMExports();`;
   const part = repository(code).run('validate.mjs');
   assert.equal(part.status, 0, part.stderr);
   assert.match(part.stdout, /^valid .*\n {2}warning, the store was not checked in full$/m);
+});
+
+test('the command stops with an error when the last index cannot be read, and leaves the site that is there', () => {
+  // The site has no index on the first run, and on the next one it gives no good answer.
+  const { run, at } = repository(`if (!target.startsWith('https:')) return real.validate(target, options); ${EMPTY}`, `
+const stores = globalThis.fetch;
+globalThis.fetch = async (url, ...more) => (url === 'https://net.example.org/index.json' ? new Response('50% busy', { status: Number(process.env.ANSWER) }) : stores(url, ...more));`);
+  const env = { SITE_URL: 'https://net.example.org', GITHUB_ACTIONS: 'true' };
+  const first = run('build.mjs', { ...env, ANSWER: '404' });
+  assert.equal(first.status, 0, first.stderr);
+  assert.match(first.stdout, /^::warning title=History::the site has no index\.json/m);
+  const index = () => readFileSync(join(at, '_site/index.json'), 'utf8');
+  const before = index();
+  const { status, stdout, stderr } = run('build.mjs', { ...env, ANSWER: '503' });
+  assert.equal(status, 1);
+  assert.match(stderr, /^the last index\.json could not be read in 3 tries, HTTP 503\. The build stops here/m);
+  assert.doesNotMatch(stderr, /^ {4}at /m);
+  assert.match(stdout, /^::error title=History::the last index\.json could not be read in 3 tries, HTTP 503/m);
+  assert.doesNotMatch(stdout, /Written to/);
+  assert.equal(index(), before);
 });
 
 test('without time the build says in its log what it did not read, and the validate command fails', () => {

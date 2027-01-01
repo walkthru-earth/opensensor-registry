@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import childProcess, { execFile, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
@@ -19,7 +19,7 @@ import { placeErrors, placeNotes } from '../scripts/lib/document.mjs';
 import { changedNames, parseEntry, readEntry } from '../scripts/lib/entry.mjs';
 import { factsOf, short } from '../scripts/lib/facts.mjs';
 import { fetchDocument } from '../scripts/lib/fetch.mjs';
-import { GRACE_DAYS, carry, lastRead, loadHistory, siteOf } from '../scripts/lib/history.mjs';
+import { GRACE_DAYS, HistoryUnread, carry, lastRead, loadHistory, siteOf } from '../scripts/lib/history.mjs';
 import { authorOf, ownershipErrors, pathErrors } from '../scripts/lib/ownership.mjs';
 import { LANGUAGES, readLanguages } from '../scripts/lib/languages.mjs';
 import { buildCatalog, buildIndex, indexText, renderPages, renderReadme } from '../scripts/lib/network.mjs';
@@ -283,16 +283,52 @@ test('a failing Thing stays linked with its last known data for the grace period
   assert.deepEqual([back.thing.status, back.thing.unreachable_since, back.thing.invalid_since, back.children.length], ['valid', null, null, 1]);
 });
 
-test('a history that cannot be read does not stop the build and is named in the index', async () => {
+test('a last index that cannot be read stops the build before a Thing is read, and what was built stays', async () => {
   const things = folder({ [`${FIXED}.yaml`]: yamlOf(FIXED) });
-  const make = async (page) => build({ things, out: join(scratch, 'lost'), admin: join(scratch, 'none'), now: day(0), site: SITE,
-    options: fast({ [`${SITE}/index.json`]: page, [urlOf(FIXED)]: 'null' }) });
-  for (const page of [() => new Response('no', { status: 503 }), '<html>', '{}']) {
-    const { history, things: [thing] } = await make(page);
-    assert.equal(history.status, 'unavailable');
-    assert.match(history.message, /could not be read/);
-    assert.deepEqual([thing.stale, thing.invalid_since], [false, day(0)]);
+  const out = join(scratch, 'lost');
+  // Each answer of the site in its order, and the last one again after that.
+  const make = async (...answers) => {
+    const asked = [];
+    const { fetcher, ...options } = fast({ [urlOf(FIXED)]: 'null' });
+    const site = async (url, ...more) => {
+      asked.push(url);
+      if (url !== `${SITE}/index.json`) return fetcher(url, ...more);
+      const answer = answers.length > 1 ? answers.shift() : answers[0];
+      if (answer instanceof Error) throw answer;
+      return typeof answer === 'number' ? new Response('no', { status: answer }) : new Response(answer);
+    };
+    const index = await build({ things, out, admin: join(scratch, 'none'), now: day(1), site: SITE, options: { ...options, fetcher: site } }).catch((e) => e);
+    return { index, tries: asked.filter((url) => url === `${SITE}/index.json`).length, others: asked.filter((url) => url !== `${SITE}/index.json`).length };
+  };
+  const last = JSON.stringify({ things: [{ id: FIXED, collection: urlOf(FIXED), status: 'invalid', stale: true, title: 'Kept', invalid_since: day(0), last_checked: day(0) }] });
+  const good = await make(last);
+  assert.deepEqual([good.index.history.status, good.tries, good.index.things[0].invalid_since], ['loaded', 1, day(0)]);
+  const files = () => readdirSync(out, { recursive: true, withFileTypes: true }).filter((e) => e.isFile()).map((e) => join(e.parentPath, e.name)).sort().map((path) => [path, readFileSync(path, 'base64'), statSync(path).mtimeMs]);
+  const before = files();
+  assert.ok(before.length > 5);
+  for (const [answers, why] of [
+    [[503], /HTTP 503/], [[403], /HTTP 403/], [[429], /HTTP 429/], [[410], /HTTP 410/], [[new TypeError('x')], /no answer, TypeError/], [['<html>'], /it is not JSON/], [[''], /it is not JSON/],
+    [[last.slice(0, -5)], /it is not JSON/], [['{}'], /no list of things/], [['null'], /no list of things/], [['{"things": {}}'], /no list of things/],
+    // One try that says something else than 404 is enough, since the index may be there.
+    [[503, 404, 404], /HTTP 503/], [[404, 404, '<html>'], /it is not JSON/],
+  ]) {
+    const { index, tries, others } = await make(...answers);
+    assert.ok(index instanceof HistoryUnread, `${answers}`);
+    assert.match(index.message, /^the last index\.json could not be read in 3 tries, .*what is published stays as it is/);
+    assert.match(index.message, why);
+    assert.deepEqual([tries, others], [3, 0], `${answers}`);
+    assert.deepEqual(files(), before);
   }
+  // A short fault costs nothing, also an answer that is no index.
+  for (const answers of [[503, last], ['<html>', '{}', last], [new TypeError('x'), 404, last]]) {
+    const wanted = answers.length;
+    const { index, tries } = await make(...answers);
+    assert.deepEqual([index.history.status, tries, index.things[0].invalid_since], ['loaded', wanted, day(0)]);
+  }
+  // The site says each time that it has none, as on the first run.
+  const first = await make(404);
+  assert.deepEqual([first.index.history.status, first.tries, first.index.things[0].invalid_since, first.index.things[0].stale], ['missing', 3, day(1), false]);
+  assert.match(first.index.history.message, /has no index\.json/);
   assert.equal((await loadHistory(undefined)).status, 'off');
   assert.equal(siteOf('https://a.example/x/'), 'https://a.example/x');
   assert.throws(() => siteOf('http://a.example'), /not an https address/);
@@ -929,10 +965,8 @@ test('a new Thing that was not read is in the index as unread, not in the Catalo
   const history = await loadHistory(SITE, fast({ [`${SITE}/index.json`]: again.text }));
   assert.deepEqual([FIXED, MOVING].map((id) => lastRead(entryOf(id), history, day(3))), [Date.parse(day(0)), 0]);
   // No last index means nothing to keep, for each Thing.
-  for (const lost of [undefined, '<html>']) {
-    const { index, children } = await runOf([FIXED], day(1), lost, noTime);
-    assert.deepEqual([index.things[0].status, index.things[0].last_checked, children], ['unread', null, []]);
-  }
+  const { index, children } = await runOf([FIXED], day(1), undefined, noTime);
+  assert.deepEqual([index.things[0].status, index.things[0].last_checked, children], ['unread', null, []]);
   // An entry with a wrong form needs no read, so it is invalid also without time.
   const [wrong] = await checkThings([{ name: 'x.yaml', errors: ['wrong'] }], spec, noTime);
   assert.equal(wrong.status, 'invalid');
@@ -1179,6 +1213,36 @@ test('no backup and no key is in the repository, and git ignores one that is put
   const paths = [...docs.matchAll(/--output (\S+)|< ("[^"]*\.pem")|\brm ("[^"]*"|\S+)/g)].map((m) => m[1] ?? m[2] ?? m[3]);
   assert.ok(paths.length >= 2);
   for (const path of paths) assert.match(path, /^"\$HOME\//);
+});
+
+test('nothing is published when the build failed', () => {
+  const { jobs } = YAML.parse(readFileSync(join(ROOT, '.github/workflows/publish.yml'), 'utf8'));
+  // Without one of these words GitHub adds success() to a condition.
+  const always = /always\(|failure\(|cancelled\(/;
+  const { steps } = jobs.build;
+  const at = steps.findIndex((s) => s.run === 'node scripts/build.mjs');
+  assert.ok(at > 0);
+  assert.equal(steps[at]['continue-on-error'], undefined);
+  assert.equal(jobs.build['continue-on-error'], undefined);
+  assert.ok(steps.slice(0, at).every((s) => !/upload|deploy/.test(s.uses ?? '')));
+  assert.match(steps[at + 1].uses, /^actions\/upload-pages-artifact@/);
+  for (const step of steps.slice(at + 1)) assert.doesNotMatch(String(step.if), always, step.name);
+  assert.deepEqual(Object.keys(jobs).sort(), ['build', 'deploy', 'store']);
+  for (const name of ['store', 'deploy']) {
+    assert.equal(jobs[name].needs, 'build');
+    assert.doesNotMatch(jobs[name].if, always, name);
+  }
+});
+
+test('the guide for agents and the page in each language say which failing Things stay linked after the 30 days', async () => {
+  const out = join(scratch, 'grace-text');
+  await build({ things: folder({ [`${FIXED}.yaml`]: yamlOf(FIXED) }), out, admin: join(scratch, 'none'), now: day(0), options: fast({ [urlOf(FIXED)]: example(FIXED) }) });
+  const read = (path) => readFileSync(join(out, path), 'utf8');
+  assert.match(read('AGENTS.md'), /failed for less than 30 days\.[^]*In the shared store of this network a Thing that fails and sends nothing any more stays linked after that, for as long as its data is there\./);
+  const said = { en: /stays in the Catalog for 30 days\..* In the shared store a Thing that fails and sends nothing any more stays for as long as its data is there/,
+    'ar-EG': /بيفضل في الكتالوج 30 يوم\..* وفي مساحة التخزين المشتركة، .*ومبقاش يبعت حاجة بيفضل طول ما بياناته موجودة/ };
+  assert.deepEqual(Object.keys(said).sort(), languages.map((l) => l.tag).sort(), 'a new language needs its line here');
+  for (const [n, { tag }] of languages.entries()) assert.match(read(n === 0 ? 'index.html' : `${tag}/index.html`), said[tag], tag);
 });
 
 test('the store plan is kept out of the checkout and uploaded from where it was put', () => {

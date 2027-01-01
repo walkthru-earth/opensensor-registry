@@ -7,7 +7,7 @@
 // into the store. store-upload.mjs does that with the plan, in the job that can sign in.
 //
 // It stops and plans nothing when
-// 1. the new Catalog is not valid or links no Thing, or loses one only because this run could not read the last index
+// 1. the new Catalog is not valid or links no Thing, or loses one only because this run had no last index
 // 2. a file that is there now is not from here.
 import { readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
@@ -84,7 +84,7 @@ export const planCopy = async (store, copy, guides, index) => {
   const files = { ...guides, 'catalog.json': `${JSON.stringify(copy, null, 2)}\n` };
   const now = Object.fromEntries(await Promise.all(Object.keys(files).map(async (name) => [name, await store.read(name)])));
   const lost = forgotten(now['catalog.json'] && catalogOf(now['catalog.json']), copy, index);
-  if (lost.length > 0) throw new Error(`the last index was not read, and without it ${lost.length} Things would leave the copy, first ${lost[0]}. It stays as it is`);
+  if (lost.length > 0) throw new Error(`there was no last index, and without it ${lost.length} Things would leave the copy, first ${lost[0]}. It stays as it is`);
   const writes = [];
   for (const [path, text] of Object.entries(files)) {
     const body = Buffer.from(text);

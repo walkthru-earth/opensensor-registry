@@ -102,8 +102,8 @@
       "text": "متحرك"
     },
     "grace": {
-      "en": "A Thing that fails its check stays in the Catalog for {days} days. Time that ends with a run that had no time to check it does not count.",
-      "text": "الجهاز اللي ميعديش من الفحص بيفضل في الكتالوج {days} يوم. الوقت اللي بيخلص بتشغيل ملحقش يفحصه مش بيتحسب."
+      "en": "A Thing that fails its check stays in the Catalog for {days} days. Time that ends with a run that had no time to check it does not count. In the shared store a Thing that fails and sends nothing any more stays for as long as its data is there, and its status still says that it fails.",
+      "text": "الجهاز اللي ميعديش من الفحص بيفضل في الكتالوج {days} يوم. الوقت اللي بيخلص بتشغيل ملحقش يفحصه مش بيتحسب. وفي مساحة التخزين المشتركة، الجهاز اللي ميعديش من الفحص ومبقاش يبعت حاجة بيفضل طول ما بياناته موجودة، وحالته بتفضل تقول إنه مش بيعدي."
     },
     "last_run": {
       "en": "Last run {time}.",

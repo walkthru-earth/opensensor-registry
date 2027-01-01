@@ -12,7 +12,8 @@
 // admin/guest.html, the form without an account.
 // With --dev <folder> it is about a folder of development, docs/environments.md. It has no entries, so the Things are those that lie in
 // the folder, and the site has no address, no history and no form.
-// It does not fail the build, since the store of one owner must not stop the network. A Catalog that is not valid does.
+// A Thing that fails does not fail the build, since the store of one owner must not stop the network. A Catalog that is not valid does, and so does a last
+// index.json that gives any fault but 404, docs/output.md#the-30-days. Nothing is written then.
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
@@ -22,7 +23,7 @@ import { adminErrors, brandErrors, withGuestLink } from './lib/admin.mjs';
 import { BUDGET_MS, checkThings, stacErrors } from './lib/collection.mjs';
 import { developmentStore, entriesIn, foldersOf, readStore } from './lib/development.mjs';
 import { entryNames, readEntry } from './lib/entry.mjs';
-import { isOverdue, lastRead, loadHistory, siteOf } from './lib/history.mjs';
+import { HistoryUnread, isOverdue, lastRead, loadHistory, siteOf } from './lib/history.mjs';
 import { listsOf, readSettings } from './lib/hosting.mjs';
 import { LANGUAGES, readLanguages } from './lib/languages.mjs';
 import { deskEntries, foldersOfIndex, foldersOfRoot, isDeleted, isListing, readUnlisted } from './lib/listed.mjs';
@@ -43,7 +44,7 @@ export const build = async ({ things, out, admin, brand = BRAND, languages = LAN
   const texts = readLanguages(languages);
   const spec = await loadSpec();
   await selfTest(spec);
-  // First, since it says which Things were read longest ago.
+  // First, since it says which Things were read longest ago. It throws when it cannot be read, and then no Thing is read and out stays as it is.
   const history = await loadHistory(site, options);
   const entries = entryNames(things).map((name) => readEntry(things, name));
   const given = { shuffle: now, lastRead: (entry) => lastRead(entry, history, now), ...options };
@@ -209,6 +210,11 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     things: join(ROOT, 'things'), out, admin: join(ROOT, 'admin'), now,
     site: siteOf(process.env.SITE_URL), form: process.env.FORM_SIGN_IN === 'true', guest: process.env.FORM_GUEST === 'true',
     desk: deskThings,
+  }).catch((e) => {
+    if (!(e instanceof HistoryUnread)) throw e;
+    complain(e.message);
+    if (process.env.GITHUB_ACTIONS) console.log(`::error title=History::${printable(e.message).replaceAll('%', '%25')}`);
+    process.exit(1);
   });
   const { things, history } = index;
   if (history.message) {

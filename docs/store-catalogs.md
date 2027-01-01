@@ -224,7 +224,7 @@ The build checks the store before the job `store` writes, and boards keep upload
 So that check finds about a day of File Items that no Catalog links yet, and at the start of a month or a year
 a Catalog that is missing. For a Thing in the shared store it only notes them in `catalogs_late` of
 [index.json](output.md#the-fields-of-indexjson). When the same one is missing in the next run, the warning `OST-LNK-002`, `OST-LNK-003` or `OST-LNK-001`
-says so, since then the job `store` did not mend it. A run without the last index says each as a warning.
+says so, since then the job `store` did not mend it. A run on a site that has no last index says each as a warning.
 
 - To see a plan first, run the script on a computer. **Run workflow** on the
   Actions page does the whole daily job at once.

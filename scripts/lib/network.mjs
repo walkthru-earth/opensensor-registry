@@ -117,7 +117,9 @@ Each child of catalog.json is one Thing, a sensor device fixed in one place or m
 
 - \`catalog.json\` links the Things by absolute URL, those that pass and those that failed for less than ${GRACE_DAYS} days.
   Time that ends with a run that had no time to check the Thing does not count.
-- In \`index.json\`, \`stale\` is true for a failing Thing that is still linked. Its title and place are the last known ones.
+- In the shared store of this network a Thing that fails and sends nothing any more stays linked after that, for as long as its data is there.
+  So a link says nothing about how long a Thing has failed. \`invalid_since\` and \`unreachable_since\` in \`index.json\` do.
+- In \`index.json\`, \`stale\` is true for a failing Thing that is still linked. Its title and place are the last known ones, and \`errors\` says what is wrong.
 - \`index.json\` lists all registered Things. \`status\` is \`valid\`, \`invalid\` or \`unreachable\`, or
   \`unread\` for a Thing that the registry had no time to read yet.
 - \`last_checked\` is when a Thing was last read. When it is older than \`generated\`, the last run had no time for this

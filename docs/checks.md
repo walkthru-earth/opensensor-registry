@@ -15,7 +15,7 @@ That limit is ours, so it never marks a Thing.
   its 30 days, and the time does not count to them.
 - A Thing with no usable earlier entry for its address has nothing to keep. It is `unread`, and
   it is not linked until a run reads it. So a linked Thing leaves the Catalog when its address
-  changed, or the last `index.json` could not be read, and that run does not read it.
+  changed, or the site has no last `index.json`, and that run does not read it.
 - The time counts as ours when it ends before the store had all of its 3 tries. A store that
   had them and gave no good answer is `unreachable`.
 - Each run starts with the Things that were read longest ago, and those never read come first.
@@ -197,7 +197,7 @@ A check that did not end does not clear a mark either.
   not be read, since nothing else leads to the newest files. The same holds on a day when a listing
   fails. The next check that finds the fault sets the mark again with a new date.
 - A Collection that fails in between, or a run with no time for the Thing, does not take the mark
-  away. A changed address does, and so does a last `index.json` that could not be read.
+  away. A changed address does, and so does a site with no last `index.json`.
 - A mark from the Collection alone ends with a good read of the Collection, also when the store
   was not checked.
 

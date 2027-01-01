@@ -18,21 +18,40 @@ export const siteOf = (text) => {
   return text.replace(/\/+$/, '');
 };
 
-// Gives { status, message, generated, things }. It never throws, since a lost history must not stop the run, and the message goes
-// into the log and into the new index.json, so the loss is never silent.
-export const loadHistory = async (site, options) => {
+// The last index may be there and was not read. A new one without it would forget for good what only the last one knows.
+export class HistoryUnread extends Error {}
+
+const readIndex = async (site, options) => {
+  const text = (await fetchDocument(`${site}/index.json`, { ...options, tries: 1, limits: { bytes: HISTORY_BYTES, ms: 60_000, redirects: 3 } })).toString('utf8');
+  let doc;
+  try {
+    doc = JSON.parse(text);
+  } catch {
+    throw new Error('it is not JSON');
+  }
+  if (!Array.isArray(doc?.things)) throw new Error('it has no list of things');
+  return doc;
+};
+
+// Gives { status, message, generated, things }. Only a site that says 404 in each try has no last index, and the run goes on. The message goes into the
+// log and into the new index.json, so that is never silent. Any other fault is tried again too, also an answer that is no index, and then it
+// throws HistoryUnread, so the run stops and the published site stays.
+export const loadHistory = async (site, options = {}) => {
   const none = (status, message) => ({ status, message, things: new Map() });
   if (!site) return none('off', 'SITE_URL is not set, so no earlier index was read');
-  try {
-    const doc = JSON.parse((await fetchDocument(`${site}/index.json`, { ...options, limits: { bytes: HISTORY_BYTES, ms: 60_000, redirects: 3 } })).toString('utf8'));
-    if (!Array.isArray(doc?.things)) throw new Error('it has no list of things');
-    return { status: 'loaded', message: null, generated: doc.generated, things: new Map(doc.things.filter((t) => typeof t?.id === 'string').map((t) => [t.id, t])) };
-  } catch (e) {
-    if (e instanceof Unreachable && e.message === 'HTTP 404') {
-      return none('missing', 'the site has no index.json. This is normal on the first run, and later it means the history is lost');
+  const { tries = 3, waitMs = 2000 } = options;
+  let fault;
+  for (let left = tries - 1; left >= 0; left -= 1) {
+    try {
+      const { generated, things } = await readIndex(site, options);
+      return { status: 'loaded', message: null, generated, things: new Map(things.filter((t) => typeof t?.id === 'string').map((t) => [t.id, t])) };
+    } catch (e) {
+      if (!(e instanceof Unreachable && e.message === 'HTTP 404')) fault = e.message;
     }
-    return none('unavailable', `the last index.json could not be read, ${e.message}. Failing Things start a new count and lose their last known data, and a Thing not read in time is not linked`);
+    if (left > 0) await new Promise((done) => { setTimeout(done, waitMs); });
   }
+  if (fault === undefined) return none('missing', 'the site has no index.json. This is normal on the first run, and later it means the history is lost');
+  throw new HistoryUnread(`the last index.json could not be read in ${tries} tries, ${fault}. The build stops here, so what is published stays as it is. Start the run again when the site answers`);
 };
 
 // A time of the last index that is not after limit, written again in the short form, or null.
