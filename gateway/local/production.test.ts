@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { after, test } from 'node:test';
 import { handle } from '../src/index.ts';
 import { secretOf } from '../src/keys.ts';
-import { HOST, MASTER, OTHER, OVERWRITE, THING, VERSION, boardPut, startSource } from '../test/support.ts';
+import { HOST, ITEM, MASTER, OTHER, OVERWRITE, PARQUET, THING, VERSION, boardPut, item, parquet, startSource } from '../test/support.ts';
 import { REPORTER, startGitHub } from '../test/token.ts';
 import { open } from './support.ts';
 
@@ -59,6 +59,13 @@ test('the step of a deploy makes the tables of production, and the Worker finds 
   assert.deepEqual(await counts(), { files: 0, bytes: 4096, counted: 0 }, 'one small file was sent above');
   await set(`bytes = ${64 * 1024 * 1024 - 4096}`);
   assert.deepEqual([await send(OTHER), await send(OTHER)], [[200, undefined], [429, 'SlowDown']]);
+  // The File Item of the data file that was the last one.
+  await set('files = 1999, bytes = 0');
+  const pair = async (name: string, body: string | Uint8Array) => (await handle(await boardPut(name.replaceAll(THING, OTHER), { key: OTHER, body }), { ...source.env, THINGS: list }, source.outside)).status;
+  const data = parquet('', `{"thing":{"id":"${OTHER}","mobility":"fixed"}}`);
+  const json = JSON.stringify(item({ collection: OTHER }));
+  assert.deepEqual([await pair(PARQUET, data), await pair(ITEM, json), await pair(PARQUET.replace('2300', '2315'), data), await pair(ITEM.replace('2300', '2315'), json)], [200, 200, 429, 429]);
+  await set(`files = 0, bytes = ${64 * 1024 * 1024}, pair = NULL`);
   // The commands of a maintainer, and a board that waits goes on as before.
   turn('hold', OTHER, HOST, { hosted: {}, others: {} });
   assert.deepEqual(await send(OTHER), [503, 'ServiceUnavailable']);
@@ -97,9 +104,16 @@ test('the step of a deploy makes the tables of production, and the Worker finds 
   turn('hold', HERE, HOST, mine);
   prepare(HOST, doubted);
   assert.equal(await stateOf(HERE), 'hold');
+  // Full by hand changes that one field, also on hold, and only of this Thing.
+  const fields = (id: string) => list.prepare('SELECT stopped, valid, version, files, bytes, faults FROM things WHERE id = ?1').bind(id).first();
+  const other = await fields(OTHER);
+  await list.prepare("UPDATE things SET files = 2000, faults = 3 WHERE id = ?1").bind(HERE).run();
+  const waits = await fields(HERE);
+  for (let twice = 0; twice < 2; twice += 1) turn('full', HERE, HOST, mine);
+  assert.deepEqual([await fields(HERE), await fields(OTHER)], [{ ...waits, valid: 1 }, other]);
   turn('free', HERE, HOST, mine);
   assert.equal(await stateOf(HERE), null);
-  for (const task of ['hold', 'free', 'end']) {
+  for (const task of ['hold', 'free', 'end', 'full']) {
     assert.throws(() => turn(task, HERE, HOST, { ...mine, hosted: { [HERE]: 5 } }), /a state does nothing for it/);
     assert.throws(() => turn(task, HERE, 'upload-dev.example.org', mine), /belongs to .* Nothing was changed/);
     assert.throws(() => turn(task, NONE, HOST, mine), /no board was stopped\. There is no such place on this side/);
@@ -113,7 +127,7 @@ test('the step of a deploy makes the tables of production, and the Worker finds 
   }
   prepare(HOST, doubted);
   assert.equal(await stateOf(HERE), 'ended');
-  for (const task of ['hold', 'free']) assert.throws(() => turn(task, HERE, HOST, mine), /has ended at .*, and that stays so/);
+  for (const task of ['hold', 'free', 'full']) assert.throws(() => turn(task, HERE, HOST, mine), /has ended at .*, and that stays so/);
   await list.prepare('DROP TABLE things').run();
   assert.deepEqual([await send(OTHER), await send(THING)], [[503, 'ServiceUnavailable'], [200, undefined]]);
 });

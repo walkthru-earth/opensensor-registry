@@ -372,6 +372,14 @@ test('the upload itself goes through the check of the names', async () => {
   assert.deepEqual(store.asked('PUT'), []);
 });
 
+test('the sizes of a folder are read up to a number of files', async () => {
+  const store = await storeWith(Object.fromEntries([...Array.from({ length: 7 }, (_, n) => `${THING}/f${n}`), 'thing=x/other'].map((name) => [name, 'x'])));
+  const s3 = await openS3(await loadSpec(folder), addressOf(store.url, { upload: true }));
+  // The stand in gives two files in one answer and says 1 byte for each.
+  for (const [most, count] of [[100, 7], [1, 2], [2, 4]]) assert.deepEqual(await s3.sizesOf(THING, most), Array(count).fill(1));
+  assert.deepEqual(await s3.sizesOf('thing=none', 100), []);
+});
+
 test('no name of a board can be written, and one such name stops the whole plan', async () => {
   const store = await storeWith(boardFiles());
   const before = new Map(store.objects);

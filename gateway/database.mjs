@@ -4,7 +4,7 @@
 //   node database.mjs open        npm run desk:open, lets new Things in by the desk, docs/desk.md
 //   node database.mjs close       npm run desk:close
 //   node database.mjs places <n>  npm run desk:places -- <n>, how many Things the desk lets in on one day
-//   node database.mjs hold <uuid> npm run desk:hold -- <uuid>, and free and end the same way, docs/hosting.md#hold-free-and-end-a-thing
+//   node database.mjs hold <uuid> npm run desk:hold -- <uuid>, and free, end and full the same way, docs/hosting.md#hold-free-and-end-a-thing
 // dev.mjs does the same for development, with the settings of that side.
 import { spawnSync } from 'node:child_process';
 import { realpathSync } from 'node:fs';
@@ -57,31 +57,39 @@ const change = (side, where, command) => {
 
 // The two fields of the desk, and the states of one Thing. They are in the database, so a change counts with the next request and needs no deploy.
 const TASKS = { open: { field: 'is_open', value: 1 }, close: { field: 'is_open', value: 0 } };
-const STATES = { hold: 'hold', free: null, end: 'ended' };
-export const USAGE = 'open, close, places <0 to 1000>, hold <uuid>, free <uuid> or end <uuid>';
+// What each one writes, for which lines, and whether a line is so. full is what the daily report does after a good check.
+const isState = (state) => ({ stopped }) => stopped === state;
+const STATES = {
+  hold: { set: "stopped = 'hold'", from: 'stopped IS NULL', isDone: isState('hold') },
+  free: { set: 'stopped = NULL', from: "stopped = 'hold'", isDone: isState(null) },
+  end: { set: "stopped = 'ended'", from: "stopped IS NOT 'ended'", isDone: isState('ended') },
+  full: { set: 'valid = 1', from: "valid = 0 AND stopped IS NOT 'ended'", isDone: ({ stopped, valid }) => valid === 1 && stopped !== 'ended' },
+};
+export const USAGE = 'open, close, places <0 to 1000>, hold <uuid>, free <uuid>, end <uuid> or full <uuid>';
 export const taskOf = (task, value) => {
   if (Object.hasOwn(TASKS, task ?? '') && value === undefined) return TASKS[task];
-  if (Object.hasOwn(STATES, task ?? '') && UUID.test(value ?? '')) return { task, state: STATES[task], id: value };
+  if (Object.hasOwn(STATES, task ?? '') && UUID.test(value ?? '')) return { task, id: value };
   return task === 'places' && /^(?:0|[1-9]\d{0,2}|1000)$/.test(value ?? '') ? { field: 'places', value: Number(value) } : undefined;
 };
 
 const SUFFIX = { production: '', development: ':dev' };
 const OTHER = { production: 'development', development: 'production' };
-const WORDS = { hold: ['is on hold now and waits', 'was on hold already'], free: ['may send files again', 'was not on hold'], end: ['has ended and stays so', 'had ended already'] };
+const WORDS = { hold: ['is on hold now and waits', 'was on hold already'], free: ['may send files again', 'was not on hold'], end: ['has ended and stays so', 'had ended already'], full: ['is full now', 'was full already'] };
 // A change of one place that is there. The list of the other side never refuses it, since a place that is there has to end at once, and it only adds to the
 // words. It never makes a line, so a UUID that is wrong or of the other side is not taken for done. Only a deploy writes a
 // line for a Thing with no place. Each text in the questions is a UUID, a host name of our settings or a word from here.
-const setState = ({ task, state, id }, { where = ['--remote'], kind = 'production', hosted, others, ...side }) => {
+const setState = ({ task, id }, { where = ['--remote'], kind = 'production', hosted, others, ...side }) => {
   const at = `${side.host}, which is ${kind}`;
   const nothing = 'nothing was changed and no board was stopped';
   const also = Object.hasOwn(others, id) ? `${id} is in the list of ${OTHER[kind]}, and this command did nothing there` : '';
   if (Object.hasOwn(hosted, id)) throw new Error(`${nothing}, since ${id} is in the list of the repository for ${at}, and a state does nothing for it. End its key as in docs/hosting.md#end-the-key-of-one-thing`);
-  const look = `SELECT gateway.host, things.id, things.stopped FROM gateway LEFT JOIN things ON things.id = '${id}'`;
-  const from = { hold: 'IS NULL', free: "= 'hold'", end: "IS NOT 'ended'" }[task];
-  const { before, line } = change(side, where, `${look}; UPDATE things SET stopped = ${state ? `'${state}'` : 'NULL'} WHERE id = '${id}' AND stopped ${from} AND EXISTS (SELECT 1 FROM gateway WHERE host = '${side.host}'); ${look}`);
+  const look = `SELECT gateway.host, things.id, things.stopped, things.valid FROM gateway LEFT JOIN things ON things.id = '${id}'`;
+  const { set, from, isDone } = STATES[task];
+  const { before, line } = change(side, where, `${look}; UPDATE things SET ${set} WHERE id = '${id}' AND ${from} AND EXISTS (SELECT 1 FROM gateway WHERE host = '${side.host}'); ${look}`);
   if (line.id !== id) throw new Error(`${nothing}. There is no such place on this side. The database of ${at}, does not have ${id}. Look at each digit, and at the side${also && `. ${also}`}`);
-  if (line.stopped !== state) throw new Error(`nothing was changed, since ${id} has ended at ${at}, and that stays so. Only a new key goes on, docs/hosting.md#a-new-key${also && `. ${also}`}`);
-  say(before.stopped === state ? `Nothing was changed. ${id} ${WORDS[task][1]} at ${at}` : `${id} ${WORDS[task][0]} at ${at}, from the next file on`);
+  if (!isDone(line)) throw new Error(`nothing was changed, since ${id} has ended at ${at}, and that stays so. Only a new key goes on, docs/hosting.md#a-new-key${also && `. ${also}`}`);
+  say(isDone(before) ? `Nothing was changed. ${id} ${WORDS[task][1]} at ${at}` : `${id} ${WORDS[task][0]} at ${at}, from the next file on`);
+  if (task === 'full' && line.stopped === 'hold') complain(`warning, ${id} is still on hold, so its board waits until it is free`);
   if (also) complain(`warning, ${also}`);
 };
 

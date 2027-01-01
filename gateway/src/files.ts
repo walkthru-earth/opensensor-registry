@@ -42,6 +42,9 @@ export const startOf = (name: string) => {
   return parts.length > 0 ? Date.UTC(year, month - 1, day, hour, minute) : undefined;
 };
 
+// What a data file and its File Item share in their names. null for any other file, such as one that tests the place.
+export const pairOf = (name: string) => (startOf(name) === undefined ? null : name.slice(name.indexOf('/') + 1, name.lastIndexOf('.')));
+
 // One day ahead is the most for the day in a file name. So a file is refused only when it is a whole day ahead or more, and never for a
 // clock that is some minutes off, also around midnight. That matters, since a board does not offer a refused file again by itself. All Things share
 // the root Catalog, and it takes the latest date. A Collection has the end of its last file as its time, so it may be one day further, or

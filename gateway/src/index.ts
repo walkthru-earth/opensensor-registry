@@ -4,7 +4,7 @@
 // A board stops until a person acts on 401, 403 and most other answers from 400 to 499. It waits and tries again on 408, 429, 5xx
 // and the codes RequestTimeTooSkewed and XAmzContentSHA256Mismatch. So a fault that is not the board's own is always 503.
 // ObjectNotAccepted is about one file, and a board that knows it goes on with the next one.
-import { DROPPED_BYTES, answerOf, encoded, isAhead, kindOf, mayMoveBy, startOf, type Fault } from './files.ts';
+import { DROPPED_BYTES, answerOf, encoded, isAhead, kindOf, mayMoveBy, pairOf, startOf, type Fault } from './files.ts';
 import { handleDesk } from './desk.ts';
 import { checkOf, secretOf, versionOf, type Settings } from './keys.ts';
 import { mayStore, placeOf, type Allowance, type Database } from './list.ts';
@@ -149,7 +149,7 @@ const take = async (request: Request, env: Env, { fetcher, clock, memory, hosted
 
   // A Thing of the database has an allowance. Above it the board waits, and the file stays on its card.
   if (place && env.THINGS) {
-    const isIn = await mayStore(env.THINGS, place, thing, { bytes: body.length, isNew: kind.once }, env, clock(), random).catch(() => 'unknown' as const);
+    const isIn = await mayStore(env.THINGS, place, thing, { bytes: body.length, isNew: kind.once, pair: pairOf(name) }, env, clock(), random).catch(() => 'unknown' as const);
     if (isIn === 'unknown') return unanswered();
     if (!isIn) return refuse(429, 'SlowDown', 'This Thing has sent all that it may for now');
   }

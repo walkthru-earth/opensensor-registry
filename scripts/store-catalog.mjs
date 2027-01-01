@@ -155,6 +155,15 @@ export const openS3 = async (spec, address) => {
       }
       return files;
     },
+    // The sizes of so many files of a folder, and of some more when it has them. So a large folder costs no more than a small one.
+    sizesOf: async (folder, most) => {
+      const sizes = [];
+      for await (const page of spec.aws.paginateListObjectsV2({ client }, { Bucket: bucket, Prefix: `${prefix ? `${prefix}/` : ''}${folder}/` })) {
+        sizes.push(...(page.Contents ?? []).map(({ Size }) => Size ?? 0));
+        if (sizes.length > most) break;
+      }
+      return sizes;
+    },
     write: async ({ path, body, etag }) => {
       try {
         await client.send(new spec.aws.PutObjectCommand({

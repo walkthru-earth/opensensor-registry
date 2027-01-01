@@ -54,6 +54,64 @@ test('a new Thing can send so many files, and then it waits', async () => {
   assert.deepEqual(await send(at(14)), GOOD);
 });
 
+const itemOf = (name: string) => name.replace('.parquet', '.json');
+const ITEMS = { body: JSON.stringify(item({ collection: OTHER })) };
+test('the limit never ends between a data file and its File Item, and that lets in nothing else', async () => {
+  // By files and by bytes. The number of files that the store got for the first one.
+  for (const fields of [{ files: 1999 }, { bytes: 64 * MIB - LEAST }]) {
+    const { source, send } = await start(fields);
+    assert.deepEqual(await send(at(11)), GOOD);
+    // An answer that was lost after the file was written, and then a board that tries again until it has one.
+    source.files.delete([...source.files.keys()].at(-1) as string);
+    const lost = (path: string) => { source.files.set(decodeURIComponent(path), Buffer.from('x')); return { status: 500 }; };
+    source.state.fail.push(lost, () => ({ status: 503 }));
+    assert.deepEqual([await send(at(11)), await send(at(11)), await send(at(11))], [LATER, LATER, [412, 'PreconditionFailed']]);
+    // A test of the place in between takes nothing away from it.
+    assert.deepEqual(await send(CREATE), WAIT);
+    source.state.fail.push(() => ({ status: 503 }));
+    assert.deepEqual([await send(itemOf(at(11)), ITEMS), await send(itemOf(at(11)), ITEMS), await send(itemOf(at(11)), ITEMS)], [LATER, GOOD, [412, 'PreconditionFailed']]);
+    for (const [name, change] of [[at(12), {}], [itemOf(at(12)), ITEMS], [itemOf(at(10)), ITEMS], [CREATE, {}], [at(12), {}]] as [string, Change][]) assert.deepEqual(await send(name, change), WAIT, name);
+    assert.equal(source.files.size, 2);
+  }
+  // A test of the place that still goes in between the two, as the last file.
+  const between = await start({ files: 1998 });
+  for (const [name, change] of [[at(11), {}], [CREATE, {}], [OVERWRITE, {}], [itemOf(at(11)), ITEMS]] as [string, Change][]) assert.deepEqual(await between.send(name, change), GOOD, name);
+  assert.deepEqual(await between.send(at(12)), WAIT);
+  // The same file again and again has an end too.
+  const { send, set } = await start({ files: 1999 });
+  assert.deepEqual(await send(at(11)), GOOD);
+  set(`bytes = ${128 * MIB - LEAST}`);
+  assert.deepEqual([await send(at(11)), await send(at(11)), await send(itemOf(at(11)), ITEMS)], [[412, 'PreconditionFailed'], WAIT, WAIT]);
+});
+
+test('whatever happens on the way, a card that reaches the limit leaves only whole pairs', async () => {
+  for (let seed = 0; seed < 40; seed += 1) {
+    const { source, send, now } = await start({}, { NEW_FILES: '20' });
+    // The same disorder in each run of the test.
+    let n = seed * 7919 + 1;
+    const chance = () => { n = (n * 48271) % 2147483647; return n / 2147483647; };
+    let waits = false;
+    for (let file = 11; file < 60 && !waits; file += 1) {
+      if (chance() < 0.1) await send(CREATE.replace('-1.json', `-${file}.json`));
+      for (const [name, change] of [[at(file), {}], [itemOf(at(file)), ITEMS]] as [string, Change][]) {
+        // A file with no position has no File Item.
+        if (name.endsWith('.json') && seed % 4 === 0 && file % 5 === 0) continue;
+        for (;;) {
+          if (chance() < 0.2) source.state.fail.push(() => ({ status: 503 }));
+          const [status] = await send(name, change);
+          if (status === 503) continue;
+          waits = status === 429;
+          break;
+        }
+        if (waits) break;
+      }
+    }
+    const names = [...source.files.keys()].filter((name) => name.includes('/year='));
+    const alone = names.filter((name) => name.endsWith('.parquet') && !names.includes(itemOf(name)) && !(seed % 4 === 0 && Number(/_(\d+)\.parquet$/.exec(name)?.[1]) % 5 === 0));
+    assert.deepEqual([waits, alone, names.length <= 21, (now().files as number) >= 20], [true, [], true, true], `seed ${seed}`);
+  }
+});
+
 test('a new Thing can send so many bytes, to the last one', async () => {
   const { send, now } = await start({ bytes: 64 * MIB - 2 * LEAST });
   assert.deepEqual([await send(at(11)), await send(at(12)), await send(at(13)), await send(OVERWRITE)], [GOOD, GOOD, WAIT, WAIT]);

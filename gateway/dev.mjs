@@ -28,6 +28,7 @@ const tasks = {
   hold: [],
   free: [],
   end: [],
+  full: [],
   delete: name === undefined && ['delete'],
   secret: ['MASTER_SECRET', 'SOURCE_KEY'].includes(name) && ['secret', 'put', name],
 };

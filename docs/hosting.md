@@ -431,6 +431,7 @@ A Thing in the database has one of them. **A Thing in `hosted.json` has none of 
 
 - A change counts from the next file on.
 - **Only a file that passed each other check counts.** Each try counts, also one that source.coop did not take or had already. A Collection, a guide and the second test file replace one that is there, so they count by their bytes only. **Each file counts as at least 4 KiB**, so very small ones are not free.
+- **The first allowance never ends between a data file and its File Item.** The two files of the last name that counted always go in, also above the limit and again after an answer that was lost. Each is written once, so that is one file more at most. At twice the bytes this ends too. `pair` in the line has the part of the name that both share.
 - **For a new Thing each file is counted before it is written**, so many at once cannot pass the limit together. When that fails the answer is 503.
 - For a full Thing one file in 32 is counted, for 32 of them. So the sum of a day is rough, and the daily workflow has [the exact one](#a-thing-with-too-much-data). When that fails the file goes in all the same.
 - 2,000 files are about 10 days of a board, with a Parquet file and a File Item for each 15 minutes. A board sends its Collection only when no other file waits. So a card with more than that has sent no Collection when it starts to wait, see
@@ -446,12 +447,14 @@ For a Thing of the database, with or without an entry. Run it in `gateway/`, aft
 | Hold, the board waits | `npm run desk:hold -- <uuid>` | `npm run desk:hold:dev -- <uuid>` |
 | Free, the board goes on | `npm run desk:free -- <uuid>` | `npm run desk:free:dev -- <uuid>` |
 | End, for good | `npm run desk:end -- <uuid>` | `npm run desk:end:dev -- <uuid>` |
+| Full, for a new one that [waits at its first allowance](#a-thing-that-waits-at-its-first-allowance) | `npm run desk:full -- <uuid>` | `npm run desk:full:dev -- <uuid>` |
 
-- *Check.* It says the UUID, then `is on hold now and waits`, `may send files again` or `has ended and stays so`, and then the host name and the side. Look at all three.
+- *Check.* It says the UUID, then `is on hold now and waits`, `may send files again`, `has ended and stays so` or `is full now`, and then the host name and the side. Look at all three.
 - **`There is no such place on this side` means that no board was stopped.** Look at each digit, and at the side. Never delete files after this answer. A command makes no line for a UUID with no place, only [a deploy](#what-stays-ended) does.
 - **When it is not known if the change was made**, the answer of the database got lost. Run the same command again, that is safe. It says `already` when the first one had worked.
 - **A warning about the checkout** means that `hosted.json` here can be older than the one on `main`. The command still did what it says. Pull `main` and run it again, since a Thing with a line in the file there goes on.
 - **Hold when you are not sure.** Nothing is lost, and it takes up to an hour until a board that waited goes on.
+- **Full changes nothing else.** A hold stays, and a warning says so. Nothing makes a full Thing new again.
 - **An end cannot be taken back.** Only [a new key](#a-new-key) goes on.
 - **A Thing that is also in the list of the other side** obeys as any other, and a warning says that nothing was done over there. So look at the side when a board goes on.
 - **A state does nothing for a Thing in `hosted.json`**, and the commands of that side refuse one. [End its key](#end-the-key-of-one-thing), which needs a deploy. When its line is out of the file and the Worker is not deployed yet, its key still works, whatever a command says. To make it wait there is only the stop of all hosted uploads, in the same section.
@@ -495,6 +498,20 @@ By [the daily report](#the-daily-report), also for a Thing with no Collection, s
 - **A Collection that is missing is not there yet, and no fault.** It is no reason to wait, and it does not count for a hold after days with faults. When it is there, it must be valid.
 - **Full is not the same as listed.** The pages and the Catalog need the title and the place, which only the Collection has. So a Thing can be full today and come into the list some days later, when its card is empty.
 - What a good file is belongs to opensensor-validator and not here, since this repository has no second version of a check.
+
+### A Thing that waits at its first allowance
+
+A board sends its oldest files first. When the first 2,000 files hold nothing good, the newest ones in the store never change, so no later check finds them good and the Thing stays new. Its later files wait on the card, and nothing is lost. This is how it comes to that.
+
+| The log says | What is on the card |
+| --- | --- |
+| `none` | The first files have no position, so they have no File Item |
+| `fault`, and the first rule | The first files are of an older version of the specification, or are damaged |
+| `gap` | The store is too slow to read so many files in the time of one Thing |
+
+1. The job `hosted` names each one, with `may wait at its first allowance`, the number of its files and the word of the table, and the run has a warning. It means a Thing that was not good and has about as many files as a new one may send. The run does not ask the gateway which Things are new, so a full one can be named too.
+2. Look at the lines above it and at the files. When they come from a real sensor, run [`npm run desk:full -- <uuid>`](#hold-free-and-end-a-thing) in `gateway/`. For a full one it says `was full already`.
+3. *Check.* The board goes on by itself within an hour. Some days later the newest files are good, and the Thing is no longer named.
 
 ### Its deploy and its limits
 
