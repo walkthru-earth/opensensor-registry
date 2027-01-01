@@ -5,6 +5,7 @@
 // and the codes RequestTimeTooSkewed and XAmzContentSHA256Mismatch. So a fault that is not the board's own is always 503.
 // ObjectNotAccepted is about one file, and a board that knows it goes on with the next one.
 import { DROPPED_BYTES, answerOf, encoded, isAhead, kindOf, mayMoveBy, startOf, type Fault } from './files.ts';
+import { handleDesk } from './desk.ts';
 import { checkOf, secretOf, versionOf, type Settings } from './keys.ts';
 import { mayStore, placeOf, type Allowance, type Database } from './list.ts';
 import { OUTSIDE, type Outside } from './outside.ts';
@@ -81,7 +82,7 @@ const take = async (request: Request, env: Env, { fetcher, clock, memory, hosted
   if (request.method !== 'PUT') return refuse(405, 'MethodNotAllowed', 'Only an upload is taken here');
   if (request.url.includes('?')) return refuse(400, 'InvalidRequest', 'An upload here has no query');
 
-  // Who sends it. An unknown key may be told so, since only somebody who has the UUID can ask.
+  // Who sends it.
   const [, thing, day, region, names, signature] = AUTHORIZATION.exec(request.headers.get('authorization') ?? '') ?? [];
   if (!thing) return refuse(403, 'AccessDenied', 'The request is not signed');
   // The Things of hosted.json come first and never touch the database.
@@ -89,19 +90,25 @@ const take = async (request: Request, env: Env, { fetcher, clock, memory, hosted
   const place = own ? undefined : await placeOf(env.THINGS, env.HOSTNAME, thing).catch(() => 'unknown' as const);
   if (place === 'unknown') return unanswered();
   const version = own ?? (place?.state === 'ended' ? undefined : place?.version);
-  if (!version) return refuse(403, 'InvalidAccessKeyId', 'This key is not in use');
-  if (region !== env.REGION) return refuse(400, 'AuthorizationHeaderMalformed', 'The region is wrong');
-  const date = request.headers.get('x-amz-date') ?? '';
-  if (date.slice(0, 8) !== day || !(Math.abs(timeOf(date) - clock()) <= WINDOW_MS)) return refuse(403, 'RequestTimeTooSkewed', 'The time of the request is too far away');
+  const inactive = () => refuse(403, 'InvalidAccessKeyId', 'This key is not in use');
+  if (!version) return inactive();
 
   // Each header that is used below must be part of the signature.
+  const date = request.headers.get('x-amz-date') ?? '';
   const list = names.split(';');
   const needed = ['host', 'x-amz-content-sha256', 'x-amz-date', ...(request.headers.has('if-none-match') ? ['if-none-match'] : [])];
-  if (list.some((name, at) => at > 0 && !(list[at - 1] < name)) || needed.some((name) => !list.includes(name))) return refuse(403, 'SignatureDoesNotMatch', 'A header is not signed');
+  const isListed = list.every((name, at) => at === 0 || list[at - 1] < name) && needed.every((name) => list.includes(name));
   const payload = request.headers.get('x-amz-content-sha256') ?? '';
   const path = url.pathname;
   const signed: Signed = { path, payload, date, region, headers: list.map((name) => [name, name === 'host' ? url.host : request.headers.get(name) ?? '']) };
-  if (!await isSignedWith(signed, await secretOf(env.MASTER_SECRET, thing, version), signature)) return refuse(403, 'SignatureDoesNotMatch', 'The signature is wrong');
+  const isSigned = async () => isListed && await isSignedWith(signed, await secretOf(env.MASTER_SECRET, thing, version), signature);
+  // The list in the database is not public. So a request without the key gets the same answer as one for a Thing that is in no list.
+  if (place && !await isSigned()) return inactive();
+
+  if (region !== env.REGION) return refuse(400, 'AuthorizationHeaderMalformed', 'The region is wrong');
+  if (date.slice(0, 8) !== day || !(Math.abs(timeOf(date) - clock()) <= WINDOW_MS)) return refuse(403, 'RequestTimeTooSkewed', 'The time of the request is too far away');
+  if (!isListed) return refuse(403, 'SignatureDoesNotMatch', 'A header is not signed');
+  if (!place && !await isSigned()) return refuse(403, 'SignatureDoesNotMatch', 'The signature is wrong');
 
   // Somebody looks at this Thing. Its board waits and goes on by itself later.
   if (place?.state === 'hold') return unavailable();
@@ -172,3 +179,5 @@ export const handle = async (request: Request, env: Env, outside = OUTSIDE) => {
 };
 
 export default { fetch: (request: Request, env: Env) => handle(request, env) };
+// For the Worker in desk/ alone, by its binding. It has no public address.
+export const Desk = { fetch: (request: Request, env: Env) => handleDesk(request, env) };

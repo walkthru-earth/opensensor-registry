@@ -1,4 +1,4 @@
-// The texts of the network page and the page for guests in each language, docs/languages.md. ready.mjs of intake/ runs this
+// The texts of the network page, the page for guests and the page of the desk in each language, docs/languages.md. ready.mjs of intake/ runs this
 // too, so it needs no package.
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
@@ -12,7 +12,7 @@ export const LIST = 'index.json';
 const COMPLETE = ['en', 'ar-EG'];
 // A language gets a folder of its own on the site, and these are taken. Each could be a language tag.
 const TAKEN = ['admin', 'brand'];
-const GROUPS = ['shared', 'network', 'guest'];
+const GROUPS = ['shared', 'network', 'guest', 'desk'];
 const LIMIT = 1000;
 
 const isObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -170,6 +170,6 @@ export const readLanguages = (folder = LANGUAGES) => {
   return languages;
 };
 
-// The list the page for guests reads. A language with no text for that page is only on the network page.
-export const listOf = (languages) => languages.filter(({ guest, missing }) => Object.keys(guest).some((key) => !missing.includes(`guest.${key}`)))
-  .map(({ tag, name, dir }) => ({ tag, name, dir }));
+// The languages that have a text for a page. ready.mjs writes those of the page for guests, and desk/ makes one page for each of its own.
+export const withTexts = (languages, group) => languages.filter(({ [group]: texts, missing }) => Object.keys(texts).some((key) => !missing.includes(`${group}.${key}`)));
+export const listOf = (languages) => withTexts(languages, 'guest').map(({ tag, name, dir }) => ({ tag, name, dir }));

@@ -10,7 +10,7 @@ import { kindOf, movingSince } from '../gateway/src/files.ts';
 import { checkOf, secretOf } from '../gateway/src/keys.ts';
 import { allowMoving, checkLine, hostThing as realHostThing } from '../scripts/host-thing.mjs';
 import { parseEntry } from '../scripts/lib/entry.mjs';
-import { HOSTED_DEV_FILE, boardSettings, checkKeyFile, endedVersions, folderOf, MOVING_DEV_FILE, lateYeses, listsOf, movingError, nextQuarter, nextVersion, onBothSides, readDevSettings, readHosted, readMaster, readMoving, readSettings, strangersOf, textOf } from '../scripts/lib/hosting.mjs';
+import { HOSTED_DEV_FILE, boardSettings, checkKeyFile, endedVersions, folderOf, futureVersions, MOVING_DEV_FILE, lateYeses, listsOf, movingError, nextQuarter, nextVersion, onBothSides, readDevSettings, readHosted, readMaster, readMoving, readSettings, strangersOf, textOf, usedThings } from '../scripts/lib/hosting.mjs';
 import { MAX_FILES, MAX_STORED } from '../scripts/lib/plan-guard.mjs';
 import { ROOT, checkout } from '../scripts/lib/spec.mjs';
 import { addressOf } from '../scripts/store-catalog.mjs';
@@ -370,6 +370,38 @@ test('a version that was used before is refused, however it comes back', () => {
   const bad = [[{ [A]: 5 }, {}, { [A]: 5 }], [{ [A]: 5 }, { [A]: 6 }, { [A]: 5 }], [{ [A]: 5 }, {}, { [A]: 4 }], [{ [A]: 5 }, { [A]: 4 }], [{ [A]: 5 }, {}, { [A]: 5 }, { [A]: 5, [B]: 1 }],
     [{ [A]: 5 }, { [A]: 6 }, { [A]: 5 }, { [A]: 6 }], [{ [A]: 5 }, 'broken', { [A]: 5 }]];
   for (const lists of bad) assert.deepEqual(endedVersions(historyOf(...lists).root), [A], JSON.stringify(lists));
+});
+
+test('each Thing that had a key or an entry stays ended, and one with an entry is only taken', () => {
+  const [ENTRY, GONE, BOTH] = [1, 2, 3].map((n) => `11111111-2222-4333-8444-00000000000${n}`);
+  const { root, git, commit } = historyOf({ [A]: 5 }, { [A]: 7, [B]: 1 }, 'broken', { [B]: 1 });
+  mkdirSync(join(root, 'things'));
+  for (const name of [ENTRY, GONE, BOTH, 'README', 'not-a-uuid']) writeFileSync(join(root, `things/${name}.yaml`), 'x');
+  commit({ [B]: 1, [BOTH]: 9 });
+  git('rm', '-q', `things/${GONE}.yaml`);
+  commit({ [B]: 1 });
+  const ended = [[A, 7], [B, 1], [BOTH, 9], [GONE, 1]].sort();
+  assert.deepEqual(usedThings('production', root), { ended, taken: [ENTRY] });
+  // A file that only moved on a branch counts, and the list of development for its own side alone.
+  git('checkout', '-q', '-b', 'side');
+  writeFileSync(join(root, 'gateway/hosted-dev.json'), textOf({ [ENTRY]: 3 }));
+  git('rm', '-q', `things/${BOTH}.yaml`);
+  commit({ [B]: 1 });
+  git('checkout', '-q', 'main');
+  git('merge', '-q', '--no-ff', '-m', 'x', 'side');
+  assert.deepEqual(usedThings('production', root), { ended, taken: [ENTRY] });
+  assert.deepEqual(usedThings('development', root), { ended: [...ended, [ENTRY, 3]].sort(), taken: [] });
+  // A checkout without its past would forget some, so nothing is deployed from it.
+  const shallow = join(scratch, 'shallow-used');
+  assert.equal(spawnSync('git', ['clone', '-q', '--depth', '1', `file://${root}`, shallow]).status, 0);
+  assert.throws(() => usedThings('production', shallow), /no full history/);
+});
+
+test('no version was ever later than now, since the desk makes its own from the time', () => {
+  const now = Date.UTC(2027, 0, 1, 12);
+  const { root } = historyOf({ [A]: 20270101120000, [B]: 20270101120001 }, {});
+  assert.deepEqual([futureVersions(root, undefined, now), futureVersions(root, undefined, now + 1000)], [[B], []]);
+  for (const path of ['gateway/hosted.json', 'gateway/hosted-dev.json']) assert.deepEqual(futureVersions(ROOT, path), []);
 });
 
 test('taking the pull request back that ended a key is refused, and so is a checkout without its past', () => {

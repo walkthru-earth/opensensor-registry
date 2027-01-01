@@ -26,7 +26,7 @@ const COUNT_NEW = `UPDATE things SET files = files + ?3, bytes = bytes + ?4
   WHERE id = ?1 AND version = ?2 AND valid = 0 AND stopped IS NULL AND files + ?3 <= ?5 AND bytes + ?4 <= ?6 RETURNING files`;
 const COUNT_DAY = 'UPDATE things SET day_bytes = CASE day WHEN ?2 THEN day_bytes ELSE 0 END + ?3, day = ?2 WHERE id = ?1 RETURNING day';
 
-const ask = async (database: Database, query: string, ...values: unknown[]) => {
+export const ask = async (database: Database, query: string, ...values: unknown[]) => {
   const answer = database.prepare(query).bind(...values).first();
   let timer: ReturnType<typeof setTimeout>;
   const late = new Promise<never>((_, fail) => { timer = setTimeout(() => fail(new Error('the database is too slow')), ANSWER_MS); });

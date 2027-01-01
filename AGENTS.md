@@ -20,10 +20,11 @@ builds a network Catalog. Read [README.md](README.md) first.
 | `intake/public/lang/` | The texts of the network page and the page for guests, one file for each language, read by `scripts/lib/languages.mjs`, [docs/languages.md](docs/languages.md) |
 | `intake/` | The Cloudflare Worker with the page that opens a pull request for a person without a GitHub account, [docs/guest.md](docs/guest.md). TypeScript, with its own lock file |
 | `gateway/` | A second Cloudflare Worker, which takes the uploads of Things without a store and writes them to source.coop, [docs/hosting.md](docs/hosting.md). TypeScript, with its own lock file. `hosted.json` is the list of those Things, and `moving.json` of those that may publish trips. `dev.mjs`, `hosted-dev.json`, `moving-dev.json` and `src/development.ts` are the same Worker for tests, [docs/environments.md](docs/environments.md#the-gateway-of-development). `migrations/` has the tables of its database and `database.mjs` makes it ready in each deploy, [docs/hosting.md](docs/hosting.md#the-list-in-the-database) |
+| `desk/`, `scripts/lib/desk.mjs` | A third Cloudflare Worker, with the page where a Thing gets a place in the shared store and the app gets its key once, [docs/desk.md](docs/desk.md). TypeScript, with its own lock file. `desk.mjs` starts wrangler for both sides with the names in `places.json`, and `page.mjs` makes the page. Its inner side is `gateway/src/desk.ts` |
 | `scripts/host-thing.mjs`, `scripts/lib/hosting.mjs` | Add a Thing to that list and write the key of its board, and write down the yes of one that moves |
 | `docs/checks.md`, `docs/output.md`, `docs/setup.md` | The limits of the checks and how a mark ends, the fields of `index.json`, and the setup of the repository. README has the short form |
-| `test/`, `intake/test/`, `gateway/test/` | All tests, `npm test` |
-| `gateway/local/` | The tests with the local D1 of wrangler, `npm run test:local` in `gateway/` |
+| `test/`, `intake/test/`, `gateway/test/`, `desk/test/` | All tests, `npm test` |
+| `gateway/local/`, `desk/local/` | The tests with the local D1 and the local runtime of wrangler, `npm run test:local` in `gateway/` and in `desk/` |
 
 ## Ecosystem
 
@@ -125,11 +126,18 @@ Rules that hold in every repo.
   so a pull request always shows what its own request checked. Tests check it. The page keeps the public removal address.
 - The Worker in `gateway/` is apart from the one in `intake/`, and neither ever gets a secret of the other. It has no package at run
   time and one call that writes to the store, a PUT. It never reads, lists or deletes there. Tests check it.
-- The database of the gateway holds UUIDs, versions and what the Worker needs for them, and never a key, a name, an address or anything else about a person. Only the Worker in `gateway/` is bound to it, and only `list.ts` asks it.
+- The database of the gateway holds UUIDs, versions and what the Worker needs for them, and never a key, a name, an address or anything else about a person. The SHA-256 of a yes and its time may stand there, which name nobody. Only the Worker in `gateway/` is bound to it, and only `list.ts` and `desk.ts` ask it, both by `ask`.
   `hosted.json` comes first, and a Thing in it never touches the database. No answer, a late one and a wrong one are 503. Each side has its own, with the name of its Worker and its host name inside. Tests check it.
 - A Thing of the database is new, full, on hold or ended, [docs/hosting.md](docs/hosting.md#the-four-states). Hold and an allowance that is used up are 503 and 429, so the board waits. Only an end is 403. An allowance is asked last, so only a good file counts,
-  and the count of a new Thing and its limit are one question. The Worker writes nothing but counts. A Thing in `hosted.json` has none of it. Tests check it.
+  and the count of a new Thing and its limit are one question. For a file of a board the Worker writes nothing but counts. A Thing in `hosted.json` has none of it. Tests check it.
   A Worker from before the states reads none, so never go back to one once a Thing has a state.
+- Only the Worker in `gateway/` reads the master secret, and it makes each key. The desk has no secret but that of its Turnstile widget and no database. It reaches the gateway by the export `Desk`, which has no public address. Tests check it.
+- A key that the desk gives goes into one answer with `no-store` and never into a log, an address, an error text, a count or the page. The conditions for a key and the change of the line are one question, and the same change ends the pass. A line is changed and never replaced. Tests check it.
+- The desk never says if a UUID is known. The page answers the same for each one, `/v1/key` has one refusal for all reasons and asks the same questions each time, and the gateway says `InvalidAccessKeyId` for a Thing of the database until the signature is right. Tests check it.
+- The switch of the desk and its number of places a day are fields of the database, off and 25 in a new one, and no deploy moves them. Only the owner opens it, and the command for production refuses while a form in `.github/ISSUE_TEMPLATE/` asks for a UUID.
+- The link of the app has no UUID, only a SHA-256 over it and the receipt and its last four characters. What is kept of a yes is one SHA-256 over both, so the page never shows another Thing than the one that gets the key. The app part is in [docs/desk.md](docs/desk.md#what-the-app-does). Tests check the example there.
+- Each deploy of a gateway writes `ended` for what `hosted.json` ever had and for each entry that was taken out, [docs/hosting.md](docs/hosting.md#what-stays-ended). An entry of today ends no line of the desk. `usedThings` reads the past, so never move or rename these files without a change there. Tests check it.
+- The entry file of a Worker exports handlers and functions only, or the runtime does not start. Put a constant in another file.
 - A file in `gateway/migrations/` never changes once it is on main, and a new one only adds. The Worker of before must work with the tables of after, since the tables come first in a deploy.
 - In `gateway/` nothing of a request goes on before its signature, name, size, SHA-256 and content are checked, in the order of
   [docs/hosting.md](docs/hosting.md#what-the-worker-checks). The path is signed, compared and written as one text and never decoded or tidied.
@@ -194,7 +202,7 @@ both use it.
 
 Not built, on purpose.
 
-- What sets the states of the Things in the database. The check that makes a new one full must work without a Collection, since a board sends that one only when no other file waits.
+- What sets the states of the Things in the database, and the button in the app. The step from new to full never needs a Collection, [docs/hosting.md](docs/hosting.md#how-a-new-thing-becomes-full). opensensor-validator first needs a way to check a folder without one.
 - Group the children in sub Catalogs at 20 Things or more, as PORTO-CORE-078 of the
   Portolan specification asks. A moving Thing has no cell and no Collection names a
   country, so the grouping needs a decision first.

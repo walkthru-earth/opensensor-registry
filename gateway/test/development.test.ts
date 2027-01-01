@@ -116,6 +116,16 @@ const root = fileURLToPath(new URL('../..', import.meta.url));
 const copy = mkdtempSync(join(tmpdir(), 'gateway-development-'));
 after(() => rmSync(copy, { recursive: true, force: true }));
 for (const path of ['scripts', 'gateway/src', 'gateway/dev.mjs', 'gateway/database.mjs', 'gateway/ready.mjs', 'gateway/hosted.json', 'gateway/hosted-dev.json', 'gateway/moving.json', 'gateway/moving-dev.json', 'gateway/wrangler.toml', 'gateway/package.json', 'package.json', 'places.json', 'spec.json']) cpSync(join(root, path), join(copy, path), { recursive: true });
+// A deploy reads the past of the lists and the entries.
+mkdirSync(join(copy, 'things'));
+const [ENTRY, GONE] = ['11111111-2222-4333-8444-555555555555', '11111111-2222-4333-8444-666666666666'];
+for (const id of [ENTRY, GONE]) writeFileSync(join(copy, `things/${id}.yaml`), 'x');
+const git = (...args: string[]) => assert.equal(spawnSync('git', ['-C', copy, '-c', 'user.name=x', '-c', 'user.email=x@example.org', '-c', 'commit.gpgsign=false', ...args]).status, 0, args.join(' '));
+git('init', '-q');
+git('add', '-A');
+git('commit', '-qm', 'first');
+git('rm', '-q', `things/${GONE}.yaml`);
+git('commit', '-qm', 'second');
 const started = join(copy, 'started.json');
 const calls = join(copy, 'calls.txt');
 // What is at Cloudflare in these tests, the names of the databases and the host in each one.
@@ -126,7 +136,7 @@ mkdirSync(join(copy, 'gateway/node_modules/.bin'), { recursive: true });
 writeFileSync(tool, `#!${process.execPath}
 const { appendFileSync, existsSync, readFileSync, writeFileSync } = require('node:fs');
 const args = process.argv.slice(2);
-appendFileSync(${JSON.stringify(calls)}, args.slice(0, -2).join(' ') + '\\n');
+appendFileSync(${JSON.stringify(calls)}, args.slice(0, -2).join(' ').replace(/INSERT INTO things [^]*/, 'THE ENDED') + '\\n');
 if (args[0] === 'd1') {
   const cloud = JSON.parse(readFileSync(${JSON.stringify(cloud)}, 'utf8'));
   const keep = () => writeFileSync(${JSON.stringify(cloud)}, JSON.stringify(cloud));
@@ -134,9 +144,18 @@ if (args[0] === 'd1') {
   if (args[1] === 'list') console.log(JSON.stringify(Object.keys(cloud.databases).map((name) => ({ name }))));
   if (args[1] === 'create') { cloud.databases[args[2]] = null; keep(); }
   if (args[1] === 'execute') {
-    cloud.databases[args[2]] ??= /VALUES \\(1, '([^']+)'\\)/.exec(args[args.indexOf('--command') + 1])[1];
+    const command = args[args.indexOf('--command') + 1];
+    if (command.includes('json_each')) {
+      cloud.used = { ...cloud.used, [args[2]]: JSON.parse(/json_each\\('([^']+)'\\)/.exec(command)[1]) };
+      keep();
+      console.log(JSON.stringify([{ results: [] }, { results: [] }, { results: [{ missing: cloud.fails === 'used' ? 1 : 0 }] }]));
+      process.exit(0);
+    }
+    cloud.databases[args[2]] ??= /VALUES \\(1, '([^']+)'\\)/.exec(command)[1];
+    const [, isOpen, host] = /SET (?:is_open|places) = (\\d+) WHERE host = '([^']+)'/.exec(command) ?? [];
+    if (host && host === cloud.databases[args[2]]) cloud[command.includes('SET places') ? 'places' : 'open'] = { ...cloud[command.includes('SET places') ? 'places' : 'open'], [args[2]]: Number(isOpen) };
     keep();
-    console.log(JSON.stringify([{ results: [] }, { results: [{ host: cloud.databases[args[2]] }] }]));
+    console.log(JSON.stringify([{ results: [] }, { results: [{ host: cloud.databases[args[2]], is_open: cloud.open?.[args[2]] ?? 0, places: cloud.places?.[args[2]] ?? 25 }] }]));
   }
   process.exit(0);
 }
@@ -154,6 +173,38 @@ const startWith = (gateway: unknown, args: string[], script = 'dev.mjs', env: Re
   const { status, stderr } = spawnSync(process.execPath, [join(copy, 'gateway', script), ...args], { encoding: 'utf8', input: '', cwd: join(copy, 'gateway'), env: { ...process.env, CLOUDFLARE_ENV: 'other', WRANGLER_CI_OVERRIDE_NAME: 'opensensor-gateway', ...env } });
   return { status, stderr, run: existsSync(started) ? JSON.parse(readFileSync(started, 'utf8')) : undefined, calls: existsSync(calls) ? readFileSync(calls, 'utf8').trim().split('\n') : [] };
 };
+
+test('the switch of the desk moves for its own side alone, with one question and no deploy', () => {
+  const stateOf = () => JSON.parse(readFileSync(cloud, 'utf8')).open;
+  writeFileSync(cloud, JSON.stringify({ databases: { [THEIRS]: readSettings().HOSTNAME, [MINE]: development.gateway.host } }));
+  for (const [script, args, open] of [['dev.mjs', ['open'], { [MINE]: 1 }], ['database.mjs', ['open'], { [MINE]: 1, [THEIRS]: 1 }], ['dev.mjs', ['close'], { [MINE]: 0, [THEIRS]: 1 }], ['database.mjs', ['close'], { [MINE]: 0, [THEIRS]: 0 }]] as const) {
+    const { status, run, calls: asked } = startWith(development.gateway, [...args], script);
+    assert.deepEqual([status, run, asked.length, asked[0].startsWith(`d1 execute ${script === 'dev.mjs' ? MINE : THEIRS} --remote`), stateOf()], [0, undefined, 1, true, open]);
+  }
+  // The number of a day, for each side alone.
+  for (const [script, task] of [['dev.mjs', '40'], ['database.mjs', '0']]) assert.equal(startWith(development.gateway, ['places', task], script).status, 0);
+  assert.deepEqual(JSON.parse(readFileSync(cloud, 'utf8')).places, { [MINE]: 40, [THEIRS]: 0 });
+  for (const args of [['places'], ['places', '1001'], ['places', '-1'], ['places', '1; DROP'], ['places', '01'], ['open', '1'], ['close', 'x'], ['places', '1', '2']]) for (const script of ['dev.mjs', 'database.mjs']) {
+    const { status, stderr, calls: asked } = startWith(development.gateway, args, script);
+    assert.deepEqual([status === 0, /usage/.test(stderr), asked], [false, true, []], `${script} ${args.join(' ')}`);
+  }
+  // Production stays closed while a public form asks for a UUID. Development has no form.
+  const forms = join(copy, '.github/ISSUE_TEMPLATE');
+  mkdirSync(forms, { recursive: true });
+  writeFileSync(join(forms, 'hosting.yml'), 'body:\n  - type: input\n    id: thing\n');
+  const asks = startWith(development.gateway, ['open'], 'database.mjs');
+  assert.deepEqual([asks.status, /hosting\.yml in .* ask for a UUID/.test(asks.stderr), asks.calls], [1, true, []]);
+  for (const [script, task] of [['dev.mjs', 'open'], ['dev.mjs', 'close'], ['database.mjs', 'close']]) assert.equal(startWith(development.gateway, [task], script).status, 0);
+  writeFileSync(join(forms, 'hosting.yml'), 'body:\n  - type: input\n    id: board\n');
+  assert.equal(startWith(development.gateway, ['open'], 'database.mjs').status, 0);
+  rmSync(join(copy, '.github'), { recursive: true });
+  // The database of the other side, and a name that is no task.
+  writeFileSync(cloud, JSON.stringify({ databases: { [THEIRS]: 'upload-dev.example.org' } }));
+  const other = startWith(development.gateway, ['open'], 'database.mjs');
+  assert.deepEqual([other.status, /belongs to .* Nothing was changed/.test(other.stderr), stateOf()], [1, true, undefined]);
+  assert.match(startWith(development.gateway, ['opened'], 'database.mjs').stderr, /usage/);
+  rmSync(cloud);
+});
 
 test('each side has a database of its own, with the name of its Worker', () => {
   const toml = readFileSync(join(root, 'gateway/wrangler.toml'), 'utf8');
@@ -189,10 +240,17 @@ test('a deploy makes its database once, and stops at one of the other side befor
     at({});
     const first = startWith(development.gateway, args, script);
     assert.equal(first.status, 0, first.stderr);
-    const steps = [`d1 migrations apply ${name} --remote`, `d1 execute ${name} --remote --json --command INSERT INTO gateway (one, host) VALUES (1, '${host}') ON CONFLICT DO NOTHING; SELECT host FROM gateway`, ...args];
+    const steps = [`d1 migrations apply ${name} --remote`, `d1 execute ${name} --remote --json --command INSERT INTO gateway (one, host) VALUES (1, '${host}') ON CONFLICT DO NOTHING; SELECT host FROM gateway`, `d1 execute ${name} --remote --json --command THE ENDED`, ...args];
     assert.deepEqual(first.calls, ['d1 list --json', `d1 create ${name} --update-config=false`, ...steps]);
     assert.deepEqual(startWith(development.gateway, args, script).calls, ['d1 list --json', ...steps]);
-    assert.deepEqual(JSON.parse(readFileSync(cloud, 'utf8')).databases, { [name]: host });
+    const { databases, used } = JSON.parse(readFileSync(cloud, 'utf8'));
+    assert.deepEqual(databases, { [name]: host });
+    // An entry that was taken out is ended, one that is there is taken, and so is each Thing of hosted.json.
+    const lines = Object.fromEntries(used[name].map(([id, , ended]: [string, number, number]) => [id, ended]));
+    assert.deepEqual([lines[GONE], lines[ENTRY], ...Object.keys(OUTSIDE.hosted).map((id) => lines[id])], [1, 0, ...Object.keys(OUTSIDE.hosted).map(() => 1)]);
+    at({}, { fails: 'used' });
+    const without = startWith(development.gateway, args, script);
+    assert.deepEqual([without.status, without.run, /stay ended\. Nothing is deployed/.test(without.stderr)], [1, undefined, true]);
     at({ [name]: other });
     const swapped = startWith(development.gateway, args, script);
     assert.deepEqual([swapped.status, swapped.run, /belongs to .* Nothing is deployed/.test(swapped.stderr)], [1, undefined, true]);

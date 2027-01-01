@@ -128,7 +128,7 @@ test('a hold makes the board wait, and it goes on where it was', async () => {
     set("stopped = 'hold'");
     for (const name of [at(12), OVERWRITE, COLLECTION]) assert.deepEqual(await send(name), LATER);
     // Who has not the key is told nothing about it.
-    assert.deepEqual(await send(at(12), { secret: 'x'.repeat(43) }), [403, 'SignatureDoesNotMatch']);
+    assert.deepEqual(await send(at(12), { secret: 'x'.repeat(43) }), STOP);
     assert.deepEqual([now(), source.got.length], [before, calls]);
     set('stopped = NULL');
     assert.deepEqual(await send(at(12)), GOOD);
@@ -146,7 +146,7 @@ test('the end of a key stops the board with the next file, and only a new key go
   for (const text of ['stopped = NULL', "stopped = 'hold'", `stopped = NULL, version = ${VERSION}`]) assert.throws(() => set(text), /needs a new version/);
   assert.equal(source.got.length, calls);
   set(`stopped = NULL, version = ${VERSION + 1}`);
-  assert.deepEqual(await send(at(12)), [403, 'SignatureDoesNotMatch']);
+  assert.deepEqual(await send(at(12)), STOP);
   assert.deepEqual(await send(at(12), { secret: await secretOf(MASTER, OTHER, VERSION + 1) }), GOOD);
 });
 

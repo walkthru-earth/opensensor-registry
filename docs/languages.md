@@ -1,7 +1,7 @@
 # Languages
 
-The texts of the network page and of the page for guests are in `intake/public/lang/`, one file for
-each language. A new language is one new file and no code. Both pages come in each of them, see
+The texts of the network page, the page for guests and the page of [the desk](desk.md) are in `intake/public/lang/`, one file for
+each language. A new language is one new file and no code. All three come in each of them, see
 [how the page for guests chooses](#how-the-page-for-guests-chooses).
 
 | File | What |
@@ -27,7 +27,7 @@ each language. A new language is one new file and no code. Both pages come in ea
      }
    }
    ```
-3. Add more texts from `en.json`, in the groups `shared`, `network` and `guest`. Copy the
+3. Add more texts from `en.json`, in the groups `shared`, `network`, `guest` and `desk`. Copy the
    English into `en` with no change and write yours in `text`.
 4. Leave out what you do not know. That text is then in English. Half a language is fine.
 
@@ -60,6 +60,7 @@ Then open an issue or a pull request, see [Who does what](#who-does-what).
 | `{path}` | The end of a Collection address, as code |
 | `{at}` | The at sign |
 | `{host}` | A host name |
+| `{end}` | The last four characters of a Thing id, as code |
 
 ## What is checked
 
@@ -82,7 +83,7 @@ The search for an address finds `//`, a scheme such as `mailto:`, `www.`, each f
 name with a dot that the English does not have. It cannot find all, such as an address in words, a word with
 a letter that looks like another one, or an insult. So **a person still reads each file**.
 
-**Texts with a promise.** The group `guest` says what is public, the licence and how to ask for a removal. Such a text must say
+**Texts with a promise.** The groups `guest` and `desk` say what is public, the licence and how to ask for a removal. Such a text must say
 exactly what the English says, with nothing softened, added or left out.
 
 **The Egyptian Arabic.** An AI wrote these texts and our own Arabic texts in `admin/`. The owner gave the task of approving them to an AI agent, the manager
@@ -113,12 +114,15 @@ The person can change it in the menu at the top. Nothing is stored, so the next 
 again. A change keeps the values and asks Turnstile for a new answer. When a file does not load, the language on screen stays. A language with no
 text in the group `guest` is not in the menu.
 
+The page of the desk chooses in the same order. It is one page for each language, as the network page is, and a change opens the other one with the same values. Its texts say sensor for the whole device and not Thing, since a person reads them who knows only the app.
+
 ## For developers
 
 - `readLanguages()` in `scripts/lib/languages.mjs` reads and checks all files. It gives a list with
   English first, and each language has its texts with English where one is missing. `missing` names
   those, so that a page can mark them as English. It throws when a file is wrong.
-- `listOf()` gives the list for `index.json`.
+- `listOf()` gives the list for `index.json`, and `withTexts()` the languages that have a text for a page.
+- `desk/page.mjs` makes the page of the desk. A new text of its notice needs [a new number](desk.md#what-holds).
 - `partsOf(text)` splits a text at its placeholders, so that a page can put an element between two
   pieces of text. Never put a text in HTML without `escapeHtml`.
 - **One folder for both pages.** The Worker serves only `intake/public/`, and the build of the

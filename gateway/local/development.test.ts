@@ -12,5 +12,5 @@ test('a second deploy of development changes nothing, and the one of the other s
   prepare();
   assert.throws(() => prepare(open('production').host), /belongs to .* Nothing is deployed/);
   assert.equal(await list.prepare('SELECT host FROM gateway').first('host'), host);
-  assert.equal(await list.prepare('SELECT version FROM things').first('version'), VERSION);
+  assert.equal(await list.prepare('SELECT version FROM things WHERE id = ?1').bind(OTHER).first('version'), VERSION);
 });
