@@ -135,7 +135,7 @@ describe('the public list', { concurrency: 3 }, () => {
     assert.equal((await net.run(33, { pages })).thing.status, 'valid');
   });
 
-  test('one that a person took out, that moves or that names another place is not shown, also when it was the day before', async () => {
+  test('one that a person took out or that names another place is not shown, also when it was the day before', async () => {
     const pages = { [urlOf(ID)]: typed() };
     for (const [what, given] of [
       ['unlisted', { pages, unlisted: () => [ID] }], ['its entry went', { pages, used: () => ({ ended: [], taken: [ID] }) }], ['in hosted.json', { pages, used: () => ({ ended: [[ID, 1]], taken: [] }) }],
@@ -147,9 +147,20 @@ describe('the public list', { concurrency: 3 }, () => {
       assert.deepEqual(index.things, [], what);
       assert.ok(!texts.includes(ID), what);
     }
-    const moving = await network('moving').run(0, { pages: { [urlOf(MOVING)]: typed(MOVING) }, listing: folders(MOVING) });
-    assert.ok(moving.asked.includes(urlOf(MOVING)));
-    assert.deepEqual(moving.index.things, []);
+  });
+
+  test('one that moves is in the list too, with a neutral name and no cell, also when it was fixed the day before', async () => {
+    const moves = JSON.parse(JSON.stringify(typed(MOVING)).replaceAll(MOVING, ID));
+    const rowOf = ({ title, mobility, status, entry, grid_code: cell }) => [title, mobility, status, entry, cell === null];
+    const first = await network('moving').run(0, { pages: { [urlOf(ID)]: moves } });
+    assert.deepEqual(rowOf(first.thing), ['New sensor 3f2b9c1e', 'moving', 'valid', null, true]);
+    assert.deepEqual(childrenOf(first), [[urlOf(ID), 'New sensor 3f2b9c1e']]);
+    assert.doesNotMatch(first.texts, new RegExp(BAD, 'i'));
+    const net = network('starts-to-move');
+    assert.deepEqual(rowOf((await net.run(0, { pages: { [urlOf(ID)]: typed() } })).thing), ['New sensor 3f2b9c1e', 'fixed', 'valid', null, false]);
+    const then = await net.run(1, { pages: { [urlOf(ID)]: moves } });
+    assert.deepEqual(rowOf(then.thing), ['New sensor 3f2b9c1e', 'moving', 'valid', null, true]);
+    assert.doesNotMatch(then.texts, new RegExp(BAD, 'i'));
   });
 
   test('no fault of the store or of these Things changes what is said about the entries', async () => {

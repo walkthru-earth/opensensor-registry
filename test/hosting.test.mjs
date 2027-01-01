@@ -776,6 +776,8 @@ test('the host name is the one Cloudflare gives the Worker, and stands in one fi
   const withLine = (line) => read((t) => t.replace('[vars]\n', `[vars]\n${line}\n`)).MOVING_WAIT;
   assert.deepEqual(['MOVING_WAIT = "on"', '# MOVING_WAIT = "on"'].map(withLine), ['on', undefined]);
   for (const line of ['MOVING_WAIT = on', 'MOVING_WAIT = true', 'MOVING_WAIT = "off"', 'MOVING_WAIT="on"', ' MOVING_WAIT = "on"', '"MOVING_WAIT" = "on"']) assert.throws(() => withLine(line), /MOVING_WAIT/, line);
+  // In another part of the file, or twice, it is not read as none.
+  for (const wrong of [(t) => `${t}\nMOVING_WAIT = "on"\n`, (t) => `MOVING_WAIT = "on"\n${t}`, (t) => t.replace('[vars]\n', '[vars]\nMOVING_WAIT = "on"\nMOVING_WAIT = "on"\n')]) assert.throws(() => read(wrong), /MOVING_WAIT/);
   const dev = read((t) => t.replace(route, 'workers_dev = true').replace(`HOSTNAME = "${own}"`, 'HOSTNAME = "gateway.example.workers.dev"'));
   assert.equal(dev.HOSTNAME, 'gateway.example.workers.dev');
   // It is in one place, so that a network of its own has one file to change.

@@ -119,7 +119,7 @@ You can do it at any time.
 | --- | --- |
 | Turn the upload off in the app | It stops at once. The files wait on the card |
 | Set the sensor to Fixed | New rows have the cell that you picked on the map. Moving files that wait still go up |
-| Take the yes back, in the issue or by mail | **Turn the upload off first.** Moving files go in until the next deploy, and the Worker refuses each one after it. Then do the steps below |
+| Take the yes back, in the issue or by mail | **Turn the upload off first.** Moving files go in until the next deploy, and the Worker refuses each one after it. Where [the files wait](#files-that-come-too-early), fixed ones wait no more from then on. Then do the steps below |
 | Ask for [a removal](../CONTRIBUTING.md#remove-a-thing) | As for a fixed Thing. Copies that others made stay |
 
 **Take the yes back in this order.**
@@ -253,6 +253,9 @@ carried around is not noticed here.
 
 The files of a Thing with a yes for moving wait. **The files of a day in UTC may come 24 hours after that day has ended**, so each one is 24 to 48 hours old. That holds for all files of the Thing from the time of its yes on, also the fixed ones. The day is the one in the name of the file, and the clock is the one of the gateway.
 
+- **The day in the name comes from the clock of the board.** When that was a day or more behind, the files of that time look older than they are. Then they wait less, or not at all. When it was ahead, they wait longer. So set the clock before the sensor starts to move, and promise nobody 24 hours without that.
+- **The wait ends with the yes.** When its line in `gateway/moving.json` is gone and deployed, fixed files that still wait go in at once, and moving ones are refused for good.
+
 A file that comes before that gets this answer, and nothing of it is kept.
 
 ```
@@ -271,7 +274,7 @@ cache-control: no-store
 | `NotBefore` | The first moment at which this file may come. Always UTC, whole seconds and 20 characters, `YYYY-MM-DDTHH:MM:SSZ`, and there once. The example is for each file of 2027-01-03. No header repeats it |
 | `Message` | For people. Its text can change |
 
-**Only a Parquet file and its File Item get it.** A file from before the time of the yes never does. `README.md`, `AGENTS.md`, the Collection and the test files never do either. A board writes its guides and its Collection from the files that it has sent, so they name nothing that is not public yet. And a board that hears a 429 for the Collection alone tries again every 30 seconds, since its two guides went in just before.
+**Only a Parquet file and its File Item get it.** A file from before the time of the yes never does. `README.md`, `AGENTS.md`, the Collection and the test files never do either. A board writes its guides and its Collection from the files that it has sent, so they name no place and no time that is not public yet. Firmware v0.1.0 writes the mode that is set now, so its Collection can say moving before the first trip is there. And a board that hears a 429 for the Collection alone tries again every 30 seconds, since its two guides went in just before.
 
 **A board that does not know the code** waits as for any other 429, and tries again after 30 seconds and then after longer and longer times, up to one hour. It loses no file and marks none as refused. That is about 30 tries a day, worked out from the code of the firmware and not measured. But it sends its Collection only when no file waits, so the Collection falls behind.
 
@@ -329,7 +332,7 @@ It writes a time into `gateway/moving.json` from which the yes counts, the first
 3. Wait until the deploy is done and the time in the list is 15 minutes past, which leaves room for a clock of the board that is behind. **Only then tell the owner** to set the sensor to Moving, with that time.
    A moving file that comes earlier is refused for good.
 
-**Take a yes back.** Tell the owner [the steps](#stop), with the upload off first. Take the line out in a pull request, merge it and deploy. Then say that it is done. When the deploy names a late yes of another Thing, take that line out in the same pull request too, and give that Thing a new time after it. A line that comes back needs a later time, so files from the time between never go in. The script does that by itself, and CI and
+**Take a yes back.** Tell the owner [the steps](#stop), with the upload off first. Take the line out in a pull request, merge it and deploy. Then say that it is done. Where [the files wait](#files-that-come-too-early), fixed files that still wait go in at once after that deploy. When the owner does not want that, the sensor is set to Fixed first and the line goes two days later. When the deploy names a late yes of another Thing, take that line out in the same pull request too, and give that Thing a new time after it. A line that comes back needs a later time, so files from the time between never go in. The script does that by itself, and CI and
 `npm run deploy` compare the list with its past. The [end of a key](#end-the-key-of-one-thing) takes this line out too.
 
 ### A new key
@@ -506,7 +509,7 @@ A Thing that got its place from [the desk](desk.md) has no entry. The daily buil
 - **It comes in with its first check that is good and complete.** That is the check of an entry, so it needs its Collection, and it also reads the rows of each file, as [the daily report](#the-daily-report) does. Before that it is in no file, also with a fault. Later it has the same [30 days](output.md#the-30-days) as the others while its board sends, and then it leaves and comes back when it is good again.
 - **Its name is neutral**, `New sensor` and the first eight characters of its UUID. Nothing that its owner typed is in a file of the network. Of an error or a warning only the number of the rule is there, or `OST-...` when it has none. The log of the build is public and has no more, and it does not name a Thing that is not in the list yet. [This command](#what-is-wrong-with-a-thing-in-the-list) shows the rest. `entry` is `null` in `index.json`.
 - **This hides nothing.** The Collection, its guides and the Catalogs in the folder of the Thing have the name from the start, and the list links to the Collection. [The root Catalog of the store](store-catalogs.md#the-names-in-the-root) has the same neutral name as the list.
-- **A Thing that moves is not in it**, since the desk is for one that stays in one place.
+- **One that moves is in it too**, like the others and with no cell, `grid_code` is `null`. The build does not ask for its yes, since the gateway lets no moving file in without one. One in `gateway/hosted.json` has its yes in a file, and [that is compared](checks.md#a-hosted-thing-that-moves).
 - **These are never added**, a Thing that has or ever had an entry or a line in `gateway/hosted.json`. One with an entry is in the list by that. One whose entry was taken out stays out.
 - They are checked after all entries, with the time that is left, and those in the list come before those that are not in it yet. Without time each one stays as the last index has it. No fault of this stops the build.
 - When the store gives no usable listing, the Things of the last index are looked at and [none is taken off](#when-the-data-is-deleted). This is also so for a listing with none of our own Things in it, which are those in `gateway/hosted.json` and those with an entry in the shared store, and for one with no Thing at all while the last index has some of these. When the site has no last index, the links in the root `catalog.json` of the store are looked at too.
@@ -549,7 +552,7 @@ node .cache/opensensor-validator/$(node -p "require('./spec.json').validator.com
 
 | The log says | What it is |
 | --- | --- |
-| The Thing moves, and the shared place has no yes | [A sensor that moves](#a-sensor-that-moves) |
+| The Thing moves, and the shared place has no yes | Only for one in `gateway/hosted.json`, [A sensor that moves](#a-sensor-that-moves) |
 | More than so many items or values, larger than so many bytes, or the checks took longer than so many seconds | The Collection is over [a limit of the check](checks.md) |
 | `HTTP` with a number, no answer or the answer stopped early | The store did not give the Collection. Look again after the next run |
 | `with no more in this log` | A text of the document would be in the line. Run the command |
