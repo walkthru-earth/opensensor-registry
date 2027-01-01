@@ -1,11 +1,9 @@
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync } from 'node:fs';
 import { test } from 'node:test';
 import { handle as upload } from '../../gateway/src/index.ts';
 import { OVERWRITE, THING as HOSTED, boardPut } from '../../gateway/test/support.ts';
 import { SIDES, deskConfig } from '../../scripts/lib/desk.mjs';
-import { readLanguages } from '../../scripts/lib/languages.mjs';
 import { NOTICE, TRIPS_NOTICE } from '../src/notice.ts';
 import { EMPTY, HOST, KEY, RECEIPT, THING, TURNSTILE, hashOf, start } from './support.ts';
 
@@ -164,7 +162,7 @@ test('only a person on the page of this desk gives a yes', async () => {
     desk.state.person = before;
   }
   assert.deepEqual(desk.inner, []);
-  assert.deepEqual(JSON.parse(desk.asked[0].body), { secret: TURNSTILE, response: 'canary-token' });
+  assert.deepEqual(JSON.parse(desk.asked[0].body), { secret: TURNSTILE, response: 'desk' });
 });
 
 test('a wrong request, a wrong way and too many requests end before anything is asked', async () => {
@@ -258,6 +256,9 @@ test('the page for trips takes a yes of its own only, by the same checks', async
   for (const change of [{ proof: RECEIPT }, { end: 'x' }, { thing: THING }, { notice: TRIPS_NOTICE + 1 }, { notice: undefined }]) assert.deepEqual(short(await desk.trips(change)), { status: 400, body: { error: 'input' } });
   desk.state.person = { success: false };
   assert.deepEqual(short(await desk.trips()), { status: 403, body: { error: 'challenge' } });
+  // Turnstile names the page that the person was on, and the other page takes none of it.
+  desk.state.person = { success: true, hostname: HOST };
+  for (const answer of [await desk.trips({ token: 'desk' }), await desk.pass({ token: 'desk-trips' })]) assert.deepEqual(short(answer), { status: 403, body: { error: 'challenge' } });
   assert.deepEqual(desk.inner, []);
   const closed = await start();
   assert.deepEqual(short(await closed.trips()), { status: 503, body: { error: 'closed' } });
@@ -271,16 +272,4 @@ test('the page for trips takes a yes of its own only, by the same checks', async
   } };
   assert.deepEqual([(await old.send('/v1/state')).body, (await old.trips()).body, (await old.moving()).body], [{ state: 'open', moving: 'closed' }, { error: 'again' }, { error: 'again' }]);
   assert.equal(old.sqlite.prepare('SELECT count(*) AS n FROM passes').get()?.n, 0);
-});
-
-test('a new text of a notice gets a new number', () => {
-  const [english] = readLanguages();
-  // When this fails, raise the number in src/notice.ts and add a line. Never change an old one, since it says what people said yes to. Before the first
-  // yes of a real person the line may change.
-  const NOTICES: [string, number, Record<number, string>][] = [['desk', NOTICE, { 1: 'f1f2f1d0ee8f6c17' }], ['moving', TRIPS_NOTICE, { 1: 'f8ac8418db44fc0a' }]];
-  for (const [group, number, texts] of NOTICES) {
-    const text = Object.entries(english[group]).filter(([name]) => name.startsWith('notice_') || name === 'send').map(([, value]) => value).join('\n');
-    assert.equal(createHash('sha256').update(text).digest('hex').slice(0, 16), texts[number], group);
-    assert.equal(Math.max(...Object.keys(texts).map(Number)), number);
-  }
 });

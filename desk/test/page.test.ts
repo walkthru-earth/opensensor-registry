@@ -1,5 +1,6 @@
 // The real page of each language with desk.js, with the few parts of a browser that it needs.
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
@@ -74,6 +75,51 @@ test('each text of the desk is on its pages in both languages, and nothing else'
   }
 });
 
+// Each text that a person has above the button, in the order of the page.
+const aboveButton = (html: string) => {
+  const { all } = parse(html);
+  const texts = all.filter((e) => ['h1', 'h2', 'p', 'button'].includes(e.name) && !e.all.some((c) => ['button', 'label'].includes(c.name)));
+  return texts.slice(0, texts.findIndex((e) => e.attributes.id === 'send') + 1).map((e) => e.textContent);
+};
+const hashOf = (html: string) => createHash('sha256').update(aboveButton(html).join('\n')).digest('hex').slice(0, 16);
+
+test('a new text above the button gets a new number, in each language', () => {
+  // When this fails, raise the number in src/notice.ts and add a line. Never change an old one, since it says what people said yes to. A new language
+  // adds its text to the line of the number of today.
+  const NOTICES: [string, number, Record<number, Record<string, string>>][] = [
+    ['', NOTICE, { 1: { en: '1f866f55c1c350b1', 'ar-EG': '49a600ae77d1488c' }, 2: { en: '1f866f55c1c350b1', 'ar-EG': '8d020a732707fa1b' } }],
+    ['moving/', TRIPS_NOTICE, { 1: { en: '62151a6063c1f5ef', 'ar-EG': '84d356fa927d0c86' }, 2: { en: '62151a6063c1f5ef', 'ar-EG': '113d45db07f080d2' } }],
+  ];
+  for (const [path, number, texts] of NOTICES) {
+    const now = Object.fromEntries(languages.map(({ tag }: { tag: string }) => [tag, hashOf(site(`${tag === 'en' ? '' : `${tag}/`}${path}index.html`))]));
+    assert.deepEqual(now, texts[number], path);
+    assert.equal(Math.max(...Object.keys(texts).map(Number)), number);
+  }
+});
+
+test('the check of the notice sees a change of each text above the button, in both languages', async () => {
+  const { renderDesk } = await import('../page.mjs');
+  const pagesOf = (list: any[]) => renderDesk(list, { sitekey: 'x', notice: 1, tripsNotice: 1 }) as Record<string, string>;
+  const before = pagesOf([en, ar]);
+  const above = (key: string) => key.startsWith('notice_') || ['title', 'intro', 'thing_end', 'no_script', 'send'].includes(key);
+  for (const [n, language] of [en, ar].entries()) {
+    const folderOf = n === 0 ? '' : 'ar-EG/';
+    for (const [group, path] of [['desk', ''], ['moving', 'moving/']]) for (const key of Object.keys(language[group])) {
+      const changed = { ...language, [group]: { ...language[group], [key]: `${language[group][key]} x` } };
+      const after = pagesOf(n === 0 ? [changed, ar] : [en, changed]);
+      const name = `${folderOf}${path}index.html`;
+      assert.equal(hashOf(after[name]) !== hashOf(before[name]), above(key), `${language.tag} ${group}.${key}`);
+    }
+  }
+});
+
+test('the id of a sensor has the word of the app in Arabic', () => {
+  for (const group of ['desk', 'moving']) for (const [key, text] of Object.entries(ar[group]) as [string, string][]) {
+    assert.doesNotMatch(text, /كود/, `${group}.${key}`);
+    assert.equal(/معرّف/.test(text), /\bid\b/.test(en[group][key]), `${group}.${key}`);
+  }
+});
+
 test('a missing text is in English and says so, and no text is HTML', async () => {
   const { renderDesk } = await import('../page.mjs');
   const half = { ...ar, desk: { ...ar.desk, title: en.desk.title, send: '<b>"&' }, moving: { ...ar.moving, title: en.moving.title }, missing: ['desk.title', 'moving.title'] };
@@ -106,6 +152,7 @@ test('the page for trips sends a yes of its own, and hears its own switch', asyn
     const page = openPage({ path, languages: [language.tag] });
     await settle();
     assert.deepEqual([page.went, page.replaced[0][2], page.at('end').textContent], [[], path, END]);
+    assert.equal(page.widgets[0].action, 'desk-trips');
     page.widgets[0].callback('token');
     await page.press();
     assert.deepEqual([page.sent, page.said()], [[{ proof: PROOF, end: END, notice: TRIPS_NOTICE, token: 'token' }], language.moving.say_done]);

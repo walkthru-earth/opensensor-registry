@@ -15,6 +15,7 @@ import { deskConfig } from '../../scripts/lib/desk.mjs';
 import { devConfig, readDatabase, readSettings } from '../../scripts/lib/hosting.mjs';
 import { usedThings } from '../../scripts/lib/used.mjs';
 import { prepareDesk } from '../desk.mjs';
+import { NOTICE, TRIPS_NOTICE } from '../src/notice.ts';
 import { proofOf } from '../src/index.ts';
 import { EMPTY, RECEIPT, THING } from '../test/support.ts';
 
@@ -52,7 +53,7 @@ export const check = async (side: 'production' | 'development') => {
   const outboundService = async (request: Request) => {
     asked.push(request.url);
     if (request.url === KEYS_URL) return new Answer(await (await github.fetcher(request.url)).text());
-    if (request.url.startsWith('https://challenges.cloudflare.com/')) return Answer.json({ success: true, hostname: settings.vars.HOSTNAME, action: 'desk' });
+    if (request.url.startsWith('https://challenges.cloudflare.com/')) return Answer.json({ success: true, hostname: settings.vars.HOSTNAME, action: (await request.json() as { response: string }).response });
     if (settings.vars.LISTS.includes(request.url)) return new Answer(request.url.endsWith('/index.json') ? '{"things":[]}' : '{}');
     if (request.url.startsWith(settings.vars.ENTRIES)) return new Answer('', { status: 404 });
     return new Answer(EMPTY);
@@ -73,7 +74,7 @@ export const check = async (side: 'production' | 'development') => {
     return [answer.status, await answer.json(), answer.headers.get('cache-control')];
   };
   const proof = await proofOf(THING, RECEIPT);
-  const yes = () => send('/v1/pass', { proof, end: THING.slice(-4), notice: 1, token: 'x' });
+  const yes = () => send('/v1/pass', { proof, end: THING.slice(-4), notice: NOTICE, token: 'desk' });
   assert.deepEqual([await send('/v1/state'), await yes()], [[200, { state: 'closed', moving: 'closed' }, 'no-store'], [503, { error: 'closed' }, 'no-store']]);
   assert.throws(() => setDesk(taskOf('open')!, { ...data, host: 'upload.example.org' }), /belongs to .* Nothing was changed/);
   setDesk(taskOf('open')!, { ...data, ...await needsOf(taskOf('open')!, side) });
@@ -85,7 +86,7 @@ export const check = async (side: 'production' | 'development') => {
   assert.ok(!asked.join().includes((good[0][1] as { secret: string }).secret));
   // The page for trips has a switch of its own, which only development has until the owner says so.
   const TRIPS = '22222222-2222-4333-8444-555555555555';
-  const tripsOf = async (thing: string) => send('/v1/moving-pass', { proof: await proofOf(thing, RECEIPT), end: thing.slice(-4), notice: 1, token: 'x' });
+  const tripsOf = async (thing: string) => send('/v1/moving-pass', { proof: await proofOf(thing, RECEIPT), end: thing.slice(-4), notice: TRIPS_NOTICE, token: 'desk-trips' });
   const moving = (thing: string) => send('/v1/moving', { thing, receipt: RECEIPT });
   const refused = [403, { error: 'refused' }, 'no-store'];
   client = '192.0.2.8';

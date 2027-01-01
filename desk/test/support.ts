@@ -25,8 +25,8 @@ export const start = async (more: Partial<Env> = {}, isOpen = 1) => {
   const gatewayEnv: GatewayEnv = { ...source.env, THINGS: database };
   const limit = { keys: [] as string[], success: true };
   const state = {
-    // What the world says. A person by the token, and the lists by the address.
-    person: { success: true, hostname: HOST, action: 'desk' } as Record<string, unknown>,
+    // What the world says. A person by the token, which is the action of its widget, and the lists by the address.
+    person: { success: true, hostname: HOST } as Record<string, unknown>,
     index: () => new Response(JSON.stringify({ things: [{ id: '8d5b4f8e-0f6b-4b3e-9c55-2b8d0e7c1a10' }] })),
     hosted: () => new Response('{\n  "8d5b4f8e-0f6b-4b3e-9c55-2b8d0e7c1a10": 1\n}\n'),
     entry: () => new Response('404: Not Found', { status: 404 }),
@@ -39,7 +39,7 @@ export const start = async (more: Partial<Env> = {}, isOpen = 1) => {
   const inner: string[] = [];
   const fetcher = (async (url: string, options: RequestInit = {}) => {
     asked.push({ url: String(url), body: String(options.body ?? '') });
-    if (String(url).startsWith('https://challenges.cloudflare.com/')) return Response.json(state.person);
+    if (String(url).startsWith('https://challenges.cloudflare.com/')) return Response.json({ action: JSON.parse(String(options.body)).response, ...state.person });
     const given = state.world(String(url));
     if (given) return given;
     if (String(url) === env.LISTS[0]) return state.index();
@@ -60,8 +60,8 @@ export const start = async (more: Partial<Env> = {}, isOpen = 1) => {
   };
   // What the app puts into the link for one Thing.
   const linkOf = async (thing = THING, receipt = RECEIPT) => ({ proof: await proofOf(thing, receipt), end: thing.slice(-4) });
-  const pass = async (change: object = {}, headers: Record<string, string> = { origin: `https://${HOST}` }) => send('/v1/pass', { ...await linkOf(), notice: NOTICE, token: 'canary-token', ...change }, { headers });
-  const trips = async (change: object = {}, headers: Record<string, string> = { origin: `https://${HOST}` }) => send('/v1/moving-pass', { ...await linkOf(), notice: TRIPS_NOTICE, token: 'canary-token', ...change }, { headers });
+  const pass = async (change: object = {}, headers: Record<string, string> = { origin: `https://${HOST}` }) => send('/v1/pass', { ...await linkOf(), notice: NOTICE, token: 'desk', ...change }, { headers });
+  const trips = async (change: object = {}, headers: Record<string, string> = { origin: `https://${HOST}` }) => send('/v1/moving-pass', { ...await linkOf(), notice: TRIPS_NOTICE, token: 'desk-trips', ...change }, { headers });
   const moving = (change: object = {}) => send('/v1/moving', { thing: THING, receipt: RECEIPT, ...change });
   const key = (change: object = {}) => send('/v1/key', { thing: THING, receipt: RECEIPT, ...change });
   return { source, sqlite, env, gatewayEnv, limit, state, asked, inner, send, linkOf, pass, key, trips, moving };

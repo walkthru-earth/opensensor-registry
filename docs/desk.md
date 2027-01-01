@@ -26,7 +26,7 @@ sequenceDiagram
 | The two pages in each language, one for a fixed sensor and one [for trips](#a-sensor-that-moves) | `desk/page.mjs` and `desk/public/desk.js`, texts in the groups `desk` and `moving` of [the language files](languages.md) |
 | The settings of both sides | `desk` in `places.json`, read by `scripts/lib/desk.mjs`. `desk/desk.mjs` makes the files for wrangler from it at each start |
 | The inner side | `gateway/src/desk.ts`, the export `Desk` of the gateway. It has no public address |
-| The tables | `gateway/migrations/0003_desk.sql` and `0008_trips.sql` |
+| The tables | `gateway/migrations/0003_desk.sql` and `0009_trips.sql` |
 
 ## Who can read the master secret
 
@@ -118,7 +118,7 @@ The choice comes before step 1 and decides every address and setting below, whic
 4. **Give the key to the board.** Read `last_ok` on page 11 and keep it for step 5. Send `up.on=0`, then the settings of the table with the key as `up.s3.secret` and `up.commit=1`, and then `up.on=1`. The key and its id go over authenticated BLE only. The board has the key when page 8 says `complete` 1 and `secret_set` 1 and its `gen` went up. Hold the key in memory until then, and forget it. When the board did not take it, open the page again with the same receipt.
 5. **Keep the receipt, also after the board has sent its first file.** It is the only thing that shows later that this phone got the place, and [a sensor that starts to move](#a-sensor-that-moves) needs it. Delete the receipt when the person takes the sensor out of the app, or when the board has a new UUID. A phone that lost it goes on as before, and a maintainer helps with the rest.
 
-   The app still has to know when the first file is sent. That is when `last_ok` on page 11 is later than the one of step 4, or is there when that one was null. A test with `up.test` counts as a file too, so `test.result` `ok` after step 4 says the same. Before that the same receipt gets a new key, and the old key ends. After it no receipt gets one. Then a [new key](hosting.md#a-new-key) comes from a maintainer.
+   The app still has to know when the first file is sent. That is when `last_ok` on page 11 is later than the one of step 4, or is there when that one was null. A test with `up.test` counts as a file too, so `test.result` `ok` after step 4 says the same. Before that the same receipt gets a new key, and the old key ends. After it no receipt gets one. Then a [new key](hosting.md#a-new-key) comes from a maintainer. **Write down with the receipt that a file was sent, as soon as the app sees it**, since `last_ok` and `test` are null again after a restart of the board.
 
 | Page 11 after that | What it means here |
 | --- | --- |
@@ -145,16 +145,20 @@ This is the whole contract for the app. It is a button, a page and a yes of thei
 
 **What is the same as for the fixed button**, so build it once. The settings in the column for development, the receipt, `proof`, `end`, `lang`, the browser of the phone, one request at a time with up to 60 seconds, an error as an object with one word, and [what may be kept](#what-the-app-does). An answer that is in no table here is the same as a 503.
 
-**The two cases.**
+**The two cases.** A file was sent when the app wrote it down with the receipt, as in step 5 of the fixed button.
 
 | | A. A sensor with no place yet | B. A sensor that has its place from this phone |
 | --- | --- | --- |
-| How the app knows it | The board has no upload target, and the phone has no receipt for it or one that no file was sent with | The target of the board is the one of the table, and the phone has the receipt for this UUID and this side |
+| How the app knows it | The board has no upload target, and the phone has no receipt for this UUID and this side, or one that no file was sent with | The target of the board is the one of the table, and the phone has the receipt for this UUID and this side |
 | What the app says before the page opens | Nothing more, the page says it all | The old place is public and stays so, the trips have the same UUID, and they can start and end there. A new UUID avoids that and needs [a factory reset](hosting.md#which-names-become-public) |
 | The key | Comes by this yes too, with `POST /v1/key` | None. The board keeps the one it has |
 | From when on trips count | `POST /v1/moving` after the board has the key | `POST /v1/moving` |
 
 A board with that target and a phone with no receipt for it get no yes here. Say that this phone did not set the sensor up, and that hi@walkthru.earth helps. A maintainer then asks for [the random word](hosting.md#the-yes-of-a-thing-in-the-database).
+
+**A board with no target, and a receipt that a file was sent with, is in neither case.** Somebody took the target out of the board. Show no button for trips and none for a fixed place, since this place gets its next key from a maintainer only. Say so, with hi@walkthru.earth.
+
+**After a [new key](hosting.md#a-new-key) from a maintainer** no phone gets a yes or a time here, also not the one that got the place. A maintainer writes the yes down then, and says the time.
 
 **When the button is there.** All of this has to be so, and otherwise the app shows no button for trips.
 
@@ -175,6 +179,8 @@ A board with that target and a phone with no receipt for it get no yes here. Say
 1. **Take the receipt.** In case A make one as for a fixed sensor, or use the one that is there for this UUID and side. In case B it has to be the one that is there, and a new one is always refused.
 2. **Open the link** and show the same four characters in the app. A yes waits for one hour. One phone has one yes at a time for a sensor, and the last page counts.
 3. **Only in case A, get the key and give it to the board**, by steps 3 and 4 of the fixed button, but **leave out `up.on=1`**, so the upload stays off until step 7. In case B never ask for a key.
+
+   **When the key is refused, ask step 4 before you open the page again.** Without a time there, offer the page. With one, look at the board. When it has the target of the table, this is case B, so go on with step 5. When it has none, the answer with the key got lost. Then open the page for trips again with the same receipt and ask for the key once more, and the time stays. When that is refused too, a file was sent before, and only a maintainer gives a key.
 4. **Ask from when on trips count**, when the app is in front again and also by a button.
 
    ```
@@ -186,15 +192,21 @@ A board with that target and a phone with no receipt for it get no yes here. Say
 
    | Answer | What it means | What the app does |
    | --- | --- | --- |
-   | 200 `{ "from": "2027-01-02T10:15:00Z" }` | Trips from this time on may go in. Always UTC, whole seconds and 20 characters, the start of the next quarter of an hour after the first such answer | Go on with step 5 |
-   | 403 `refused` | There is no yes for this request. It never says why. The person may not have said yes yet, or the yes has ended | Offer to open the page again with the same receipt. That is safe |
+   | 200 `{ "from": "2027-01-02T10:15:00Z" }` | Trips from this time on may go in. Always UTC, whole seconds and 20 characters, the start of a quarter of an hour. In case A it is the next one after the key was made, and in case B the next one after the first such answer. So it can be over already | Go on with step 5 |
+   | 403 `refused` | There is no yes for this request. It never says why | See below |
    | 400 `input` | The request is not right | A fault of the app |
    | 429 `slow` | More than 20 requests in 10 seconds from one address | Wait a minute |
    | 503 `again`, or no answer | The gateway or the database did not answer in time | Try again, with longer and longer waits, within the hour of the yes |
 
    **Ask as often as you need.** While the yes runs, the same phone hears the same time again, also days later, with no new visit to the page and when the page is closed. So an answer that got lost costs nothing, and there is never a key in it.
+
+   **On `refused`** the yes can be missing or over, and it can also still be there while a maintainer holds the sensor.
+
+   - Page 11 says `err` `server`, and the app had a time before. Say that the sensor waits and goes on by itself, and ask again when that is over. Do not offer the page.
+   - In each other case offer the page with the same receipt. That is safe.
+   - It is `refused` again after the person said yes on the page. Do not offer the page again. Say that this phone cannot get the yes for this sensor, and that hi@walkthru.earth helps.
 5. **Look at the clocks.** Compare the phone with the header `date` of that answer. When they differ by more than 2 minutes, set nothing, say that the clock of the phone is wrong, and ask again later. Then set the clock of the board with `SET_TIME`, also when it has one. The wait of each file counts from the day in its name, which is [the clock of the board](hosting.md#files-that-come-too-early).
-6. **Wait until 15 minutes after `from`**, and show that time in the zone of the phone. Say that nobody should carry the sensor until then, since a Fixed one writes the place where it stood. It can close, and step 4 gives the time again.
+6. **Wait until 15 minutes after `from`**, or go on at once when that is over, and show that time in the zone of the phone. Say that nobody should carry the sensor until then, since a Fixed one writes the place where it stood. It can close, and step 4 gives the time again.
 7. **Set the sensor to Moving**, by `thing.mobility` `moving`, when the person presses the button for it, and never before that time and never by itself. Page 1 has to say `moving` after it. Then, in case A, send `up.on=1`. In case B send it only when the person turned the upload off before and wants it on. A sensor that is on Moving already stays so, and then this step is only the upload.
 8. **Count the files from before.** A file that the board made as Moving before `from` never goes up. When the card has some, say how many, and that the phone can copy them. They count in `refused` on page 11 and are no fault.
 9. **Say what comes next.** Each file comes 24 to 48 hours after it was made, or later, also one made as Fixed after `from`. So the first trip is public on the day after the next one.
@@ -204,7 +216,7 @@ A board with that target and a phone with no receipt for it get no yes here. Say
 | Page 11 | What it means here |
 | --- | --- |
 | `wait_until` is there, `err` is null and `queued` is above 0 | All is right. The files wait until that time. Say until when, and never show it as a fault |
-| `refused` went up | Files that were made as Moving before `from` or after the end of the yes, or [other files that are never taken](hosting.md#what-the-worker-checks). They stay on the card. Ask `POST /v1/moving` again. On `refused` there is no yes any more |
+| `refused` went up | Files that were made as Moving before `from` or after the end of the yes, or [other files that are never taken](hosting.md#what-the-worker-checks). They stay on the card. Ask `POST /v1/moving` again. When it gives the same time, all is right. On `refused` do what step 4 says |
 | `throttled` with `ObjectTooEarly` | The same wait, on a firmware that does not know it, or for a time that it cannot use. It goes on by itself |
 | `throttled` with `SlowDown` | The allowance or [the limit of a day](hosting.md#its-deploy-and-its-limits) is used up. It goes on by itself, after midnight in UTC at the latest for a limit of a day |
 | `auth` with `InvalidAccessKeyId` | The key has ended. In case A that is also so when another phone got the place, which can be when the board tried no file for a day, or when none went in for four days after its first try |
@@ -212,6 +224,8 @@ A board with that target and a phone with no receipt for it get no yes here. Say
 **What may be kept besides.** `from` is no secret and may lie with the receipt, to show it. **The answer of step 4 always counts more**, since a maintainer can end a yes. No count of use and no log has it, nor the fact that a sensor moves.
 
 **To stop**, a person turns the upload off in the app, `up.on=0`. That works at once and needs nobody. Setting the sensor to Fixed alone is not enough, since trips that wait on the card still go up, so the app says that when somebody sets it to Fixed. **The app cannot end a yes.** A maintainer does it [by a command](hosting.md#the-yes-of-a-thing-in-the-database) when the person writes, and the wait stays. After that the app hears `refused`, until somebody says yes on the page again, and then `from` is a later time.
+
+**A yes on the page for a fixed sensor ends one for trips** when it gives a new key, which is possible until the first file. Then step 4 says `refused`, and the wait stays. So open that page for such a sensor only when the person wants it Fixed from now on.
 
 **What the app shows, in short.** Before the page, that trips become public for everyone and that everyone who carries the sensor has to agree. The app writes no second notice, since the one on the page is the one with a number. After the page, `from`, the time of step 6, the wait of one day and how to stop.
 
@@ -231,8 +245,9 @@ Each of these is open.
 - **A Thing that has a place gets no second key here.** That counts for a line in `hosted.json`, a line in the database that a board used, an entry in the registry and a file in the shared store.
 - **A Thing that was ended or removed stays so.** Each deploy of the gateway [writes it down](hosting.md#what-stays-ended), and the desk gives it no key. A maintainer still can.
 - **When the answer with the key got lost**, the same phone can go to the page again. It gets a new key and the old one ends. This works until the board has sent its first file. After a day without one, another phone can have the place too. A first file that [has to wait](hosting.md#files-that-come-too-early) keeps the place as well, for four days. When nothing went in until then, the place counts as not used.
-- **A yes for a fixed sensor is never one for trips.** Each page has its own path, its own number and its own kind of yes. A phone has one yes at a time that waits, and the last page counts.
+- **A yes for a fixed sensor is never one for trips.** Each page has its own path, its own number and its own kind of yes. A phone has one yes at a time that waits, and the last page counts. So a key that comes by a yes for a fixed sensor also ends a yes for trips that runs, and leaves the wait. Each page has its own action for Turnstile too.
 - **A yes for trips needs the receipt of the phone that got the place.** It gives no key, and it reads and moves nothing. Who has the receipt alone still has to go through the page, and the sensor is set to Moving with its PIN.
+- **After a new key from a maintainer the place is no longer the one of that phone.** It gets no yes for trips, it hears no time, and only a maintainer writes a yes down. The line keeps what was agreed to before. It shows such a key by `tried` with no `tried_at`.
 - **The end of a yes takes each yes away that still waits**, so the app cannot start it again by itself.
 - **The version of a new key is the time**, so it is above each one that it gave before. A Thing that is or ever was in `hosted.json` gets no key here, whatever its version was.
 - **The page does not know for which Thing it is**, and the app hears one refusal for all reasons. The gateway also says the same about a Thing of the database as about one it does not know, until the signature is right. Only a person who said yes on the page, and then asks with the receipt, hears whether there is a key.
@@ -257,7 +272,7 @@ Each of these is open.
 A line is [never deleted](hosting.md#the-list-in-the-database). A yes that was not used has its SHA-256, the number, the time and its kind, and no UUID. It goes with the next yes after its hour. So the record says what was agreed
 to and when, and it cannot say by whom. The app shows the page in the browser of the phone, so Cloudflare sees the address of the network there, as with each page.
 
-**A new text of a notice** needs a new number in `desk/src/notice.ts`, where each page has its own. A test holds the two together.
+**A new text of a notice** needs a new number in `desk/src/notice.ts`, where each page has its own. That counts for each text from the title down to the button, in each language, so also for a better word in the Arabic. A test holds these texts of each page and its number together, and keeps the line of each number before.
 
 **To hold, free or end a place** there is [one command each](hosting.md#hold-free-and-end-a-thing).
 

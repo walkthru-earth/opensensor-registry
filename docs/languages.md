@@ -46,6 +46,7 @@ Then open an issue or a pull request, see [Who does what](#who-does-what).
 - A Thing is the device, a sensor is a part of it. Use one word for each and keep to it.
 - Egyptian Arabic uses the words of the e-paper screens, الجهاز for a Thing, الحساس for a
   sensor, السجل for the registry and الشبكة for the network.
+- On the pages of the desk the id of a sensor is المعرّف, the word of the app. A person compares the two screens there.
 
 | Placeholder | What the page puts there |
 | --- | --- |
