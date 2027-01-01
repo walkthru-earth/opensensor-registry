@@ -151,7 +151,19 @@ The choice comes before step 1 and decides every address and setting below, whic
 - **No desk gives a place to a Thing that the other side has.** That counts from the first file in its folder there, or a line in a list or an entry, and also for another phone. Each desk looks at the lists and the stores of both, and only when it gives a key. When one of these does not answer, nobody gets a key and the yes stays. So both products have to [answer a public listing](environments.md#the-two-sides), also when nobody uses one of them.
 - **Before its first file a Thing can still change the side**, since only files and lists count. **Two keys that were taken on both sides before that both go on working**, each at its own gateway, so the app gives the board one of them and keeps no other. A test with `up.test` is no file in its folder, so the other side does not see it. The place that it never used is free again after a day. After the first file the way to the other side is a new UUID. Only from development to production a maintainer can also take the files of the test and its line in `gateway/hosted-dev.json` away.
 
-**What is kept.** One line for each Thing with the UUID, the version of its key, the SHA-256 of its yes, the time and the number of the notice that was on the page. No name, no address of a person or a network, and no key. A yes that was not used has its SHA-256, the number and the time, and no UUID. It goes with the next yes after its hour. So the record says what was agreed
+**What is kept.** One line for each Thing. No name, no address of a person or a network, and no key.
+
+| In the line | Fields | From when on |
+| --- | --- | --- |
+| The UUID and the version of its key | `id`, `version` | When it gets its place |
+| The SHA-256 of its yes, the number of the notice that was on the page, and the time | `yes`, `notice`, `made` | When it gets its place |
+| Whether the place is on hold or has ended | `stopped` | When [a maintainer](hosting.md#hold-free-and-end-a-thing) or a deploy does that |
+| How many files and bytes it sent until its first valid day, and the name of its last new data file of that time, which has a day and a time | `files`, `bytes`, `pair` | With its first file |
+| The last day on which its files were counted, and about how many bytes it sent on it | `day`, `day_bytes` | After its first valid day |
+| The results of [the daily check](hosting.md#the-daily-report), which are whether it ever had a valid day, the time of the last check, and on how many days in a row its files had a fault | `valid`, `checked`, `faults` | With its first files |
+| [Its yes for moving](hosting.md#the-yes-of-a-thing-in-the-database), which is from when on its files wait, from when on its trips may go in, the number of that notice, whether a file had to wait before the first one went in or a maintainer made the key, the name of the last data file of a trip that is public, and the last day with such a file and how many came on it | `waits`, `moves`, `moves_notice`, `tried`, `moved`, `moved_day`, `moved_files` | With that yes, or with that key |
+
+A line is [never deleted](hosting.md#the-list-in-the-database). A yes that was not used has its SHA-256, the number and the time, and no UUID. It goes with the next yes after its hour. So the record says what was agreed
 to and when, and it cannot say by whom. The app shows the page in the browser of the phone, so Cloudflare sees the address of the network there, as with each page.
 
 **A new text of the notice** needs a new number in `desk/src/notice.ts`. A test holds the two together.

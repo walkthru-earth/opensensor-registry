@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { after, test } from 'node:test';
 import YAML from 'yaml';
 import { checkFolder, checkHosted } from '../scripts/check-hosted.mjs';
-import { LIMITS, nextOf, reportOf, resultOf, sendReport, thingsOf, turnsAfter, turnsOf, waitingOf } from '../scripts/lib/hosted.mjs';
+import { LIMITS, movesOf, nextOf, reportOf, resultOf, sendReport, thingsOf, turnsAfter, turnsOf, waitingOf } from '../scripts/lib/hosted.mjs';
 import { readSettings } from '../scripts/lib/hosting.mjs';
 import { PLACES } from '../scripts/lib/places.mjs';
 import { ROOT, validatorCheckout } from '../scripts/lib/spec.mjs';
@@ -189,6 +189,15 @@ test('the check reports what it found and who had a turn, and one Thing never st
   assert.deepEqual([none.turns, none.report.things, none.results.every(({ late }) => late)], [{ [A]: 5, [B]: at - 1, [C]: at - 1 }, [], true]);
 });
 
+test('a Thing that moves and is not in hosted.json is named, whatever else its check said', async () => {
+  const collections = { [A]: 'moving', [B]: 'fixed', [C]: 'moving', [D]: 'moving' };
+  const fetcher = async (url) => { const id = /thing=([^/]+)/.exec(url)[1]; return id === D ? new Response('', { status: 404 }) : Response.json({ type: 'Collection', 'opensensor:mobility': collections[id] }); };
+  const hosted = { [C]: 1 };
+  const { results } = await checkHosted({ store: STORE, folders: [A, B, C, D].map((id) => `thing=${id}`), hosted, entries: [], now: Date.UTC(2027, 0, 2, 3), options: { waitMs: 1, fetcher, look: async () => ({ status: 'unreachable', errors: [], warnings: [], reported: true }) } });
+  assert.deepEqual([results.filter(({ moves }) => moves).map(({ id }) => id).sort(), movesOf(results, hosted)], [[A, C].sort(), [A]]);
+  assert.deepEqual(movesOf([{ id: A, moves: true, late: true }], {}), []);
+});
+
 test('the log names a Thing that stands at its first allowance and is not good', { timeout: 20_000 }, async () => {
   const settings = readSettings();
   const [files, mib] = [Number(settings.NEW_FILES), Number(settings.NEW_MIB)];
@@ -220,7 +229,7 @@ test('a file of another job or of an earlier run counts as hostile', () => {
 });
 
 const HOST = 'upload.example.org';
-const sending = async (answers) => {
+const sending = async (answers, body = '{}') => {
   const calls = [];
   const waits = [];
   let n = 0;
@@ -230,7 +239,7 @@ const sending = async (answers) => {
     if (url.startsWith('https://github.example/')) { n += 1; return Response.json({ value: `canary-token-${n}` }); }
     const answer = answers.shift();
     if (answer === undefined) throw new TypeError('canary-token fetch failed');
-    return new Response('{}', { status: answer });
+    return new Response(body, { status: answer });
   };
   const report = { at: 5, things: [[A, 'good']] };
   const end = await sendReport(report, HOST, { env, fetcher, wait: async (ms) => { waits.push(ms); } }).catch((e) => e);
@@ -253,6 +262,10 @@ test('the report goes to the gateway only, with a token made for it, and each ne
     assert.doesNotMatch(failed.end.message, /canary/);
     assert.equal(failed.calls.length, calls2);
   }
+  // One word of the answer counts, and only of a good one. Anything else says nothing.
+  assert.equal((await sending([200], '{"paused":true}')).end, 'paused');
+  for (const body of ['', 'x', 'null', '[]', '{"paused":"true"}', '{"paused":1}', `{"paused":true${' '.repeat(2000)}}`]) assert.equal((await sending([200], body)).end, 'taken', body.slice(0, 20));
+  assert.equal((await sending([409], '{"paused":true}')).end, 'old');
   await assert.rejects(sendReport({ at: 5, things: [] }, HOST, { env: {}, fetcher: () => assert.fail() }), /no job that may ask GitHub/);
 });
 

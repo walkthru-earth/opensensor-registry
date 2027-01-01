@@ -108,7 +108,8 @@ const storeOf = async (store, url, spec, options, collection) => {
   }
 };
 
-const readThing = async ({ name, id, entry, errors }, spec, options) => {
+// seen has what has to stay known also when a check throws.
+const readThing = async ({ name, id, entry, errors }, spec, options, seen) => {
   const result = { name, id, url: entry?.collection, status: 'invalid', errors: [...errors] };
   if (errors.length > 0) return result;
   // misplaced keeps an entry of a test out of the whole output, see build.mjs. Any other fault only marks its Thing.
@@ -123,6 +124,8 @@ const readThing = async ({ name, id, entry, errors }, spec, options) => {
     result.errors.push(`${entry.collection}, ${e.message}`);
     return result;
   }
+  // Also of a Collection with a fault, so that no place from before it moved is shown for it, see buildIndex.
+  if (collection?.['opensensor:mobility'] === 'moving') result.moves = seen.moves = true;
   const limits = { ...CHECK_LIMITS, ...options?.checkLimits };
   const wrong = shapeError(collection) ?? sizeError(collection, limits);
   if (wrong) return { ...result, errors: [wrong] };
@@ -152,10 +155,11 @@ const readThing = async ({ name, id, entry, errors }, spec, options) => {
 // store must not be able to stop the build of the network.
 export const checkThing = async (entry, spec, options) => {
   let result;
+  const seen = {};
   try {
-    result = await readThing(entry, spec, options);
+    result = await readThing(entry, spec, options, seen);
   } catch (e) {
-    result = { name: entry.name, id: entry.id, url: entry.entry?.collection, status: 'invalid', errors: [`the document cannot be read as a Thing, ${e.message}`] };
+    result = { ...seen, name: entry.name, id: entry.id, url: entry.entry?.collection, status: 'invalid', errors: [`the document cannot be read as a Thing, ${e.message}`] };
   }
   // Bounded, since a hostile document can make the checks repeat its own text.
   const bounded = (texts = []) => texts.slice(0, 50).map((e) => String(e).slice(0, 1500));

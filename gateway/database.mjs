@@ -7,12 +7,14 @@
 //   node database.mjs hold <uuid> npm run desk:hold -- <uuid>, and free, end and full the same way, docs/hosting.md#hold-free-and-end-a-thing
 //   node database.mjs moving <uuid>      npm run desk:moving -- <uuid>, writes the yes of a Thing that moves down
 //   node database.mjs moving-end <uuid>  npm run desk:moving-end -- <uuid>, docs/hosting.md#the-yes-of-a-thing-in-the-database
+//   node database.mjs pause       npm run desk:pause, lets each Thing of the database wait and closes the desk, and resume ends the wait
+//   node database.mjs moving-back <uuid> <waits> [<moves>]  npm run desk:moving-back, docs/hosting.md#when-the-database-goes-back-in-time
 // dev.mjs does the same for development, with the settings of that side.
 import { spawnSync } from 'node:child_process';
-import { realpathSync } from 'node:fs';
+import { mkdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { HOSTED_DEV_FILE, HOSTED_FILE, UUID, isOnMain, readDatabase, readHosted, readSettings } from '../scripts/lib/hosting.mjs';
+import { HOSTED_DEV_FILE, HOSTED_FILE, UUID, devConfig, isOnMain, readDatabase, readHosted, readSettings } from '../scripts/lib/hosting.mjs';
 import { complain, say } from '../scripts/lib/text.mjs';
 
 const here = fileURLToPath(new URL('.', import.meta.url));
@@ -58,7 +60,11 @@ const change = (side, where, command, hint = '') => {
 };
 
 // The two fields of the desk, and the states of one Thing. They are in the database, so a change counts with the next request and needs no deploy.
-const TASKS = { open: { field: 'is_open', value: 1 }, close: { field: 'is_open', value: 0 } };
+const TASKS = {
+  open: { field: 'is_open', value: 1 }, close: { field: 'is_open', value: 0 },
+  // A switch that went back in time can be open, so the pause closes it in the same change.
+  pause: { field: 'is_paused', value: 1, also: ', is_open = 0' }, resume: { field: 'is_paused', value: 0 },
+};
 // What each one writes, for which lines, and whether a line is so. full is what the daily report does after a good check.
 const isState = (state) => ({ stopped }) => stopped === state;
 // The next quarter of an hour, by the clock of the database. So no window of a file is partly before the yes, and nobody can name an earlier time.
@@ -68,12 +74,24 @@ const STATES = {
   free: { set: 'stopped = NULL', from: "stopped = 'hold'", isDone: isState(null) },
   end: { set: "stopped = 'ended'", from: "stopped IS NOT 'ended'", isDone: isState('ended') },
   full: { set: 'valid = 1', from: "valid = 0 AND stopped IS NOT 'ended'", isDone: ({ stopped, valid }) => valid === 1 && stopped !== 'ended' },
-  // field is one more that these ask for. The others do not, so they work with a database from before it.
-  moving: { set: `waits = coalesce(waits, ${QUARTER}), moves = ${QUARTER}, moves_notice = NULL`, from: "moves IS NULL AND stopped IS NOT 'ended'", field: 'moves', isDone: ({ stopped, moves }) => Number.isSafeInteger(moves) && stopped !== 'ended' },
-  'moving-end': { set: 'moves = NULL, moves_notice = NULL', from: 'moves IS NOT NULL', field: 'moves', isDone: ({ moves }) => moves === null },
+  // isYes says that these ask for the fields of a yes too. The others do not, so they work with a database from before them.
+  moving: { set: `waits = coalesce(waits, ${QUARTER}), moves = ${QUARTER}, moves_notice = NULL`, from: "moves IS NULL AND stopped IS NOT 'ended'", isYes: true, isDone: ({ stopped, moves }) => Number.isSafeInteger(moves) && stopped !== 'ended' },
+  'moving-end': { set: 'moves = NULL, moves_notice = NULL', from: 'moves IS NOT NULL', isYes: true, isDone: ({ moves }) => moves === null },
 };
-export const USAGE = 'open, close, places <0 to 1000>, hold <uuid>, free <uuid>, end <uuid>, full <uuid>, moving <uuid> or moving-end <uuid>';
-export const taskOf = (task, value) => {
+export const USAGE = 'open, close, pause, resume, places <0 to 1000>, hold <uuid>, free <uuid>, end <uuid>, full <uuid>, moving <uuid>, moving-end <uuid> or moving-back <uuid> <waits> [<moves>]';
+// A time as the docs write it down, in seconds. Only the start of a quarter of an hour is one.
+const secondsOf = (text) => {
+  const ms = /^\d{4}-\d{2}-\d{2}T\d{2}:(?:00|15|30|45):00Z$/.test(text ?? '') ? Date.parse(text) : Number.NaN;
+  return ms > 0 && timeOf(ms / 1000) === text ? ms / 1000 : undefined;
+};
+const timeOf = (seconds) => new Date(seconds * 1000).toISOString().replace('.000Z', 'Z');
+export const taskOf = (task, value, ...more) => {
+  if (task === 'moving-back') {
+    const [waits, moves] = more.map(secondsOf);
+    const isRight = UUID.test(value ?? '') && waits !== undefined && (more.length === 1 || (more.length === 2 && moves !== undefined && moves >= waits));
+    return isRight ? { task, id: value, waits, moves: moves ?? null } : undefined;
+  }
+  if (more.length > 0) return undefined;
   if (Object.hasOwn(TASKS, task ?? '') && value === undefined) return TASKS[task];
   if (Object.hasOwn(STATES, task ?? '') && UUID.test(value ?? '')) return { task, id: value };
   return task === 'places' && /^(?:0|[1-9]\d{0,2}|1000)$/.test(value ?? '') ? { field: 'places', value: Number(value) } : undefined;
@@ -82,28 +100,46 @@ export const taskOf = (task, value) => {
 const SUFFIX = { production: '', development: ':dev' };
 const OTHER = { production: 'development', development: 'production' };
 const WORDS = { hold: ['is on hold now and waits', 'was on hold already'], free: ['may send files again', 'was not on hold'], end: ['has ended and stays so', 'had ended already'], full: ['is full now', 'was full already'], moving: ['has a yes for moving now', 'had a yes for moving already'], 'moving-end': ['has no yes for moving any more', 'had no yes for moving'] };
-const timeOf = (seconds) => new Date(seconds * 1000).toISOString().replace('.000Z', 'Z');
 // A change of one place that is there. The list of the other side never refuses it, since a place that is there has to end at once, and it only adds to the
 // words. It never makes a line, so a UUID that is wrong or of the other side is not taken for done. Only a deploy writes a
 // line for a Thing with no place. Each text in the questions is a UUID, a host name of our settings or a word from here.
-const setState = ({ task, id }, { where = ['--remote'], kind = 'production', hosted, others, ...side }) => {
+const OLD_GATEWAY = '. When it still says this, the gateway on this side is from before this command. Then deploy it first';
+const setState = ({ task, id, ...times }, { where = ['--remote'], kind = 'production', hosted, others, past = [], ...side }) => {
   const at = `${side.host}, which is ${kind}`;
   const nothing = 'nothing was changed and no board was stopped';
   const also = Object.hasOwn(others, id) ? `${id} is in the list of ${OTHER[kind]}, and this command did nothing there` : '';
-  if (Object.hasOwn(hosted, id)) throw new Error(`${nothing}, since ${id} is in the list of the repository for ${at}, and a state does nothing for it. ${STATES[task].field ? 'Its yes stands there too, docs/hosting.md#the-yes-of-a-thing-that-moves' : 'End its key as in docs/hosting.md#end-the-key-of-one-thing'}`);
-  const { set, from, field, isDone } = STATES[task];
-  const look = `SELECT gateway.host, things.id, things.stopped, things.valid${field ? `, things.${field}` : ''} FROM gateway LEFT JOIN things ON things.id = '${id}'`;
-  const { before, line } = change(side, where, `${look}; UPDATE things SET ${set} WHERE id = '${id}' AND ${from} AND EXISTS (SELECT 1 FROM gateway WHERE host = '${side.host}'); ${look}`, field && '. When it still says this, the gateway on this side is from before this command. Then deploy it first');
+  if (Object.hasOwn(hosted, id)) throw new Error(`${nothing}, since ${id} is in the list of the repository for ${at}, and a state does nothing for it. ${!Object.hasOwn(STATES, task) || STATES[task].isYes ? 'Its yes stands there too, docs/hosting.md#the-yes-of-a-thing-that-moves' : 'End its key as in docs/hosting.md#end-the-key-of-one-thing'}`);
+  // A deploy ends the place of one that had a line in the file, and a first wait would stop that. One that has its wait had no key by the file, see keepWaits.
+  const isPast = past.includes(id);
+  const pastError = new Error(`${nothing}, since ${id} had a line in the list of the repository once, and its place here stays ended, docs/hosting.md#what-stays-ended`);
+  if (task === 'moving-back') return bringBack({ id, ...times }, { where, at, nothing, isPast, pastError, ...side });
+  const { set, from, isYes, isDone } = STATES[task];
+  const look = `SELECT gateway.host, things.id, things.stopped, things.valid${isYes ? ', things.moves, things.waits' : ''} FROM gateway LEFT JOIN things ON things.id = '${id}'`;
+  const { before, line } = change(side, where, `${look}; UPDATE things SET ${set} WHERE id = '${id}' AND ${from}${isPast ? ' AND waits IS NOT NULL' : ''} AND EXISTS (SELECT 1 FROM gateway WHERE host = '${side.host}'); ${look}`, isYes && OLD_GATEWAY);
   if (line.id !== id) throw new Error(`${nothing}. There is no such place on this side. The database of ${at}, does not have ${id}. Look at each digit, and at the side${also && `. ${also}`}`);
+  if (isPast && line.waits === null) throw pastError;
   if (!isDone(line)) throw new Error(`nothing was changed, since ${id} has ended at ${at}, and that stays so. Only a new key goes on, docs/hosting.md#a-new-key${also && `. ${also}`}`);
   const when = task === 'moving' ? `for files from ${timeOf(line.moves)} on` : 'from the next file on';
   say(isDone(before) ? `Nothing was changed. ${id} ${WORDS[task][1]} at ${at}${task === 'moving' ? `, ${when}` : ''}` : `${id} ${WORDS[task][0]} at ${at}, ${when}`);
-  if (task === 'moving') say('Tell its owner this time, and to set the sensor to Moving only after it. All its files wait for a day from then on');
-  if (task === 'moving-end') say('Files of a trip that are not public yet are refused when their time comes. Its fixed files go on waiting for a day');
+  if (task === 'moving') say(`Tell its owner to set the sensor to Moving at ${timeOf(line.moves + 900)} or later, and not before. That leaves room for a clock of the board that is behind, and a file of a trip from before the yes is refused for good. All its files wait for a day from then on`);
+  if (task === 'moving-end' && line.waits !== null) say('Files of a trip that are not public yet are refused when their time comes. Its fixed files go on waiting for a day');
   // The list is made from the folders in the store and never asks here.
   if (kind === 'production' && ['hold', 'end'].includes(task)) say('Its files stay, and so does its place in the public list when it has one. To take it out of the list, docs/hosting.md#the-public-list');
   if (['full', 'moving'].includes(task) && line.stopped === 'hold') complain(`warning, ${id} is still on hold, so its board waits until it is free`);
   if (also) complain(`warning, ${also}`);
+};
+
+// A yes as it was before the database went back in time, by the two times that were written down then. Only while all Things wait, so that no file goes in
+// by a time that is half right. The tables keep a wait that is there, so this never takes one away.
+const bringBack = ({ id, waits, moves }, { where, at, nothing, isPast, pastError, ...side }) => {
+  const look = `SELECT gateway.host, gateway.is_paused, things.id, things.stopped, things.waits, things.moves FROM gateway LEFT JOIN things ON things.id = '${id}'`;
+  const may = `id = '${id}' AND stopped IS NOT 'ended' AND (${isPast ? '' : 'waits IS NULL OR '}waits = ${waits}) AND ${Math.max(waits, moves ?? 0)} <= unixepoch() + 900 AND EXISTS (SELECT 1 FROM gateway WHERE host = '${side.host}' AND is_paused = 1)`;
+  const { line } = change(side, where, `${look}; UPDATE things SET moves = NULL WHERE ${may} AND moves IS NOT ${moves}; UPDATE things SET waits = ${waits}, moves = ${moves} WHERE ${may}; ${look}`, OLD_GATEWAY);
+  if (line.id !== id) throw new Error(`${nothing}. There is no such place on this side. The database of ${at}, does not have ${id}. Look at each digit, and at the side`);
+  if (line.is_paused !== 1) throw new Error(`${nothing}, since this works only while all Things of the database wait, after desk:pause, docs/hosting.md#when-the-database-goes-back-in-time`);
+  if (isPast && line.waits === null) throw pastError;
+  if (line.waits !== waits || line.moves !== moves || line.stopped === 'ended') throw new Error(`${nothing}. ${id} has ended, or its line has another wait, or a time is still to come. Look at what was written down before the database went back`);
+  say(`${id} has its wait from ${timeOf(waits)} on and ${moves === null ? 'no yes for moving' : `its yes for moving for files from ${timeOf(moves)} on`} at ${at}`);
 };
 
 // What setDesk needs of this repository for a change. A fault in the list of the other side does not hold up this one.
@@ -113,7 +149,8 @@ export const needsOf = async (task, kind) => {
   const files = { production: HOSTED_FILE, development: HOSTED_DEV_FILE };
   let others = {};
   try { others = readHosted(files[OTHER[kind]]); } catch { /* the tests of each push look at it */ }
-  return { hosted: readHosted(files[kind]), others };
+  const isYes = ['moving', 'moving-back'].includes(task.task);
+  return { hosted: readHosted(files[kind]), others, ...(isYes ? { past: (await readUsed(kind)).ended.map(([id]) => id) } : {}) };
 };
 // After a command for one Thing of production. It is only a warning, since an end has to work at once.
 export const warnOfOldList = (isMain = isOnMain()) => {
@@ -142,8 +179,11 @@ export const openDoubts = (wrangler, { name, host, kind = 'production' }, where,
     `  When you are not sure, or when this deploy has to end another key now, ${run('hold')}. Its board waits and loses nothing, and the deploy goes on. Later ${run('free')}`].join('\n'));
 };
 
+// Nothing else says it for days, since a board that waits looks as in a fault of the network.
+const remindOfPause = ({ is_paused: isPaused }, host) => { if (isPaused === 1) complain(`warning, the Things in the database of ${host} all wait until desk:resume, docs/hosting.md#when-the-database-goes-back-in-time`); };
+
 // The desk opens only when what stays ended is in the database, as after a deploy.
-export const setDesk = ({ field, value, ...one }, { used, hosted, others, ...given }) => {
+export const setDesk = ({ field, value, also = '', ...one }, { used, hosted, others, ...given }) => {
   if (one.id) return setState(one, { hosted, others, ...given });
   const { where = ['--remote'], ...side } = given;
   const { name, host } = side;
@@ -152,20 +192,26 @@ export const setDesk = ({ field, value, ...one }, { used, hosted, others, ...giv
     openDoubts(startWrangler(side), side, where, used.doubts, stays);
     if (isMissing(startWrangler(side), name, where, partsOf(used).map(({ missing }) => missing))) throw new Error(`${stays} The database ${name} does not have each Thing that stays ended. Deploy the gateway first, and then open it again`);
   }
-  const { line } = change(side, where, `UPDATE gateway SET ${field} = ${value} WHERE host = '${host}'; SELECT host, is_open, places FROM gateway`);
+  const isPause = field === 'is_paused';
+  // The desk opens only after a deploy, so that one can ask for it too.
+  const asksPause = isPause || used !== undefined;
+  const { line } = change(side, where, `UPDATE gateway SET ${field} = ${value}${also} WHERE host = '${host}'; SELECT host, is_open, places${asksPause ? ', is_paused' : ''} FROM gateway`, asksPause && OLD_GATEWAY);
   if (line[field] !== value) throw new Error('nothing was changed');
+  if (isPause) say(`The Things in the database of ${host} ${value ? 'all wait now and lose nothing, until desk:resume' : 'go on as their lines say'}`);
   say(`The desk of ${host} is ${line.is_open ? 'open' : 'closed'}, for ${line.places} Things a day`);
+  if (!isPause) remindOfPause(line, host);
 };
 
 // The lines of the Things that had a key or an entry, as questions to the database. One that had a key ends, and one that had none gets an ended line
-// only when it has no line. Each text in them is a UUID or a number. They change only what is not right yet.
+// only when it has no line. Each text in them is a UUID or a number. They change only what is not right yet. A Thing with a wait never had a key that
+// worked by the file, see keepWaits, so its place goes on.
 const partsOf = ({ ended, taken }) => {
   const all = [...ended.map(([id, version]) => [id, version, 1]), ...taken.map((id) => [id, 1, 0])];
   return Array.from({ length: Math.ceil(all.length / 400) }, (_, i) => {
     const list = `json_each('${JSON.stringify(all.slice(i * 400, (i + 1) * 400))}') AS used`;
     const write = `INSERT INTO things (id, version, stopped) SELECT used.value ->> 0, used.value ->> 1, 'ended' FROM ${list} WHERE NOT EXISTS (SELECT 1 FROM things WHERE things.id = used.value ->> 0);
-UPDATE things SET stopped = 'ended' WHERE stopped IS NOT 'ended' AND id IN (SELECT used.value ->> 0 FROM ${list} WHERE used.value ->> 2 = 1)`;
-    const missing = `SELECT count(*) AS missing FROM ${list} LEFT JOIN things ON things.id = used.value ->> 0 WHERE things.id IS NULL OR (used.value ->> 2 = 1 AND things.stopped IS NOT 'ended')`;
+UPDATE things SET stopped = 'ended' WHERE stopped IS NOT 'ended' AND waits IS NULL AND id IN (SELECT used.value ->> 0 FROM ${list} WHERE used.value ->> 2 = 1)`;
+    const missing = `SELECT count(*) AS missing FROM ${list} LEFT JOIN things ON things.id = used.value ->> 0 WHERE things.id IS NULL OR (used.value ->> 2 = 1 AND things.stopped IS NOT 'ended' AND things.waits IS NULL)`;
     return { write, missing };
   });
 };
@@ -173,33 +219,69 @@ export const linesOf = (used) => partsOf(used).map(({ write, missing }) => `${wr
 // The last answer to each of these questions is how many lines are not right.
 const isMissing = (wrangler, name, where, commands) => commands.some((command) => wrangler(['execute', name, ...where, '--json', '--command', command], true).at(-1)?.results?.[0]?.missing !== 0);
 
+// A Thing with a line in the file never asks the database, so one that has to wait must not get one. Its key stays in the database.
+const keepWaits = (wrangler, { name }, where, listed) => {
+  const answer = listed.length === 0 ? [] : wrangler(['execute', name, ...where, '--json', '--command', `SELECT things.id FROM json_each('${JSON.stringify(listed)}') AS used JOIN things ON things.id = used.value WHERE things.waits IS NOT NULL`], true).at(-1)?.results;
+  if (!Array.isArray(answer)) throw new Error(`the database ${name} gave no right answer. Nothing is deployed`);
+  if (answer.length > 0) throw new Error(`Nothing is deployed. The list of the repository has ${answer.map(({ id }) => id).join(', ')}, whose files wait by the database. Take the line out of the list. A new key comes from node scripts/host-thing.mjs with --new-key after that, docs/hosting.md#a-new-key`);
+};
+
+// The line of one Thing for a new key, for host-thing.mjs. look gives it or undefined. give changes its version and nothing that it may do, but an
+// ended one goes on. That one loses its yes, since the end was a word against it, and trips from the time between would go in at once. Its wait stays. It is in use from then on, so the desk gives it to no other phone.
+export const placeIn = ({ where = ['--remote'], ...side }) => {
+  const look = (id) => `SELECT gateway.host, gateway.is_paused, things.id, things.version, things.stopped, things.waits, things.moves FROM gateway LEFT JOIN things ON things.id = '${id}'`;
+  const found = ({ line }, id) => (line.id === id ? line : undefined);
+  return {
+    look: (id) => found(change(side, where, look(id), OLD_GATEWAY), id),
+    give: (id, old, version) => found(change(side, where, `${look(id)}; UPDATE things SET version = ${version}, moves = CASE stopped WHEN 'ended' THEN NULL ELSE moves END, moves_notice = CASE stopped WHEN 'ended' THEN NULL ELSE moves_notice END, stopped = CASE stopped WHEN 'ended' THEN NULL ELSE stopped END, tried = 1 WHERE id = '${id}' AND version = ${old} AND EXISTS (SELECT 1 FROM gateway WHERE host = '${side.host}'); ${look(id)}`, OLD_GATEWAY), id),
+  };
+};
+
+// The database of one side with what wrangler needs for it. undefined when production names none.
+export const sideOf = (kind) => {
+  if (kind === 'production') {
+    const database = readDatabase();
+    return database && { name: database.database_name, host: readSettings().HOSTNAME, config: join(here, 'wrangler.toml'), kind };
+  }
+  const settings = devConfig();
+  const config = join(here, '.dev/wrangler.json');
+  mkdirSync(join(here, '.dev'), { recursive: true });
+  writeFileSync(config, `${JSON.stringify(settings, null, 2)}\n`);
+  // A variable that names an environment of wrangler has no meaning here, and one that names another Worker would win over the settings.
+  // wrangler also reads it from a file .env when it is not set or empty, so it gets the right name.
+  const env = { ...process.env, CLOUDFLARE_ENV: '', WRANGLER_CI_OVERRIDE_NAME: settings.name };
+  return { name: settings.d1_databases[0].database_name, host: settings.vars.HOSTNAME, config, env, kind };
+};
+
 // used comes from usedThings of the same side.
 export const prepareDatabase = ({ where = ['--remote'], used, ...side }) => {
   const { name, host } = side;
   const wrangler = startWrangler(side);
   if (where[0] === '--remote' && !wrangler(['list', '--json'], true).some((database) => database.name === name)) wrangler(['create', name, '--update-config=false']);
   wrangler(['migrations', 'apply', name, ...where]);
-  const answers = wrangler(['execute', name, ...where, '--json', '--command', `INSERT INTO gateway (one, host) VALUES (1, '${host}') ON CONFLICT DO NOTHING; SELECT host FROM gateway`], true);
-  const owner = answers.at(-1)?.results?.[0]?.host;
+  const answers = wrangler(['execute', name, ...where, '--json', '--command', `INSERT INTO gateway (one, host) VALUES (1, '${host}') ON CONFLICT DO NOTHING; SELECT host, is_paused FROM gateway`], true);
+  const line = answers.at(-1)?.results?.[0];
+  const owner = line?.host;
   if (owner !== host) throw new Error(`the database ${name} belongs to ${owner}, and not to ${host}. Nothing is deployed`);
+  keepWaits(wrangler, side, where, used.listed ?? []);
   openDoubts(wrangler, side, where, used.doubts, 'Nothing is deployed.');
   if (isMissing(wrangler, name, where, linesOf(used))) throw new Error(`the database ${name} did not take the Things that stay ended. Nothing is deployed`);
   say(`The database ${name} is ready for ${host}`);
+  remindOfPause(line, host);
 };
 
 // With links resolved, or a start through one would do nothing and still end well.
 if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try {
     const [name, value, ...more] = process.argv.slice(2);
-    const task = taskOf(name, value);
-    if (more.length > 0 || (name !== undefined && !task)) throw new Error(`usage: node database.mjs, or with ${USAGE}`);
+    const task = taskOf(name, value, ...more);
+    if (name !== undefined && !task) throw new Error(`usage: node database.mjs, or with ${USAGE}`);
     const forms = name === 'open' ? (await loadUsed()).formsWithUuid() : [];
     if (forms.length > 0) throw new Error(`the desk stays as it is, since ${forms.join(' and ')} in .github/ISSUE_TEMPLATE still ask for a UUID in public, see docs/desk.md#owner-setup`);
     // npm run desk:open looks at it too. This is for a start without npm.
     if (name === 'open' && isOnMain() !== true) throw new Error('the desk stays as it is, since this checkout is not main as it is on GitHub, or GitHub did not say so. Run git switch main and git pull');
-    const database = readDatabase();
-    const side = { name: database?.database_name, host: readSettings().HOSTNAME, config: join(here, 'wrangler.toml'), kind: 'production' };
-    if (!database) say('wrangler.toml names no database, so hosted.json is the whole list');
+    const side = sideOf('production');
+    if (!side) say('wrangler.toml names no database, so hosted.json is the whole list');
     else if (!task) prepareDatabase({ ...side, used: await readUsed('production') });
     else try { setDesk(task, { ...side, ...await needsOf(task, 'production') }); } finally { if (task.id) warnOfOldList(); }
   } catch (e) {

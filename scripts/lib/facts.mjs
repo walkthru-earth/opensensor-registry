@@ -19,8 +19,9 @@ const need = (good, what) => { if (!good) throw new Error(`${what} cannot be use
 const isCell = (value) => typeof value === 'string' && /^H3-[0-9a-f]{15}$/.test(value);
 const isObject = (value) => typeof value === 'object' && value !== null;
 
-// The last known facts of an earlier index.json come through here too, so the same rules hold for them.
-export const checkedFacts = ({ title: given, mobility, bbox, grid_code: cell, temporal, updated }, { canonical }) => {
+// The last known facts of an earlier index.json come through here too, so the same rules hold for them. isKnown says that, and then a moving Thing may
+// have no bbox, see withoutPlace.
+export const checkedFacts = ({ title: given, mobility, bbox, grid_code: cell, temporal, updated }, { canonical }, { isKnown = false } = {}) => {
   const time = (value, what) => {
     if (value === null || value === undefined) return null;
     need(typeof value === 'string' && value.length <= 40 && /^[0-9]{4}-[0-9]{2}-[0-9]{2}T/.test(value) && !Number.isNaN(Date.parse(value)), what);
@@ -30,13 +31,14 @@ export const checkedFacts = ({ title: given, mobility, bbox, grid_code: cell, te
   const title = typeof given === 'string' ? oneLine(given) : '';
   need(isSeen(title), 'title');
   need(MOBILITY.includes(mobility), 'opensensor:mobility');
-  need(Array.isArray(bbox) && [4, 6].includes(bbox.length) && bbox.every(Number.isFinite), 'extent.spatial.bbox');
-  const half = bbox.length / 2;
-  need([bbox[0], bbox[half]].every((v) => Math.abs(v) <= 180) && [bbox[1], bbox[half + 1]].every((v) => Math.abs(v) <= 90), 'extent.spatial.bbox');
+  const isAway = isKnown && mobility === 'moving' && bbox === null && cell === null;
+  need(isAway || (Array.isArray(bbox) && [4, 6].includes(bbox.length) && bbox.every(Number.isFinite)), 'extent.spatial.bbox');
+  const half = isAway ? 0 : bbox.length / 2;
+  need(isAway || ([bbox[0], bbox[half]].every((v) => Math.abs(v) <= 180) && [bbox[1], bbox[half + 1]].every((v) => Math.abs(v) <= 90)), 'extent.spatial.bbox');
   need(cell === null || isCell(cell), 'grid_code');
   need(Array.isArray(temporal) && temporal.length === 2, 'extent.temporal.interval');
   return {
-    title: short(title), mobility, bbox: [...bbox], grid_code: cell,
+    title: short(title), mobility, bbox: isAway ? null : [...bbox], grid_code: cell,
     temporal: temporal.map((t) => time(t, 'extent.temporal.interval')), updated: time(updated, 'updated'),
   };
 };
@@ -60,6 +62,9 @@ export const factsOf = (collection, spec) => {
   }, spec);
   return { ...facts, grid_code: cellOf(facts, spec) };
 };
+
+// The last known facts of a Thing that was fixed when the Collection of now says moving and has a fault. The place is the one from before it moved.
+export const withoutPlace = (known) => (known.mobility === 'fixed' ? { ...known, mobility: 'moving', bbox: null, grid_code: null } : known);
 
 // The facts with the cell where a fixed Thing is now. A value that is no cell changes nothing.
 export const withCell = (facts, cell) => (facts.mobility === 'fixed' && isCell(cell) ? { ...facts, grid_code: cell } : facts);

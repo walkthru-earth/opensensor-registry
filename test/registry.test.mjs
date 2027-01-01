@@ -17,7 +17,7 @@ import { build } from '../scripts/build.mjs';
 import { CHECK_LIMITS, checkThing, checkThings, sizeError, stacErrors } from '../scripts/lib/collection.mjs';
 import { placeErrors, placeNotes } from '../scripts/lib/document.mjs';
 import { changedNames, parseEntry, readEntry } from '../scripts/lib/entry.mjs';
-import { factsOf, short } from '../scripts/lib/facts.mjs';
+import { checkedFacts, factsOf, short } from '../scripts/lib/facts.mjs';
 import { fetchDocument } from '../scripts/lib/fetch.mjs';
 import { GRACE_DAYS, HistoryUnread, carry, lastRead, loadHistory, siteOf } from '../scripts/lib/history.mjs';
 import { authorOf, ownershipErrors, pathErrors } from '../scripts/lib/ownership.mjs';
@@ -740,6 +740,39 @@ test('a history with bad facts is not shown', () => {
     { status: 'loaded', message: null, things: new Map([[FIXED, { ...old, ...change }]]) }).things[0];
   assert.deepEqual([index({}).stale, index({}).title], [true, 'Old']);
   for (const change of [{ bbox: 'x' }, { temporal: null }, { updated: {} }, { mobility: '<b>' }]) assert.deepEqual([index(change).stale, index(change).title], [false, null]);
+});
+
+test('a Thing that was fixed and now moves with a fault shows no place from before, for as long as it has one', async () => {
+  const things = folder({ [`${FIXED}.yaml`]: yamlOf(FIXED) });
+  const out = join(scratch, 'moved-away');
+  let last;
+  const run = async (n, doc) => {
+    const pages = { ...(doc ? { [urlOf(FIXED)]: doc } : {}), ...(last ? { [`${SITE}/index.json`]: last } : {}) };
+    await build({ things, out, admin: join(scratch, 'none'), now: day(n), site: SITE, options: fast(pages) });
+    last = readFileSync(join(out, 'index.json'), 'utf8');
+    return { thing: JSON.parse(last).things[0], all: ['index.html', 'README.md', 'catalog.json'].map((name) => readFileSync(join(out, name), 'utf8')).join('') + last };
+  };
+  const good = (await run(0, example(FIXED))).thing;
+  assert.match(good.grid_code, /^H3-/);
+  const gone = { mobility: 'moving', bbox: null, grid_code: null, stale: true, title: good.title, temporal: good.temporal };
+  const shown = (thing) => Object.fromEntries(Object.keys(gone).map((key) => [key, thing[key]]));
+  // A fault of the Collection, one of its shape, then no answer at all and a fault with no word about moving.
+  for (const [n, doc] of [[1, changed(FIXED, (d) => { d['opensensor:mobility'] = 'moving'; d.license = 7; })], [2, '{"opensensor:mobility":"moving"}'], [3], [4, 'null']]) {
+    const { thing, all } = await run(n, doc);
+    assert.deepEqual(shown(thing), gone, `day ${n}`);
+    assert.ok(!all.includes(good.grid_code) && !all.includes(good.grid_code.slice(3)), `day ${n}`);
+  }
+  // It has its place again when it is good again.
+  assert.deepEqual((await run(5, example(FIXED))).thing.grid_code, good.grid_code);
+  // The same when a check itself throws on the document.
+  const broken = await run(6, changed(FIXED, (d) => { d['opensensor:mobility'] = 'moving'; d['partition:glob'] = { toString: null }; }));
+  assert.deepEqual(shown(broken.thing), gone);
+  assert.ok(!broken.all.includes(good.grid_code));
+  // Only a row of the last index may lack it, and only a moving one.
+  assert.throws(() => factsOf(JSON.parse(changed(FIXED, (d) => { d['opensensor:mobility'] = 'moving'; d.extent.spatial.bbox = [null]; })), spec), /bbox/);
+  const old = { title: 'Old', mobility: 'moving', bbox: null, grid_code: null, temporal: [null, null], updated: null };
+  assert.equal(checkedFacts(old, spec, { isKnown: true }).bbox, null);
+  for (const change of [{ mobility: 'fixed' }, { grid_code: good.grid_code }]) assert.throws(() => checkedFacts({ ...old, ...change }, spec, { isKnown: true }), /bbox/);
 });
 
 test('each run reads the Things in another order and gives them back in the same one', async () => {

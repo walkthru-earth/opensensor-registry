@@ -71,7 +71,7 @@ test('the key comes once, and the board can use it', async () => {
   const [status, { secret, ...more }] = await key();
   const version = Number(new Date(NOW).toISOString().replace(/\D/g, '').slice(0, 14));
   assert.deepEqual([status, secret, more], [200, await secretOf(MASTER, OTHER, version), {}]);
-  assert.deepEqual(line(), { id: OTHER, version, stopped: null, valid: 0, pair: null, files: 0, bytes: 0, day: 0, day_bytes: 0, yes: MINE, notice: 1, made: Math.floor(NOW / 1000), checked: 0, faults: 0, waits: null, moves: null, moves_notice: null, tried: 0 });
+  assert.deepEqual(line(), { id: OTHER, version, stopped: null, valid: 0, pair: null, files: 0, bytes: 0, day: 0, day_bytes: 0, yes: MINE, notice: 1, made: Math.floor(NOW / 1000), checked: 0, faults: 0, waits: null, moves: null, moves_notice: null, tried: 0, moved: null, moved_day: 0, moved_files: 0 });
   for (const yes of [MINE, MINE, THEIRS]) assert.deepEqual(await key(yes), NOTHING);
   // The key is in no line of the database.
   for (const table of ['things', 'passes', 'gateway']) assert.ok(!JSON.stringify(sqlite.prepare(`SELECT * FROM ${table}`).all()).includes(secret));
@@ -234,6 +234,14 @@ test('a place that no board used can be given to another phone after a day', asy
     later(UNUSED + 1);
     for (const receipt of [MINE, THEIRS]) { await pass(receipt); assert.deepEqual(await key(receipt), NOTHING, state); }
   }
+});
+
+test('the guide names each field that is kept of a Thing', () => {
+  const guide = readFileSync(new URL('../../docs/desk.md', import.meta.url), 'utf8');
+  const [, table] = /\*\*What is kept\.\*\*[^]*?\n\n([^]*?)\n\n/.exec(guide) ?? [];
+  const named = table.split('\n').slice(2).flatMap((row) => [...row.split(' | ')[1].matchAll(/`(\w+)`/g)].map(([, field]) => field));
+  const fields = startDatabase(HOST).sqlite.prepare('SELECT name FROM pragma_table_info(?)').all('things').map(({ name }) => name);
+  assert.deepEqual(named.sort(), fields.sort());
 });
 
 test('a place whose first files have to wait is in use, and a yes for moving stays with its phone', async () => {
