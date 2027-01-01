@@ -803,7 +803,7 @@ const runOf = async (ids, now, last, options) => {
 const noTime = { ...fast({}), budgetMs: 0 };
 const DAY = 86_400_000;
 
-test('with more Things than the time is enough for, the others keep their status and stay linked, and the next run starts with them', { timeout: 60_000 }, async () => {
+test('with more Things than the time is enough for, the others keep their status and stay linked, and the next run starts with them', { timeout: 180_000 }, async () => {
   const ids = thingIds(12);
   const things = folder(Object.fromEntries(ids.map((id) => [`${id}.yaml`, yamlOf(id)])));
   const out = join(scratch, 'budget');

@@ -483,6 +483,45 @@ test('after a new key from a maintainer no phone gets a yes for trips or hears a
   assert.deepEqual([await own.move(), await own.move()], [[200, { moves: own.begin() }], [200, { moves: own.begin() }]]);
 });
 
+// The table in docs/desk.md#when-the-key-has-ended. The app builds on each line of it.
+test('a key that ended gets another one by the same phone only before the first file, and only when nobody else has the place', async () => {
+  const ways: Record<string, [boolean, (desk: Awaited<ReturnType<typeof startTrips>>) => unknown]> = {
+    'a newer key of this phone that never came to the board': [true, async ({ trips, key }) => { await trips(); await key(); }],
+    'a place that is not in the database any more': [true, ({ sqlite }) => sqlite.exec('DROP TRIGGER things_stay; DELETE FROM things')],
+    'an end by a maintainer': [false, ({ sqlite }) => sqlite.exec("UPDATE things SET stopped = 'ended'")],
+    'a new key by a maintainer': [false, ({ sqlite }) => sqlite.exec('UPDATE things SET version = version + 1, tried = 1, tried_at = NULL')],
+    'another phone after a day': [false, async ({ trips, key, later }) => { later(UNUSED); await trips(THEIRS); assert.equal(typeof (await key(THEIRS))[1].secret, 'string'); }],
+    'another phone after a first file that had to wait': [false, async ({ trips, key, later, sqlite, source }) => {
+      sqlite.exec(`UPDATE things SET tried = 1, tried_at = ${Math.floor(source.clock.now / 1000)}`);
+      later(TRIED);
+      await trips(THEIRS);
+      assert.equal(typeof (await key(THEIRS))[1].secret, 'string');
+    }],
+  };
+  for (const isSent of [false, true]) for (const page of ['trips', 'pass'] as const) for (const [what, [isGiven, end]] of Object.entries(ways)) {
+    // After the first file the desk itself ends no key. What is left are the two ways of a maintainer.
+    if (isSent && !what.endsWith('maintainer')) continue;
+    const desk = await startTrips();
+    const { source, key, later, put } = desk;
+    await desk[page]();
+    const first = (await key())[1].secret;
+    if (isSent) assert.equal((await put(OVERWRITE, first)).status, 200);
+    later(1);
+    await end(desk);
+    later(1);
+    const answer = await put(OVERWRITE, first, { date: amzDate(source.clock.now) });
+    assert.deepEqual([answer.status, /<Code>([^<]*)/.exec(await answer.text())?.[1]], [403, 'InvalidAccessKeyId'], what);
+    // Without a new yes there is never a key, and with one by either page it is as the table says.
+    assert.deepEqual(await key(), NOTHING, what);
+    for (const again of ['trips', 'pass'] as const) {
+      later(1);
+      await desk[again]();
+      const given = (await key())[1].secret;
+      assert.equal(typeof given, isGiven && !isSent ? 'string' : 'undefined', `${what}, ${page}, ${again}`);
+    }
+  }
+});
+
 test('a yes for a fixed sensor is never one for trips', async () => {
   const { trips, pass, key, move, yes, ask } = await startTrips();
   await trips();
