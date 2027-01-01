@@ -3,16 +3,11 @@
 // only for a plan, and no job that signs in.
 import { join } from 'node:path';
 import { entryNames, readEntry } from './entry.mjs';
-import { UUID } from './hosting.mjs';
-import { neutralTitle } from './listed.mjs';
+import { neutralTitle, thingOf } from './listed.mjs';
 import { isPlaceOf } from './places.mjs';
 import { ROOT } from './spec.mjs';
 
-const COLLECTION = /^(?:\.\/)?thing=([^/]+)\/collection\.json$/;
 const jsonIn = ({ body }) => JSON.parse(body.toString('utf8'));
-// Only a UUID is a Thing for the planner. Any other child is a dataset of somebody else, and its name is not ours to change.
-const idIn = (path) => [COLLECTION.exec(path)?.[1]].find((id) => UUID.test(id ?? ''));
-const thingOf = (link) => (link?.rel === 'child' ? idIn(link.href) : undefined);
 
 // The Things whose entry is here and names a folder of production. Each of these folders counts, so an accepted Thing keeps its name while the files move from
 // one to the other. An entry that went or that names any other store accepts nothing here.
@@ -45,7 +40,7 @@ export const planWithNames = async (spec, store, host, options, accepted) => {
     ...known,
     filesOf: async (folder) => new Map([[`${folder}/collection.json`, undefined]]),
     read: async (path) => {
-      const id = idIn(path);
+      const id = thingOf({ rel: 'child', href: path });
       if (!id && !isRoot({ path })) return undefined;
       const page = await known.read(path);
       if (!page || (path !== 'catalog.json' && !neutral.has(id))) return page;

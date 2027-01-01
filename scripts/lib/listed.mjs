@@ -34,6 +34,16 @@ export const deskEntries = ({ folders, store, used, unlisted }) => {
 export const foldersOfIndex = (history, store) => [...history.things.values()]
   .filter((t) => t.entry === null && t.collection === `${store}/thing=${t.id}/collection.json`).map((t) => `thing=${t.id}`);
 
+// The Thing that a link of a root Catalog of the store names. Only a UUID is one. Any other child is a dataset of somebody else.
+export const thingOf = (link) => (link?.rel === 'child' ? [/^(?:\.\/)?thing=([^/]+)\/collection\.json$/.exec(link.href)?.[1]].find((id) => UUID.test(id ?? '')) : undefined);
+
+// The same from the root Catalog, for a run that lost the last index. The planner keeps each link there, so a listing that lacks a Thing does not hide it
+// then. It is checked as a new one, so one whose data is gone does not come in.
+export const foldersOfRoot = (page) => {
+  const { links } = JSON.parse(page?.body.toString('utf8') ?? '{}');
+  return (Array.isArray(links) ? links : []).map(thingOf).filter(Boolean).map((id) => `thing=${id}`);
+};
+
 // A store can answer with a listing that lacks everything, and then no Thing was taken down. So one that has none of our own Things, which are those in
 // hosted.json and those with an entry in this store, is no listing. Neither is one with no Thing at all while the last index has some of the desk.
 export const isListing = ({ folders, store, hosted, entries, history }) => {

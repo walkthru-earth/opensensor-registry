@@ -921,7 +921,7 @@ test('a new Thing that was not read is in the index as unread, not in the Catalo
   const none = { title: null, mobility: null, bbox: null, grid_code: null, temporal: null, updated: null };
   assert.deepEqual(late.index.things[1], { id: MOVING, entry: `things/${MOVING}.yaml`, collection: urlOf(MOVING), status: 'unread', errors: [], warnings: [],
     last_checked: null, invalid_since: null, unreachable_since: null, store_checked: null, unread_ms: 0, stale: false,
-    store_mark: null, store_waiting_since: null, ...none });
+    store_mark: null, store_waiting_since: null, catalogs_late: null, ...none });
   assert.match(renderPage(late.index, {}), /<td><span class="unread">unread<\/span><\/td>/);
   // A second run without time changes nothing, and it is still first.
   const again = await runOf([FIXED, MOVING], day(2), late.text, noTime);

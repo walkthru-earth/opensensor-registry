@@ -70,6 +70,8 @@ const storeWith = async (files) => {
   const store = {
     objects: new Map([...Object.entries(files).map(([name, body]) => [PREFIX + name, body]), ['product/other/secret.txt', 'x']]),
     log: [],
+    // When a file was uploaded, for the listing. No other test needs it.
+    times: {},
     beforePut: () => {},
     conditional: true,
     asked: (method) => store.log.filter((r) => r.method === method).map((r) => r.key.replace(PREFIX, '')),
@@ -84,7 +86,7 @@ const storeWith = async (files) => {
     for (const key of [...store.objects.keys()].filter((k) => k.startsWith(prefix)).sort()) {
       const cut = query.get('delimiter') ? key.indexOf('/', prefix.length) + 1 : 0;
       if (cut > 0) entries.set(key.slice(0, cut), `<CommonPrefixes><Prefix>${xml(key.slice(0, cut))}</Prefix></CommonPrefixes>`);
-      else entries.set(key, `<Contents><Key>${xml(key)}</Key><ETag>${xml(etag(key))}</ETag><Size>1</Size></Contents>`);
+      else entries.set(key, `<Contents><Key>${xml(key)}</Key><ETag>${xml(etag(key))}</ETag><Size>1</Size>${store.times[key.replace(PREFIX, '')] ?? ''}</Contents>`);
     }
     const names = [...entries.keys()].filter((name) => name > (query.get('continuation-token') ?? ''));
     const more = names.length > 2 ? `<IsTruncated>true</IsTruncated><NextContinuationToken>${xml(names[1])}</NextContinuationToken>` : '<IsTruncated>false</IsTruncated>';
@@ -404,6 +406,39 @@ test('what is left in a folder is known only from a whole listing', async () => 
   assert.deepEqual(await at.leftIn(THING), { hasData: false, files: 0, isListed: false, isThere: false });
 });
 
+test('a listing that ends after the Collection does not say that there is no data', async () => {
+  // It says itself that it is whole, and only the question for the data alone shows that it is not.
+  const server = createServer((request, response) => {
+    const { searchParams } = new URL(request.url, 'http://x');
+    const name = `p/${THING}/${searchParams.get('prefix')?.endsWith('year=') ? 'year=2026/month=10/day=01/data_0000.parquet' : 'collection.json'}`;
+    response.end(searchParams.has('list-type') ? `<ListBucketResult><IsTruncated>false</IsTruncated><KeyCount>1</KeyCount><Contents><Key>${name}</Key></Contents></ListBucketResult>` : '{}');
+  });
+  servers.push(server);
+  await new Promise((ready) => { server.listen(0, '127.0.0.1', ready); });
+  const at = await openS3(await loadSpec(folder), addressOf(`http://127.0.0.1:${server.address().port}/b/p`, {}));
+  assert.deepEqual(await at.leftIn(THING), { hasData: true });
+});
+
+test('a file that its board sent since a time is found in the last days or by its Collection, and what the host writes does not count', async () => {
+  const day = (n) => `year=2027/month=${n < 0 ? '01/day=3' : '02/day=0'}${n < 0 ? 2 + n : n}/data_0000`;
+  const [time, before, later] = [Date.parse('2027-02-01T12:00:00Z'), '2027-02-01T11:59:59Z', '2027-02-01T12:00:00Z'];
+  const at = (text) => `<LastModified>${text}</LastModified>`;
+  const names = [`${day(1)}.parquet`, `${day(1)}.json`, `${day(-1)}.parquet`, 'collection.json', 'year=2027/month=02/catalog.json', 'year=2027/catalog.json', 'thumbnail.png', 'year=2026/month=10/day=01/data_0000.parquet'].map((name) => `${THING}/${name}`);
+  const store = await storeWith(Object.fromEntries(names.map((name) => [name, 'x'])));
+  const opened = await openS3(await loadSpec(folder), addressOf(store.url, {}));
+  const sent = (times) => { store.times = { ...Object.fromEntries(names.map((name) => [name, at(before)])), ...times }; return opened.sentSince(THING, time); };
+  assert.equal(await sent({}), false);
+  for (const name of names.slice(0, 4)) assert.equal(await sent({ [name]: at(later) }), true, name);
+  // Those of the host, and a file of an old day alone, which a board never sends without a new Collection.
+  for (const name of names.slice(4)) assert.equal(await sent({ [name]: at(later) }), false, name);
+  // No time and a fault are no answer.
+  await assert.rejects(sent({ [names[0]]: '' }), /did not say when/);
+  const asked = store.log.filter(({ method }) => method === 'LIST').length;
+  store.objects.clear();
+  assert.equal(await sent({}), false);
+  assert.equal(store.log.filter(({ method }) => method === 'LIST').length - asked, 6);
+});
+
 for (const [name, listing, read = 404] of [
   ['says nothing about its end', ''], ['says that there is more and not where', '<IsTruncated>true</IsTruncated>'],
   ['counts more than it names', '<IsTruncated>false</IsTruncated><KeyCount>3</KeyCount>'], ['is good and the Collection gives an error', '<IsTruncated>false</IsTruncated>', 403],
@@ -418,6 +453,7 @@ for (const [name, listing, read = 404] of [
     await new Promise((ready) => { server.listen(0, '127.0.0.1', ready); });
     const at = await openS3(await loadSpec(folder), addressOf(`http://127.0.0.1:${server.address().port}/b/p`, {}));
     await assert.rejects(at.leftIn(THING));
+    if (read === 404) await assert.rejects(at.sentSince(THING, Date.now()));
   });
 }
 

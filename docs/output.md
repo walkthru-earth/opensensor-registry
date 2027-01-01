@@ -21,6 +21,7 @@ stale.
 | `store_checked` | When the newest files of the store, at most 200 of its newest three months, were last all found and read, whatever was wrong with them, or `null`. A new address starts again |
 | `store_mark` | The `status` and `errors` that a check of the store set, until a later check clears them, or `null` |
 | `store_waiting_since` | Since when the store waits for its check, when the last read of the Thing left no time for it. Otherwise `null` |
+| `catalogs_late` | What the year and month Catalogs of a Thing in the shared store lacked in this run, as the number of a rule and the first path. The daily run writes these Catalogs after the check, so this is no warning. What is still there in the next run is one. `null` for a Thing in the store of another owner |
 | `title`, `mobility`, `bbox`, `temporal`, `updated` | As in the Collection, with the title on one line, without the characters that change the direction of the text around it, and cut at 200 characters. `temporal` is start and end, and the end is `null` while it runs |
 | `grid_code` | `H3-` and the cell where a fixed Thing is now, see [A Thing that moved](#a-thing-that-moved). `null` for a moving Thing and when no cell is known |
 
@@ -60,6 +61,12 @@ its errors. This holds for `invalid` and `unreachable` alike. When a run is sure
 was deleted, the Thing leaves both files at once, see [When the data is deleted](hosting.md#when-the-data-is-deleted). An owner gets time to
 fix a small mistake, and a Collection that stays wrong does not mislead readers for
 good. A new Thing that never passed is not linked.
+
+**In the shared store the 30 days end only for a Thing whose board still sends.** The place of a board can end between a data file, its File
+Item and its Collection, and then nobody can send the rest. Such a Thing stays `stale` with its real `status` and `errors` for as long as its data
+is there. It is never `valid` by this. When the 30 days are over, each run asks the store for the Collection and the files of the last days. The Thing
+leaves when one of them was uploaded in the last two days. No answer keeps it. A board that is only off looks the same from outside, so its Thing stays too until it sends again.
+A Thing whose Collection is there and whose data is not has the 30 days as any other.
 
 The build remembers this by reading the last `index.json` from the published site,
 at the address in the repository variable `SITE_URL`. When that fails the run goes on

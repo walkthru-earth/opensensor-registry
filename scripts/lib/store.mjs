@@ -31,6 +31,10 @@ export const POLICY = {
   'OST-NAM-004': 'warning', // Files that start more than one day after the check are not read. The clock of a board can be ahead
   'OST-PQT-015': 'info', // A file names another board template than the Collection, which is right after an update
 };
+// What a Catalog of the host lacks until the host runs again, as the rule and the path. The daily run checks the shared store before it writes the Catalogs
+// there, so carry in history.mjs makes it a warning only when it is still so in the next run.
+const LATE = /^OST-LNK-(?:002 year=\d{4}\/month=\d{2}\/day=\d{2}\/data_\d{4}(?:_\d{2})?\.json|00[13] year=\d{4}\/(?:month=\d{2}\/)?catalog\.json)$/;
+export const isLateCatalog = (text) => typeof text === 'string' && LATE.test(text);
 const SEVERITIES = ['error', 'warning', 'info'];
 
 // Who writes the document a finding is about, by its path. PROFILE.md of the spec has the table. Only a finding about a
@@ -170,8 +174,11 @@ export const summaryOf = ({ findings, findings_left_out: more = {}, counts, list
     const writer = writerIn(finding);
     const key = `${rule} ${writer}`;
     const known = rules.get(key);
-    if (known) known.count += 1;
-    else rules.set(key, { rule, writer, severity, title: RULES.get(rule)?.title, count: 1, path, message });
+    if (known) {
+      known.count += 1;
+      // The first one by its name, so that two runs name the same one while it stays.
+      if (isLateCatalog(`${rule} ${path}`) && path < known.path) Object.assign(known, { path, message });
+    } else rules.set(key, { rule, writer, severity, title: RULES.get(rule)?.title, count: 1, path, message });
   }
   for (const [rule, kinds] of Object.entries(more)) {
     for (const [kind, count] of Object.entries(kinds)) (rules.get(`${rule} ${kind}`) ?? [...rules.values()].find((r) => r.rule === rule)).count += count;
@@ -206,20 +213,23 @@ const onItsWayOf = (levels) => {
 //             read, such as older months, does not count, see sawNothing
 //   missed    the run had no time for the check, or could not start it
 //   reported  the validator gave a report
+//   late      what the Catalogs of the host lack, each with its line in warnings
 // cell, cellEnd and noFile are those of summaryOf. folder is there only for a run on a folder, see folderOf.
 export const verdictOf = ({ rules, pairs, complete, settled, cell, cellEnd, noFile, folder }) => {
   if (typeof complete !== 'boolean') throw new Error('the report does not say whether it is complete');
   if (folder && !FOLDER_RESULTS.includes(folder.result)) throw new Error('the report says nothing usable about the folder');
   const levels = rules.map((r) => ({ ...r, level: levelOf(r, pairs) }));
-  const lines = (level) => levels.filter((f) => f.level === level)
-    .map(({ rule, title, count, path, message }) => `${rule} ${title}, ${count} found, first ${path || 'the store'}, ${message}`.slice(0, MAX_TEXT));
+  const lineOf = ({ rule, title, count, path, message }) => `${rule} ${title}, ${count} found, first ${path || 'the store'}, ${message}`.slice(0, MAX_TEXT);
+  const lines = (level) => levels.filter((f) => f.level === level).map(lineOf);
   const [broken, unread] = [lines('error'), lines('unreachable')];
   return {
     status: broken.length > 0 ? 'invalid' : unread.length > 0 ? 'unreachable' : 'valid',
     errors: [...broken, ...unread].slice(0, MAX_LINES),
     // First, so that a cut never takes it away.
     warnings: [...(complete ? [] : ['the store was not checked in full']), ...lines('warning')].slice(0, MAX_LINES),
-    complete, read: pairs > 0, settled: settled === true, missed: false, reported: true, cell: cell ?? null, cellEnd: cellEnd ?? null, noFile: noFile === true, onItsWay: onItsWayOf(levels), ...(folder ? { folder } : {}),
+    complete, read: pairs > 0, settled: settled === true, missed: false, reported: true, cell: cell ?? null, cellEnd: cellEnd ?? null, noFile: noFile === true, onItsWay: onItsWayOf(levels),
+    late: levels.filter((f) => f.level === 'warning' && isLateCatalog(`${f.rule} ${f.path}`)).map((f) => ({ what: `${f.rule} ${f.path}`, line: lineOf(f) })),
+    ...(folder ? { folder } : {}),
   };
 };
 

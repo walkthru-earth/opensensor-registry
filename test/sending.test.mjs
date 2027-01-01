@@ -49,6 +49,13 @@ const readAt = async (gone = [], { isHosted = false, uploaded = LATER - MINUTE, 
 const LOST = [`${LAST}.json`];
 const [WHOLE, ALONE, TWO, FAULT] = await Promise.all([readAt(), readAt(LOST), readAt([...LOST, `${BEFORE}.json`]), readAt(LOST, { uploaded: LATER - 76 * MINUTE })]);
 
+// The same store with the Collection from before the last file.
+const behind = mkdtempSync(join(tmpdir(), 'registry-behind-'));
+after(() => rmSync(behind, { recursive: true, force: true }));
+cpSync(join(scratch, THING), join(behind, THING), { recursive: true });
+writeFileSync(join(behind, THING, 'collection.json'), JSON.stringify({ ...JSON.parse(readFileSync(join(scratch, THING, 'collection.json'), 'utf8')), updated: '2026-12-23T03:15:00Z' }));
+const behindSince = (hours) => readAt([], { root: behind, uploaded: LATER - hours * 60 * MINUTE });
+
 // Runs a check with one answer after the other, and says how often the store was read.
 const web = webFetcher({ root: scratch });
 const runOf = async (answers, more = {}) => {
@@ -102,19 +109,11 @@ test('a data file that stays without its File Item is an error', async () => {
 });
 
 test('a board that catches up is no fault while its Collection waits for the other files', async () => {
-  // The Collection is the one from before the last file, and all files were sent in the last hours.
-  const root = mkdtempSync(join(tmpdir(), 'registry-behind-'));
-  try {
-    cpSync(join(scratch, THING), join(root, THING), { recursive: true });
-    const file = join(root, THING, 'collection.json');
-    writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, 'utf8')), updated: '2026-12-23T03:15:00Z' }));
-    const [met, stopped] = await Promise.all([3, 9].map((hours) => readAt([], { root, uploaded: LATER - hours * 60 * MINUTE })));
-    assert.deepEqual([met.status, met.errors, met.onItsWay, met.complete, met.settled], ['valid', [], 'collection.json', false, false]);
-    assert.equal(stopped.status, 'invalid');
-    assert.match(stopped.errors.join(), /OST-COL-003/);
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
+  // All files were sent in the last hours.
+  const [met, stopped] = await Promise.all([3, 9].map(behindSince));
+  assert.deepEqual([met.status, met.errors, met.onItsWay, met.complete, met.settled], ['valid', [], 'collection.json', false, false]);
+  assert.equal(stopped.status, 'invalid');
+  assert.match(stopped.errors.join(), /OST-COL-003/);
 });
 
 test('with no time for a second look nothing is decided', async () => {
@@ -153,6 +152,22 @@ test('an upload sets no mark and ends none', async () => {
   assert.equal((await day(3, [ALONE], noTime)).status, 'invalid');
   assert.equal((await day(4, [ALONE])).status, 'invalid');
   assert.equal((await day(5, [ALONE, WHOLE])).status, 'valid');
+});
+
+test('a board that ended between its files stays one step behind for good, and the 30 days then end only when it still sends', async () => {
+  for (const [rule, stuck] of [['OST-PAR-002', FAULT], ['OST-COL-003', await behindSince(9)]]) {
+    for (const stays of [true, false]) {
+      let last;
+      for (const [n, answer, isLinked] of [[0, WHOLE, true], [1, stuck, true], [30, stuck, true], [31, stuck, stays], [32, stuck, stays], [400, stuck, stays]]) {
+        const history = await loadHistory('https://net.example.org', { waitMs: 0, fetcher: async () => (last ? new Response(last) : new Response('', { status: 404 })) });
+        last = indexText(buildIndex([{ ...await runOf([answer]), stays }], spec, new Date(LATER + n * 86_400_000).toISOString(), history));
+        const [thing] = JSON.parse(last).things;
+        // Its real result is there each day.
+        assert.deepEqual([thing.status, thing.errors.some((line) => line.startsWith(rule))], n === 0 ? ['valid', false] : ['invalid', true], `${rule} ${n}`);
+        assert.deepEqual([thing.stale, typeof thing.title === 'string'], [n > 0 && isLinked, isLinked], `${rule} ${stays} ${n}`);
+      }
+    }
+  }
 });
 
 test('many Things that were sending wait together and only they are read again', { timeout: 60_000 }, async () => {

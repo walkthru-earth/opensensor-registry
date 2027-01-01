@@ -1,6 +1,7 @@
 // What the last published index.json knew. It is the only memory of the build, since no job can write to the repository.
 import { isInside } from './facts.mjs';
 import { Unreachable, fetchDocument } from './fetch.mjs';
+import { isLateCatalog } from './store.mjs';
 
 export const GRACE_DAYS = 30;
 export const HISTORY_BYTES = 32 * 1024 * 1024;
@@ -77,10 +78,17 @@ const unreadSince = (first, old, history, now, missed) => {
   return before + Math.max(0, generated - Math.max(read, first));
 };
 
+// Whether the 30 days of a Thing that fails can be over in this run, by the last index.
+export const isOverdue = ({ id, url }, history, now) => {
+  const old = history.things.get(id);
+  return old?.collection === url && ['invalid_since', 'unreachable_since'].some((key) => Date.parse(now) - Date.parse(pastTime(old[key], now) ?? now) >= GRACE_DAYS * DAY_MS);
+};
+
+// stays says that the 30 days do not end for this Thing, since its board sends nothing any more and its data is public. It fails as before.
 // A failing Thing keeps invalid_since, unreachable_since and unread_ms until it is valid again or has another address, so
 // a store that goes back and forth between both does not restart the count. store_checked is when the newest files of its
 // store were last all read, or null, so a store that is never checked shows.
-const stateOf = ({ id, url, status, storeChecked, store }, history, now) => {
+const stateOf = ({ id, url, status, storeChecked, store, stays }, history, now) => {
   const old = history.things.get(id);
   // Another address is another document, so what the old one said no longer counts.
   const same = Boolean(url) && old?.collection === url;
@@ -92,7 +100,7 @@ const stateOf = ({ id, url, status, storeChecked, store }, history, now) => {
   since[`${status}_since`] ??= now;
   const first = Math.min(...[since.invalid_since, since.unreachable_since].filter(Boolean).map((t) => Date.parse(t)));
   if (same) since.unread_ms = unreadSince(first, old, history, now, store?.missed);
-  const stale = same && typeof old.title === 'string' && old.title !== '' && Date.parse(now) - first - since.unread_ms < GRACE_DAYS * DAY_MS;
+  const stale = same && typeof old.title === 'string' && old.title !== '' && (stays === true || Date.parse(now) - first - since.unread_ms < GRACE_DAYS * DAY_MS);
   return { ...since, stale, known: stale ? knownOf(old) : undefined };
 };
 
@@ -117,6 +125,17 @@ const nextMark = (mark, { status, errors = [], store }) => {
   return store.settled || (store.read && mark?.status === 'unreachable') ? null : mark;
 };
 
+// What the Catalogs of the shared store lacked. This run writes them after its check, so it only notes that, and what was so in the last run already is a
+// warning. Without the last index nobody knows, and then each one is. isOurs says that this run writes the Catalogs of the Thing. A run that did not see
+// the store knows nothing new.
+const lateOf = ({ isOurs, store }, old, history) => {
+  if (!isOurs) return { late: null, hidden: [] };
+  const before = Array.isArray(old?.catalogs_late) ? old.catalogs_late.filter(isLateCatalog).slice(0, 3) : [];
+  if (!store?.reported) return { late: before, hidden: [] };
+  const late = store.late ?? [];
+  return { late: late.map(({ what }) => what), hidden: history.status === 'loaded' ? late.filter(({ what }) => !before.includes(what)).map(({ line }) => line) : [] };
+};
+
 // What the new index says about a Thing, apart from its facts. known has the last known facts when they are to be shown,
 // and they still need checkedFacts.
 // A Thing that this run did not read in time keeps what the last index said. Its state is worked out as of the time it
@@ -125,19 +144,20 @@ export const carry = (result, history, now) => {
   const { id, url, warnings = [] } = result;
   const old = url && history.things.get(id)?.collection === url ? history.things.get(id) : undefined;
   const last = lastOf(result, history, now);
+  const { late, hidden } = lateOf(result, old, history);
   if (result.status !== 'unread') {
     const mark = nextMark(markOf(old, now), result);
     // The Collection is good, but the store still has its mark.
     const { status, errors = [] } = result.status === 'valid' && mark ? mark : result;
     // Since when the store waits for a check. It is the last time the Thing had its turn, or now for a new one.
     const waiting = result.store?.missed ? pastTime(old?.store_waiting_since, now) ?? last?.read ?? now : null;
-    return { status, errors, warnings, last_checked: now, ...stateOf({ ...result, status }, history, now), store_mark: mark, store_waiting_since: waiting };
+    return { status, errors, warnings: warnings.filter((line) => !hidden.includes(line)), last_checked: now, ...stateOf({ ...result, status }, history, now), store_mark: mark, store_waiting_since: waiting, catalogs_late: late };
   }
-  if (!last) return { status: 'unread', errors: [], warnings: [], last_checked: null, ...stateOf(result, history, now), store_mark: null, store_waiting_since: null };
+  if (!last) return { status: 'unread', errors: [], warnings: [], last_checked: null, ...stateOf(result, history, now), store_mark: null, store_waiting_since: null, catalogs_late: late };
   const state = stateOf({ ...result, status: last.status }, history, last.read);
   return {
     status: last.status, errors: textsOf(old.errors), warnings: textsOf(old.warnings), last_checked: last.read,
-    ...state, store_mark: markOf(old, last.read), store_waiting_since: pastTime(old.store_waiting_since, last.read),
+    ...state, store_mark: markOf(old, last.read), store_waiting_since: pastTime(old.store_waiting_since, last.read), catalogs_late: late,
     known: last.status === 'valid' ? knownOf(old) : state.known,
   };
 };

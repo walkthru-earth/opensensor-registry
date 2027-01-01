@@ -150,7 +150,7 @@ each rule id. This table says what a rule does here.
 | --- | --- | --- |
 | `OST-FIL-001` | No thumbnail in the store. The host draws it for a Thing in one place, [docs/store-catalogs.md](docs/store-catalogs.md#the-map-preview), and it is optional | A warning |
 | `OST-LNK-001` | A Catalog links a document that is gone or not written yet, and the stale document is the one of the host. Or `collection.json` was gone when the check read it | A warning |
-| `OST-LNK-002` | A month Catalog does not link a File Item yet. The host writes it | A warning |
+| `OST-LNK-002` | A month Catalog does not link a File Item yet. The host writes it, so in the shared place it is said only when it is still so in the next run | A warning |
 | `OST-LNK-004` | The root Catalog does not link the Thing. The host writes it | A warning |
 | `OST-CRL-001` | A read failed, such as by an HTTP 403, 429 or 500 | `unreachable` for a document of the board when no File Item was read with its Parquet file, otherwise a warning |
 | `OST-CRL-002` | A limit of ours stopped the check. A good store that answers slowly can meet it | A warning |
@@ -201,7 +201,7 @@ link to the Catalog in the Portolan browser. Only the pages are translated.
 A Thing that stops passing stays in `catalog.json` for 30 days with its last known title and place, so its
 owner has time to fix it. Then it leaves until it passes again. It stays in `index.json` with its errors, and
 no workflow deletes its file in `things/`. One whose data was deleted from the shared place leaves both
-[by itself](docs/hosting.md#when-the-data-is-deleted). [docs/output.md](docs/output.md) has each field of `index.json` and
+[by itself](docs/hosting.md#when-the-data-is-deleted), and one there that fails and sends nothing any more stays. [docs/output.md](docs/output.md) has each field of `index.json` and
 how the 30 days are counted.
 
 The same workflow writes the Catalogs inside the shared place that Walkthru.Earth runs and Source Cooperative hosts, see

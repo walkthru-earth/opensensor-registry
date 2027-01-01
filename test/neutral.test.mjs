@@ -54,6 +54,7 @@ test('each rule keeps its title, and a path counts only when it is one of the la
     const start = `${rule} ${title}, 12 found, first `;
     assert.equal(plainLine(`${start}collection.json, ${WORD}`), `${start}collection.json`);
     assert.equal(ruleOf(`${start}x, y`), rule);
+    assert.equal(ruleOf(rule), rule);
   }
   const start = 'OST-ITM-002 A title, with a comma, 3 found, first ';
   for (const path of ['the store', 'collection.json', 'README.md', 'items.parquet', 'thumbnail.png', 'year=2026/catalog.json', 'year=2026/month=12/', 'year=2026/month=12/AGENTS.md', 'year=2026/month=12/day=23', 'year=2026/month=12/day=23/data_0315_02.parquet']) {
