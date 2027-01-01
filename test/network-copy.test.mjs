@@ -132,10 +132,10 @@ test('an empty build and a run that forgot a Thing do not replace a good root', 
   const files = written({}, await plan({}, made([thing(1), thing(2)])));
   for (const things of [[], [thing(1, { status: 'unreachable' })]]) await assert.rejects(plan(files, made(things)), /links no Thing/);
   const failing = [thing(1), thing(2, { status: 'unreachable' })];
-  await assert.rejects(plan(files, made(failing, 'unavailable')), /1 Things would leave the copy, first https:\/\/store\.example/);
+  await assert.rejects(plan(files, made(failing, 'missing')), /1 Things would leave the copy, first https:\/\/store\.example/);
   // With the last index the build knows that the 30 days are over. Without its entry a Thing leaves at once.
   assert.equal((await plan(files, made(failing))).writes.length, 2);
-  assert.equal((await plan(files, made([thing(1)], 'unavailable'))).writes.length, 2);
+  assert.equal((await plan(files, made([thing(1)], 'missing'))).writes.length, 2);
 });
 
 test('a read that fails stops the plan', async () => {

@@ -69,10 +69,15 @@ leaves when one of them was uploaded in the last two days. No answer keeps it. A
 A Thing whose Collection is there and whose data is not has the 30 days as any other.
 
 The build remembers this by reading the last `index.json` from the published site,
-at the address in the repository variable `SITE_URL`. When that fails the run goes on
-with a warning, `history` in the new `index.json` says so, and Things that fail on
-that day lose their last known data and leave `catalog.json` until they pass. A Thing
-that such a run does not read in time leaves it until a run reads it.
+at the address in the repository variable `SITE_URL`. No other place has it.
+
+| What the site answers | What the run does |
+| --- | --- |
+| An index | It goes on, and `history.status` in the new `index.json` is `loaded` |
+| 404 in each of 3 tries | It goes on with a warning, and the status is `missing`. This is normal on the first run. Things that fail on that day have no last known data and are not in `catalog.json` until they pass. A Thing that this run does not read in time is not in it until a run reads it |
+| Anything else after 3 tries, such as 503, no answer or a page that is no index | **The build stops before it reads a Thing, and the run is red.** Nothing is published, so the page, the Catalogs of the shared store and the copy stay as they are. The next daily run tries again. To go on sooner start the run again when the site answers. An entry that was merged shows up then |
+
+With no `SITE_URL` the status is `off`, and no site is published.
 
 No workflow deletes a file in `things/`. The output is not committed, because `last_checked` changes every
 day and a commit would need a job that can write to this repository.

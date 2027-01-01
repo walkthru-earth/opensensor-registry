@@ -17,7 +17,9 @@
 #
 #   SITE_URL           https address of the published site. The build reads its
 #                      own last index.json there, to know how long a Thing has
-#                      been failing. Without it nothing is published
+#                      been failing. Without it nothing is published. When the
+#                      site gives any fault but 404 for it the build stops,
+#                      and nothing is published either
 #   FORM_SIGN_IN       true when the sign in of the form works. The page then
 #                      links to the form
 #   FORM_GUEST         true when the form without an account works. The start page

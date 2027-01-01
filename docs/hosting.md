@@ -472,7 +472,7 @@ A Thing that got its place from [the desk](desk.md) has no entry. The daily buil
 - **A Thing that moves is not in it**, since the desk is for one that stays in one place.
 - **These are never added**, a Thing that has or ever had an entry or a line in `gateway/hosted.json`. One with an entry is in the list by that. One whose entry was taken out stays out.
 - They are checked after all entries, with the time that is left, and those in the list come before those that are not in it yet. Without time each one stays as the last index has it. No fault of this stops the build.
-- When the store gives no usable listing, the Things of the last index are looked at and [none is taken off](#when-the-data-is-deleted). This is also so for a listing with none of our own Things in it, which are those in `gateway/hosted.json` and those with an entry in the shared store, and for one with no Thing at all while the last index has some of these. When the last index is lost, the links in the root `catalog.json` of the store are looked at too.
+- When the store gives no usable listing, the Things of the last index are looked at and [none is taken off](#when-the-data-is-deleted). This is also so for a listing with none of our own Things in it, which are those in `gateway/hosted.json` and those with an entry in the shared store, and for one with no Thing at all while the last index has some of these. When the site has no last index, the links in the root `catalog.json` of the store are looked at too.
 
 | A maintainer wants to | How |
 | --- | --- |

@@ -29,7 +29,7 @@
     "status_carried": "{status}, last read {date}",
     "mobility_fixed": "fixed",
     "mobility_moving": "moving",
-    "grace": "A Thing that fails its check stays in the Catalog for {days} days. Time that ends with a run that had no time to check it does not count.",
+    "grace": "A Thing that fails its check stays in the Catalog for {days} days. Time that ends with a run that had no time to check it does not count. In the shared store a Thing that fails and sends nothing any more stays for as long as its data is there, and its status still says that it fails.",
     "last_run": "Last run {time}."
   },
   "guest": {
