@@ -10,6 +10,7 @@ import { deskConfig } from '../../scripts/lib/desk.mjs';
 import { readLanguages } from '../../scripts/lib/languages.mjs';
 import { PLACES } from '../../scripts/lib/places.mjs';
 import { prepareDesk } from '../desk.mjs';
+import { proofOf } from '../src/index.ts';
 import { NOTICE } from '../src/notice.ts';
 import { THING } from './support.ts';
 
@@ -19,8 +20,9 @@ const folder = mkdtempSync(join(tmpdir(), 'desk-page-'));
 after(() => rmSync(folder, { recursive: true, force: true }));
 prepareDesk('production', folder, deskConfig('production'), { sitekey: '0xcanary-sitekey' });
 const site = (path: string) => readFileSync(join(folder, 'site', path), 'utf8');
-const RECEIPT = 'a1'.repeat(32);
-const HASH = `#thing=${THING}&receipt=${RECEIPT}`;
+const PROOF = 'a1'.repeat(32);
+const END = THING.slice(-4);
+const HASH = `#proof=${PROOF}&end=${END}`;
 
 const openPage = ({ path = '/', hash = HASH, languages: wanted = ['en'], state = 'open', api = () => ({}) as any, turnstile = true }: { path?: string; hash?: string; languages?: string[]; state?: string; api?: (body: any) => any; turnstile?: boolean } = {}) => {
   const root = parse(site(`${path.slice(1)}index.html`));
@@ -82,15 +84,14 @@ test('the yes goes out once with the number of the notice, and the page says wha
   for (const [path, language] of [['/', en], ['/ar-EG/', ar]] as [string, any][]) {
     const page = openPage({ path, languages: [language.tag] });
     await settle();
-    assert.deepEqual([page.went, page.replaced[0][2], page.at('desk').hidden, page.at('end').textContent], [[], path, false, THING.slice(-4)]);
-    assert.ok(!page.root.textContent.includes(THING), 'the whole UUID is not on the screen');
+    assert.deepEqual([page.went, page.replaced[0][2], page.at('desk').hidden, page.at('end').textContent], [[], path, false, END]);
     const [widget] = page.widgets;
     assert.deepEqual([widget.sitekey, widget.action, widget.language], ['0xcanary-sitekey', 'desk', language.tag.toLowerCase()]);
     await page.press();
     assert.deepEqual([page.said(), page.sent], [language.desk.say_token, []]);
     widget.callback('token');
     await page.press();
-    assert.deepEqual(page.sent, [{ thing: THING, receipt: RECEIPT, notice: NOTICE, token: 'token' }]);
+    assert.deepEqual(page.sent, [{ proof: PROOF, end: END, notice: NOTICE, token: 'token' }]);
     assert.deepEqual([page.said(), page.at('desk').hidden], [language.desk.say_done, true]);
   }
 });
@@ -111,7 +112,7 @@ test('each refusal has its text, and a token counts once', async () => {
 });
 
 test('the page says at once when it cannot be used', async () => {
-  for (const [options, key] of [[{ hash: '' }, 'say_empty'], [{ hash: '#thing=x' }, 'say_bad_link'], [{ hash: `#thing=${THING}&receipt=x` }, 'say_bad_link'], [{ turnstile: false }, 'say_no_challenge'], [{ state: 'closed' }, 'error_closed'], [{ state: 'full' }, 'error_full']] as [object, string][]) {
+  for (const [options, key] of [[{ hash: '' }, 'say_empty'], [{ hash: '#proof=x' }, 'say_bad_link'], [{ hash: `#proof=${PROOF}&end=x` }, 'say_bad_link'], [{ hash: `#thing=${THING}&proof=${PROOF}` }, 'say_bad_link'], [{ turnstile: false }, 'say_no_challenge'], [{ state: 'closed' }, 'error_closed'], [{ state: 'full' }, 'error_full']] as [object, string][]) {
     const page = openPage(options);
     await settle();
     assert.equal(page.said(), en.desk[key].replace('{host}', 'challenges.cloudflare.com'), key);
@@ -144,9 +145,10 @@ test('each side has a desk, a gateway and places of its own', () => {
   const [production, development] = ['production', 'development'].map((side) => deskConfig(side));
   assert.deepEqual([production.services, development.services], [[{ binding: 'DESK', service: 'opensensor-gateway', entrypoint: 'Desk' }], [{ binding: 'DESK', service: PLACES.development.gateway.worker, entrypoint: 'Desk' }]]);
   for (const read of [(c: any) => c.name, (c: any) => c.vars.HOSTNAME, (c: any) => c.vars.GATEWAY, (c: any) => c.routes[0].pattern, (c: any) => c.ratelimits[0].namespace_id]) assert.notEqual(read(production), read(development));
+  assert.deepEqual([production, development].map((c) => c.vars.LISTS.filter((list: string) => list.endsWith('-dev.json')).length), [0, 1]);
   assert.ok(production.vars.STORES.every((store: string) => !store.includes(PLACES.development.product)));
   assert.deepEqual(development.vars.STORES.filter((store: string) => !store.includes(PLACES.development.product)), production.vars.STORES);
-  for (const { observability, workers_dev: dev, preview_urls: preview, vars } of [production, development]) assert.deepEqual([observability.enabled, dev, preview, Object.keys(vars).sort()], [false, false, false, ['GATEWAY', 'HOSTNAME', 'REGISTRY', 'STORES']]);
+  for (const { observability, workers_dev: dev, preview_urls: preview, vars } of [production, development]) assert.deepEqual([observability.enabled, dev, preview, Object.keys(vars).sort()], [false, false, false, ['ENTRIES', 'GATEWAY', 'HOSTNAME', 'LISTS', 'STORES']]);
   const { production: p, development: d } = PLACES;
   const swapped = [
     ['production', { ...PLACES, production: { ...p, desk: d.desk } }], ['development', { ...PLACES, development: { ...d, desk: p.desk } }],
@@ -154,4 +156,16 @@ test('each side has a desk, a gateway and places of its own', () => {
     ['production', { ...PLACES, production: { ...p, desk: undefined } }], ['production', { ...PLACES, production: { ...p, desk: { ...p.desk, sitekey: 'secret' } } }], ['other', PLACES],
   ] as [string, any][];
   for (const [side, places] of swapped) assert.throws(() => deskConfig(side, places), /docs\/desk\.md|say production/, JSON.stringify(places[side]?.desk));
+});
+
+test('the example for the app in the guide is right, and it opens the page', async () => {
+  const guide = readFileSync(new URL('../../docs/desk.md', import.meta.url), 'utf8');
+  const valueOf = (name: string) => new RegExp(`\\| ${name} \\| \`([^\`]+)\` \\|`).exec(guide)![1];
+  const [thing, receipt, link] = ['UUID', 'Receipt', 'Link'].map(valueOf);
+  const { hostname, pathname, hash } = new URL(link);
+  assert.deepEqual([hostname, hash], [PLACES.production.desk.host, `#proof=${await proofOf(thing, receipt)}&end=${thing.slice(-4)}&lang=ar-EG`]);
+  assert.ok(!link.includes(thing) && !link.includes(receipt));
+  const page = openPage({ path: pathname, hash, languages: ['en'] });
+  await settle();
+  assert.deepEqual([page.at('end').textContent, page.went], [thing.slice(-4), []]);
 });

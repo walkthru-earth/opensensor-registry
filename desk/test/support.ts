@@ -5,7 +5,7 @@ import { handleDesk } from '../../gateway/src/desk.ts';
 import type { Env as GatewayEnv } from '../../gateway/src/index.ts';
 import { startDatabase } from '../../gateway/test/database.ts';
 import { HOST as GATEWAY, startSource } from '../../gateway/test/support.ts';
-import { handle, type Env } from '../src/index.ts';
+import { handle, proofOf, type Env } from '../src/index.ts';
 import { NOTICE } from '../src/notice.ts';
 
 export const HOST = 'place.example.org';
@@ -26,6 +26,8 @@ export const start = async (more: Partial<Env> = {}, isOpen = 1) => {
     // What the world says. A person by the token, and the lists by the address.
     person: { success: true, hostname: HOST, action: 'desk' } as Record<string, unknown>,
     index: () => new Response(JSON.stringify({ things: [{ id: '8d5b4f8e-0f6b-4b3e-9c55-2b8d0e7c1a10' }] })),
+    hosted: () => new Response('{\n  "8d5b4f8e-0f6b-4b3e-9c55-2b8d0e7c1a10": 1\n}\n'),
+    entry: () => new Response('404: Not Found', { status: 404 }),
     store: (_: URL) => new Response('<ListBucketResult><KeyCount>0</KeyCount></ListBucketResult>'),
   };
   // Every address the desk asked for, and every request to the gateway.
@@ -34,12 +36,14 @@ export const start = async (more: Partial<Env> = {}, isOpen = 1) => {
   const fetcher = (async (url: string, options: RequestInit = {}) => {
     asked.push({ url: String(url), body: String(options.body ?? '') });
     if (String(url).startsWith('https://challenges.cloudflare.com/')) return Response.json(state.person);
-    if (String(url) === env.REGISTRY) return state.index();
+    if (String(url) === env.LISTS[0]) return state.index();
+    if (String(url) === env.LISTS[1]) return state.hosted();
+    if (String(url).startsWith(env.ENTRIES)) return state.entry();
     if (String(url).startsWith('https://store.example/')) return state.store(new URL(url));
     throw new Error(`nobody is at ${url}`);
   }) as typeof fetch;
   const env: Env = {
-    HOSTNAME: HOST, GATEWAY, REGISTRY: 'https://registry.example/index.json', STORES: ['https://store.example/account/product/dev', 'https://store.example/account/product/things'], TURNSTILE_SECRET: TURNSTILE,
+    HOSTNAME: HOST, GATEWAY, LISTS: ['https://registry.example/index.json', 'https://main.example/gateway/hosted.json'], ENTRIES: 'https://main.example/things/', STORES: ['https://store.example/account/product/dev', 'https://store.example/account/product/things'], TURNSTILE_SECRET: TURNSTILE,
     DESK: { fetch: async (request) => { inner.push(`${new URL(request.url).pathname} ${await request.clone().text()}`); return handleDesk(request, gatewayEnv, source.outside); } },
     LIMITER: { limit: async ({ key }) => { limit.keys.push(key); return { success: limit.success }; } }, ...more,
   };
@@ -48,7 +52,9 @@ export const start = async (more: Partial<Env> = {}, isOpen = 1) => {
     const answer = await handle(request, env, fetcher);
     return { status: answer.status, headers: Object.fromEntries(answer.headers), body: await answer.json() as Record<string, any> };
   };
-  const pass = (change: object = {}, headers: Record<string, string> = { origin: `https://${HOST}` }) => send('/v1/pass', { thing: THING, receipt: hashOf(RECEIPT), notice: NOTICE, token: 'canary-token', ...change }, { headers });
+  // What the app puts into the link for one Thing.
+  const linkOf = async (thing = THING, receipt = RECEIPT) => ({ proof: await proofOf(thing, receipt), end: thing.slice(-4) });
+  const pass = async (change: object = {}, headers: Record<string, string> = { origin: `https://${HOST}` }) => send('/v1/pass', { ...await linkOf(), notice: NOTICE, token: 'canary-token', ...change }, { headers });
   const key = (change: object = {}) => send('/v1/key', { thing: THING, receipt: RECEIPT, ...change });
-  return { source, sqlite, env, gatewayEnv, limit, state, asked, inner, send, pass, key };
+  return { source, sqlite, env, gatewayEnv, limit, state, asked, inner, send, linkOf, pass, key };
 };

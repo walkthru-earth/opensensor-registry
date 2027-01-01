@@ -1,5 +1,5 @@
-// The page where a person says yes, docs/desk.md. The app opens it with thing, receipt and lang behind #. receipt is the SHA-256 of a text that only
-// the app has. The page talks only to its own Worker, never sees a key and keeps nothing. Each language is a page of its own.
+// The page where a person says yes, docs/desk.md. The app opens it with proof, end and lang behind #. proof is a SHA-256 over the UUID
+// and a text that only the app has, so nobody can read the UUID here, and end has its last four characters. The page talks only to its own Worker, never sees a key and keeps nothing. Each language is a page of its own.
 const at = (id) => document.getElementById(id);
 const given = new URLSearchParams(location.hash.slice(1));
 const values = location.hash;
@@ -36,11 +36,11 @@ const right = wanted.map(find).find(Boolean) ?? options.find(({ lang }) => lang 
 const start = () => {
   at('language').addEventListener('change', () => go(options.find(({ value }) => value === at('language').value), false));
   at('languages').hidden = options.length < 2;
-  const thing = given.get('thing') ?? '';
-  const receipt = given.get('receipt') ?? '';
-  if (thing === '' && receipt === '') return show('say_empty');
-  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(thing) || !/^[0-9a-f]{64}$/.test(receipt)) return show('say_bad_link');
-  at('end').textContent = thing.slice(-4);
+  const proof = given.get('proof') ?? '';
+  const end = given.get('end') ?? '';
+  if (proof === '' && end === '') return show('say_empty');
+  if (!/^[0-9a-f]{64}$/.test(proof) || !/^[0-9a-f]{4}$/.test(end)) return show('say_bad_link');
+  at('end').textContent = end;
   at('desk').hidden = false;
 
   let token = '';
@@ -68,7 +68,7 @@ const start = () => {
     show('say_wait');
     try {
       const response = await fetch('/v1/pass', {
-        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ thing, receipt, notice: Number(at('desk').dataset.notice), token }),
+        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ proof, end, notice: Number(at('desk').dataset.notice), token }),
       });
       const { error } = await response.json();
       if (response.ok) {

@@ -336,6 +336,7 @@ before you go on, and keep the `/` at the end of each address.
 1. **The entry.** When there is a `things/<uuid>.yaml`, delete it in a pull request and merge it. The Thing leaves the
    network pages, `index.json` and the Catalog of the registry with that build. **Wait until this run of the daily workflow has ended**, its job `store`
    too, and that no other one runs. `gh run list --workflow daily.yml --limit 5` shows them. A plan from before would write Catalogs of the Thing again.
+   Then [deploy the Worker](#its-deploy-and-its-limits) from that `main`, so the Thing [stays ended](#what-stays-ended).
 2. **Sign in.** This gives a session to this terminal only.
 
    ```sh
@@ -368,18 +369,32 @@ before you go on, and keep the `/` at the end of each address.
 
 ## The list in the database
 
-A second list of hosted Things is in a small database at Cloudflare, D1, for Things that get a place without a change of this repository. Only [the desk](desk.md) adds one, and it is closed. **No Thing is in it yet.**
+A second list of hosted Things is in a small database at Cloudflare, D1, for Things that get a place without a change of this repository. Only [the desk](desk.md) adds one, and it is closed. **No Thing has a place by it yet.**
 
 - **`gateway/hosted.json` comes first.** A Thing with a line there is never looked up in the database, so it does not wait for it and no fault of it can hold it up.
 - **For every other key the Worker asks once for each file**, by the UUID. So a change of the list counts from the next file on, with no deploy.
 - **When the database gives no answer in 2 seconds, or a wrong one, the answer is 503.** The board waits and loses nothing. An empty list gives a key that is in no list the same 403 as before.
-- One line has the UUID, the version of the key, [the state](#the-four-states) and rough counts. It has no key, no name and no address. The key is made from the master secret, the UUID and the version, as for a line of the file.
+- One line has the UUID, the version of the key, [the state](#the-four-states) and rough counts. It has no key, no name and no address of a person. The key is made from the master secret, the UUID and the version, as for a line of the file.
 - **A version only rises, and a line is never deleted or replaced**, so an old key never works again. A new key is a change of the line. The tables themselves refuse the rest.
 - **Each side has its own database**, with the name of its Worker. Inside is the host name that it belongs to. A deploy stops at the database of the other side, and the Worker answers 503 and takes nothing from it.
 
+### What stays ended
+
+**A Thing that was ended or removed stays so.** Each deploy reads the past of this repository and writes a line with the state `ended` for
+
+- each UUID that `hosted.json` has or ever had,
+- each UUID whose `things/<uuid>.yaml` was taken out.
+
+A Thing with an entry today gets such a line only when it has none. So one with a place from the desk goes on when it gets its entry, and it ends with the first deploy after the entry was taken out.
+
+- **The board of a Thing in `hosted.json` notices nothing**, since the file comes first and the line is never read.
+- **A new key on purpose still works.** [`host-thing.mjs --new-key`](#a-new-key) puts a line into the file, and that one counts.
+- When its line leaves the file again, each key it ever had gets a 403.
+- It needs the whole past, so a deploy from a checkout without it stops. Development also writes down what `hosted-dev.json` ever had.
+
 ### The four states
 
-A Thing in the database has one of them. **A Thing in `hosted.json` has none of these limits and states**, and a state in the database does nothing for it. To stop that one, [end its key](#end-the-key-of-one-thing). Nothing sets a state yet, the daily workflow and a maintainer come later.
+A Thing in the database has one of them. **A Thing in `hosted.json` has none of these limits and states**, and a state in the database does nothing for it. To stop that one, [end its key](#end-the-key-of-one-thing). Only a deploy sets one yet, for [what stays ended](#what-stays-ended). The daily workflow and a maintainer come later.
 
 | State | In the line | What it may send | Above that, or else |
 | --- | --- | --- | --- |
@@ -407,7 +422,7 @@ Not built yet. These are the rules for the step that does it.
 
 ### Its deploy and its limits
 
-`npm run deploy` makes the database when there is none, adds the tables that are missing from `gateway/migrations/`, and then deploys. `npm run deploy:dev` does the same for development. So there is no step of its own.
+`npm run deploy` makes the database when there is none, adds the tables that are missing from `gateway/migrations/`, writes down [what stays ended](#what-stays-ended), and then deploys. `npm run deploy:dev` does the same for development. So there is no step of its own.
 It needs the same sign in as a deploy. With more than one account at Cloudflare, set `CLOUDFLARE_ACCOUNT_ID` to the one that has the domain.
 
 - **When it stops, nothing was deployed**, and the Worker at Cloudflare goes on as before. So **a key that this deploy should end goes on too**, also one of `hosted.json`. A deploy needs the service of the database, and when that one is away it stops. When the key cannot wait, stop
@@ -420,7 +435,14 @@ It needs the same sign in as a deploy. With more than one account at Cloudflare,
 *Way back to the version without states.* Only while no Thing in the database has a state. That version reads none, so a Thing on hold or ended could upload again.
 
 **Limits.** The free plan has 100,000 rows written a day [15]. A new Thing writes one for each file and a full one for one file in 32. It also has 5 million rows read a day [15]. By the numbers of the local D1 one file reads four at most, which was not measured at Cloudflare. **When one of the two is used up, no question gets an answer until midnight UTC** [15], so each Thing in the database waits with a 503, also a full one. One in `hosted.json` notices nothing. Both limits are for the whole account, so the database of development uses them too. The database can go back to any minute of the last 7 days [16]. That brings
-an older version back too, so give each Thing whose key was changed since then another new one.
+an older version back too, so follow the steps below.
+
+### When the database goes back in time
+
+1. Close [the desk](desk.md#owner-setup) at once with `npm run desk:close` in `gateway/`. The switch goes back too, so it can be open.
+2. Run `npm run deploy`. It writes the lines of [what stays ended](#what-stays-ended) again.
+3. Look at the Things that changed since that minute. Set a hold or an end again. A Thing whose key was changed needs another new one, and one that came after that minute is gone and stops with a 403 until a maintainer gives it a key.
+4. Set the places of a day again when you had changed them, and open the desk.
 
 ## Owner setup
 

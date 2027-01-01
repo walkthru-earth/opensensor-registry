@@ -1,8 +1,8 @@
 // The Worker where a Thing without a store gets its place, docs/desk.md. The files of the page are served first, and only a path that is not
 // one of them comes here.
 //   GET  /v1/state                           is the desk open, for the page
-//   POST /v1/pass  { thing, receipt, notice, token }  from the page, a person said yes. receipt is the SHA-256 of the one of the app
-//   POST /v1/key   { thing, receipt }        from the app, with the receipt itself. The key comes once
+//   POST /v1/pass  { proof, end, notice, token }  from the page, a person said yes. proof is the SHA-256 of the UUID and the receipt
+//   POST /v1/key   { thing, receipt }        from the app, with both themselves. The key comes once
 // It has no key, no master secret and no database. It asks the gateway for each, by a binding that has no public address. It keeps nothing and logs
 // only fixed words. The key passes through one answer of /v1/key and is in nothing else.
 import { bodyOf, clientOf, isPerson, reply } from '../../intake/src/common.ts';
@@ -12,14 +12,19 @@ import { NOTICE } from './notice.ts';
 
 type Service = { fetch(request: Request): Promise<Response> };
 export type Env = {
-  HOSTNAME: string; GATEWAY: string; REGISTRY: string; STORES: string[]; TURNSTILE_SECRET: string;
+  HOSTNAME: string; GATEWAY: string; LISTS: string[]; ENTRIES: string; STORES: string[]; TURNSTILE_SECRET: string;
   DESK: Service; LIMITER: { limit(options: { key: string }): Promise<{ success: boolean }> };
 };
 const HASH = /^[0-9a-f]{64}$/;
 // 32 random bytes as base64url.
 const RECEIPT = /^[A-Za-z0-9_-]{43}$/;
+const END = /^[0-9a-f]{4}$/;
 const MAX_TOKEN = 2048;
 
+// What the app puts into its link. Without the receipt nobody can make it or find the UUID in it.
+export const proofOf = (thing: string, receipt: string) => hashOf(`${thing}.${receipt}`);
+// What is kept of a yes. It also has the four characters that the page showed, so a yes for another Thing than the one on the screen never fits.
+const yesOf = (proof: string, end: string) => hashOf(`${proof}.${end}`);
 const hashOf = async (text: string) => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text))), (byte) => byte.toString(16).padStart(2, '0')).join('');
 
 // GATEWAY is the name of the gateway that this desk belongs to. The one of the other side answers 503.
@@ -34,13 +39,13 @@ const fieldsOf = (body: unknown, names: string[]) => {
 };
 const isUuid = (value: unknown): value is string => typeof value === 'string' && UUID.test(value);
 
-// The answer says nothing about the Thing. Whoever has the UUID alone learns here only that the desk is open.
+// Nobody here knows for which Thing it is, so the answer cannot say anything about one.
 const pass = async (request: Request, env: Env, fetcher: typeof fetch) => {
   if (request.headers.get('origin') !== `https://${env.HOSTNAME}`) return reply(403, { error: 'origin' });
-  const { thing, receipt, notice, token } = fieldsOf(await bodyOf(request), ['thing', 'receipt', 'notice', 'token']) ?? {};
-  if (!isUuid(thing) || typeof receipt !== 'string' || !HASH.test(receipt) || notice !== NOTICE) return reply(400, { error: 'input' });
+  const { proof, end, notice, token } = fieldsOf(await bodyOf(request), ['proof', 'end', 'notice', 'token']) ?? {};
+  if (typeof proof !== 'string' || !HASH.test(proof) || typeof end !== 'string' || !END.test(end) || notice !== NOTICE) return reply(400, { error: 'input' });
   if (typeof token !== 'string' || token === '' || token.length > MAX_TOKEN || !await isPerson(token, env, fetcher, 'desk')) return reply(403, { error: 'challenge' });
-  const { state } = await askGateway(env, '/pass', { thing, receipt, notice });
+  const { state } = await askGateway(env, '/pass', { yes: await yesOf(proof, end), notice });
   return state === 'open' ? reply(200, {}) : reply(503, { error: state === 'full' ? 'full' : 'closed' });
 };
 
@@ -48,12 +53,12 @@ const pass = async (request: Request, env: Env, fetcher: typeof fetch) => {
 const key = async (request: Request, env: Env, fetcher: typeof fetch) => {
   const { thing, receipt } = fieldsOf(await bodyOf(request), ['thing', 'receipt']) ?? {};
   if (!isUuid(thing) || typeof receipt !== 'string' || !RECEIPT.test(receipt)) return reply(400, { error: 'input' });
-  const hash = await hashOf(receipt);
+  const yes = await yesOf(await proofOf(thing, receipt), thing.slice(-4));
   const refused = () => reply(403, { error: 'refused' });
   // First, so that nobody without a pass makes this Worker read a store.
-  if (!(await askGateway(env, '/look', { thing, receipt: hash })).pass) return refused();
+  if (!(await askGateway(env, '/look', { yes })).pass) return refused();
   const known = await isKnown(thing, env, fetcher);
-  const { secret } = await askGateway(env, '/key', { thing, receipt: hash, known });
+  const { secret } = await askGateway(env, '/key', { thing, yes, known });
   return secret ? reply(200, { secret }) : refused();
 };
 

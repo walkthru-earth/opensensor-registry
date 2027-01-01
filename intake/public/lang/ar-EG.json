@@ -278,80 +278,84 @@
   },
   "desk": {
     "page_title": {
-      "en": "Publish your Thing, OpenSensor.Space",
-      "text": "انشر جهازك، OpenSensor.Space"
+      "en": "Publish your sensor, OpenSensor.Space",
+      "text": "انشر الحساس بتاعك، OpenSensor.Space"
     },
     "title": {
-      "en": "Publish your Thing",
-      "text": "انشر جهازك"
+      "en": "Publish your sensor",
+      "text": "انشر الحساس بتاعك"
     },
     "intro": {
-      "en": "Your Thing gets a place in the public store, and its files go there by themselves. Read this first, then press the button.",
-      "text": "جهازك هياخد مكان في مساحة التخزين العامة، وملفاته هتروح هناك لوحدها. اقرا الكلام ده الأول، وبعدين دوس على الزرار."
+      "en": "Your sensor will send its measurements to a public place on the internet by itself. Read this first, then press the button.",
+      "text": "الحساس بتاعك هيبعت قياساته لوحده لمكان عام على الإنترنت. اقرا الكلام ده الأول، وبعدين دوس على الزرار."
     },
     "thing_end": {
-      "en": "The id of your Thing ends in {end}.",
-      "text": "كود جهازك آخره {end}."
+      "en": "The id of your sensor ends in {end}. The app shows the same.",
+      "text": "كود الحساس بتاعك آخره {end}. التطبيق بيبين نفس الكود."
     },
     "no_script": {
       "en": "This page needs JavaScript.",
       "text": "الصفحة دي محتاجة JavaScript."
     },
     "notice_title": {
-      "en": "This will be public",
-      "text": "الكلام ده هيبقى علني"
+      "en": "This will be public, and you cannot take it back",
+      "text": "الكلام ده هيبقى علني، ومش هتقدر ترجع فيه"
     },
     "notice_data": {
-      "en": "Everyone can read all measurements of your Thing with their times, its name and its place. The place can be your home, and the measurements can show when somebody is there.",
-      "text": "أي حد يقدر يقرا كل قياسات جهازك بمواعيدها، واسمه ومكانه. المكان ممكن يكون بيتك، والقياسات ممكن تبين إمتى فيه حد موجود هناك."
+      "en": "Everyone can read all measurements of your sensor with their times and its place, also those that are on its card already. They can also read what you typed into the app about it, such as its name, a description, a link, serial numbers and your organisation.",
+      "text": "أي حد يقدر يقرا كل قياسات الحساس بتاعك بمواعيدها ومكانه، وكمان القياسات الموجودة على الكارت بتاعه من قبل كده. ويقدر يقرا كمان اللي كتبته عنه في التطبيق، زي اسمه ووصف ولينك وأرقام تسلسلية واسم مؤسستك."
     },
-    "notice_people": {
-      "en": "Everyone who lives or works there should know this and agree.",
-      "text": "كل اللي عايشين أو بيشتغلوا هناك لازم يكونوا عارفين ده وموافقين."
+    "notice_card": {
+      "en": "The card can have measurements from an earlier home or another place. Take those off the card before you press the button.",
+      "text": "الكارت ممكن يكون عليه قياسات من بيت قديم أو من مكان تاني. شيلها من على الكارت قبل ما تدوس على الزرار."
     },
-    "notice_list": {
-      "en": "Your Thing also comes into the public list of the registry.",
-      "text": "جهازك هينزل كمان في القايمة العامة بتاعة السجل."
+    "notice_home": {
+      "en": "The place can be your home, and the measurements can show when somebody is there. Everyone who lives or works there should know this and agree.",
+      "text": "المكان ممكن يكون بيتك، والقياسات ممكن تبين إمتى فيه حد موجود هناك. كل اللي عايشين أو بيشتغلوا هناك لازم يكونوا عارفين ده وموافقين."
+    },
+    "notice_end": {
+      "en": "Turning the upload off later takes nothing away. For a removal write to {email} and give the id of your sensor. It can take up to 30 days, and old versions can stay for up to 90 days after that. Copies that others made stay with them.",
+      "text": "لو قفلت الرفع بعد كده، مفيش حاجة هتتشال. لو عايز إزالة، ابعت لـ {email} واكتب كود الحساس بتاعك. ده ممكن ياخد لحد 30 يوم، والنسخ القديمة ممكن تفضل لحد 90 يوم بعدها. والنسخ اللي ناس تانية أخدتها هتفضل عندهم."
     },
     "notice_licence": {
-      "en": "The data is published under {licence}. Anyone may use it and must name the source.",
-      "text": "البيانات بتتنشر برخصة {licence}. أي حد من حقه يستخدمها ولازم يذكر المصدر."
+      "en": "The measurements are published under {licence}. Anyone may use them, also for business, and must name the source.",
+      "text": "القياسات بتتنشر برخصة {licence}. أي حد من حقه يستخدمها، وكمان في شغل تجاري، ولازم يذكر المصدر."
+    },
+    "notice_list": {
+      "en": "Your sensor may also be shown in the public list of sensors.",
+      "text": "الحساس بتاعك ممكن يظهر كمان في القايمة العامة للحساسات."
     },
     "notice_host": {
-      "en": "Source Cooperative hosts the files. Walkthru.Earth runs this place, gives the key to your Thing and does removals.",
-      "text": "الملفات مستضافة عند Source Cooperative. و Walkthru.Earth هي اللي بتدير المكان ده وبتدي جهازك المفتاح وبتعمل الإزالة."
+      "en": "Source Cooperative hosts the files. Walkthru.Earth runs this place and does removals.",
+      "text": "الملفات مستضافة عند Source Cooperative. و Walkthru.Earth هي اللي بتدير المكان ده وبتعمل الإزالة."
     },
     "notice_fixed": {
-      "en": "This is only for a Thing that stays in one place. Files from a time when it moves are not taken.",
-      "text": "ده للجهاز اللي ثابت في مكانه بس. الملفات اللي من وقت ما الجهاز بيتحرك مش بتتقبل."
-    },
-    "notice_removal": {
-      "en": "For a removal write to {email} and give the Thing id. Copies that others made before stay with them.",
-      "text": "لو عايز إزالة، ابعت لـ {email} واكتب كود الجهاز. النسخ اللي ناس تانية أخدتها قبل كده هتفضل عندهم."
+      "en": "This is only for a sensor that stays in one place. Measurements from a time when it moves are not taken.",
+      "text": "ده للحساس اللي ثابت في مكانه بس. القياسات اللي من وقت ما الحساس بيتحرك مش بتتقبل."
     },
     "notice_yes": {
-      "en": "Press the button only when the Thing is yours and you want all of this.",
-      "text": "دوس على الزرار بس لو الجهاز بتاعك وإنت عايز كل ده."
+      "en": "Press the button only when the sensor is yours and you want all of this.",
+      "text": "دوس على الزرار بس لو الحساس بتاعك وإنت عايز كل ده."
     },
     "send": {
-      "en": "Yes, publish my Thing",
-      "text": "أيوه، انشر جهازي"
+      "en": "Yes, publish my sensor",
+      "text": "أيوه، انشر الحساس بتاعي"
     },
     "say_wait": {
       "en": "One moment.",
       "text": "لحظة واحدة."
     },
     "say_done": {
-      "en": "Done here. Now go back to the app within one hour. It gives your Thing the key, or it tells you that it did not work.",
-      "text": "خلصنا هنا. ارجع للتطبيق دلوقتي في خلال ساعة. هو هيدي جهازك المفتاح، أو هيقول لك إن الموضوع منفعش."
+      "en": "Done here. Now go back to the app within one hour. It sets up your sensor, or it tells you that it did not work.",
+      "text": "خلصنا هنا. ارجع للتطبيق دلوقتي في خلال ساعة. هو هيجهز الحساس بتاعك، أو هيقول لك إن الموضوع منفعش."
     },
     "say_empty": {
-      "en": "This page needs the values of the app. Go back to the app and open this page from there.",
-      "text": "الصفحة دي محتاجة القيم اللي في التطبيق. ارجع للتطبيق وافتح الصفحة دي من هناك."
+      "en": "The app opens this page. Go back to the app and press the button there.",
+      "text": "التطبيق هو اللي بيفتح الصفحة دي. ارجع للتطبيق ودوس على الزرار اللي هناك."
     },
     "say_bad_link": {
-      "en": "These values cannot be used. Go back to the app and open this page again from there.",
-      "text": "القيم دي مش هينفع تتستخدم. ارجع للتطبيق وافتح الصفحة دي تاني من هناك."
+      "en": "This link does not work. Go back to the app and open this page again from there.",
+      "text": "اللينك ده مش شغال. ارجع للتطبيق وافتح الصفحة دي تاني من هناك."
     },
     "say_no_challenge": {
       "en": "The check against robots did not load. Allow {host}, go back to the app and open this page again.",
@@ -362,12 +366,12 @@
       "text": "لو فحص الروبوتات فيه مربع، علم عليه. لو مفيش، استنى لحظة. وبعدين دوس على الزرار تاني."
     },
     "error_closed": {
-      "en": "New Things cannot come in right now. Nothing was sent, and your Thing goes on as before.",
-      "text": "مفيش أجهزة جديدة بتدخل دلوقتي. مفيش حاجة اتبعتت، وجهازك شغال زي ما هو."
+      "en": "New sensors cannot come in right now. Nothing was published by this page, and your sensor goes on as before.",
+      "text": "مفيش حساسات جديدة بتدخل دلوقتي. الصفحة دي منشرتش حاجة، والحساس بتاعك شغال زي ما هو."
     },
     "error_full": {
-      "en": "So many Things came today that there is no more room. Nothing was sent. Please try again tomorrow.",
-      "text": "فيه أجهزة كتير دخلت النهارده ومبقاش فيه مكان. مفيش حاجة اتبعتت. جرب تاني بكرة من فضلك."
+      "en": "So many sensors came in that there is no more room today. Nothing was published by this page. Please try again tomorrow.",
+      "text": "فيه حساسات كتير دخلت ومبقاش فيه مكان النهارده. الصفحة دي منشرتش حاجة. جرب تاني بكرة من فضلك."
     },
     "error_challenge": {
       "en": "The check against robots did not pass. Please try it again.",

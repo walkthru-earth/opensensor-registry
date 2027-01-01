@@ -105,6 +105,22 @@ export const endedVersions = (root, path = 'gateway/hosted.json') => {
 export const futureVersions = (root, path = 'gateway/hosted.json', now = Date.now()) => (
   [...new Set(pastOf(root, path).flatMap(({ list }) => Object.keys(list).filter((id) => list[id] > nextVersion(0, now))))].sort());
 
+// The Things that had a place or an entry, for the database of one side, docs/hosting.md#what-stays-ended. `ended` are those that hosted.json has or
+// ever had, and those whose entry was taken out, each with its highest version. `taken` have an entry now. One of these can have its place from the
+// desk, so its line only has to be there. Development also knows those of production.
+export const usedThings = (side = 'production', root = ROOT) => {
+  const git = (...args) => execFileSync('git', ['-C', root, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 2 ** 28 }).split('\n');
+  const highest = new Map();
+  const add = (id, version) => highest.set(id, Math.max(version, highest.get(id) ?? 1));
+  for (const path of ['gateway/hosted.json', ...(side === 'development' ? ['gateway/hosted-dev.json'] : [])]) {
+    for (const { list } of pastOf(root, path)) for (const [id, version] of Object.entries(list)) if (UUID.test(id) && Number.isSafeInteger(version)) add(id, version);
+  }
+  const idsOf = (lines) => new Set(lines.map((line) => /^things\/(.+)\.yaml$/.exec(line)?.[1]).filter((id) => UUID.test(id ?? '')));
+  const now = idsOf(git('ls-tree', '--name-only', 'HEAD', 'things/'));
+  for (const id of idsOf(git('log', '--format=', '--name-only', '--no-renames', 'HEAD', '--', 'things'))) if (!now.has(id)) add(id, 1);
+  return { ended: [...highest].sort(), taken: [...now].filter((id) => !highest.has(id)).sort() };
+};
+
 // The Things whose yes counts from before the commit that brought it, or from before now when it is in no commit yet. Such a yes would let in
 // the trips that a card has already, and nobody can take them back. A line of main that a branch got by a merge has a later commit there, so
 // what counts for it is its own commit on main. Never move or rename the file without a change here, or each line counts as a new one.
@@ -131,7 +147,7 @@ export const lateYeses = (root, path = 'gateway/moving.json', now = Date.now()) 
 };
 
 // How much a Thing of the database may send, docs/hosting.md#the-four-states. Both sides have the same numbers, so a test there says something.
-const ALLOWANCE = ['NEW_FILES', 'NEW_MIB', 'DAY_MIB', 'NEW_PLACES'];
+const ALLOWANCE = ['NEW_FILES', 'NEW_MIB', 'DAY_MIB'];
 
 // The [vars] of the Worker, which are plain texts.
 export const readSettings = (file = SETTINGS_FILE) => {

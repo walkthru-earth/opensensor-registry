@@ -4,16 +4,18 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { after, test } from 'node:test';
 import { PASS, PASSES, UNUSED, handleDesk } from '../src/desk.ts';
+import { linesOf } from '../database.mjs';
 import { handleDeskOfDevelopment } from '../src/development.ts';
 import worker, { handle, type Env } from '../src/index.ts';
 import { checkOf, secretOf } from '../src/keys.ts';
 import type { Database } from '../src/list.ts';
+import { nextVersion } from '../../scripts/lib/hosting.mjs';
 import { PLACES } from '../../scripts/lib/places.mjs';
 import { answering, startDatabase } from './database.ts';
-import { CREATE, FOLDER, HOST, MASTER, NOW, OTHER, OVERWRITE, THING, boardPut, startSource as startOne, type Change } from './support.ts';
+import { CREATE, FOLDER, HOST, MASTER, NOW, OTHER, OVERWRITE, THING, VERSION, amzDate, boardPut, startSource as startOne, type Change } from './support.ts';
 
 const hash = (text: string) => createHash('sha256').update(text).digest('hex');
-const [MINE, THEIRS] = [hash('canary-receipt-1'), hash('canary-receipt-2')];
+const [MINE, THEIRS] = [hash('canary-yes-1'), hash('canary-yes-2')];
 const NOTHING = [200, {}];
 const all: { close: () => Promise<void> }[] = [];
 after(() => Promise.all(all.map(({ close }) => close())));
@@ -32,8 +34,8 @@ const start = async ({ isOpen = 1, ...more }: Partial<Env> & { isOpen?: number }
     assert.equal(answer.headers.get('cache-control'), 'no-store');
     return [answer.status, await answer.json()] as [number, any];
   };
-  const pass = (receipt = MINE, thing = OTHER) => ask('/pass', { thing, receipt, notice: 1 });
-  const key = (receipt = MINE, thing = OTHER, known = false) => ask('/key', { thing, receipt, known });
+  const pass = (yes = MINE) => ask('/pass', { yes, notice: 1 });
+  const key = (yes = MINE, thing = OTHER, known = false) => ask('/key', { thing, yes, known });
   const line = (thing = OTHER) => { const found = sqlite.prepare('SELECT * FROM things WHERE id = ?').get(thing); return found && { ...found }; };
   const put = async (name: string, secret: string, change: Change = {}) => (await handle(await boardPut(name.replaceAll(THING, OTHER), { key: OTHER, secret, ...change }), env, source.outside));
   return { source, env, sqlite, asked, ask, pass, key, line, put, later: (seconds: number) => { source.clock.now += seconds * 1000; } };
@@ -61,14 +63,14 @@ test('the key comes once, and the board can use it', async () => {
   const { source, pass, key, line, ask, put, sqlite } = await start();
   assert.deepEqual(await key(), NOTHING);
   await pass();
-  assert.deepEqual(await ask('/look', { thing: OTHER, receipt: MINE }), [200, { pass: true }]);
-  assert.deepEqual(await ask('/look', { thing: OTHER, receipt: THEIRS }), [200, { pass: false }]);
+  assert.deepEqual(await ask('/look', { yes: MINE }), [200, { pass: true }]);
+  assert.deepEqual(await ask('/look', { yes: THEIRS }), [200, { pass: false }]);
   assert.deepEqual(await key(THEIRS), NOTHING);
   const [status, { secret, ...more }] = await key();
   const version = Number(new Date(NOW).toISOString().replace(/\D/g, '').slice(0, 14));
   assert.deepEqual([status, secret, more], [200, await secretOf(MASTER, OTHER, version), {}]);
-  assert.deepEqual(line(), { id: OTHER, version, stopped: null, valid: 0, files: 0, bytes: 0, day: 0, day_bytes: 0, receipt: MINE, notice: 1, made: Math.floor(NOW / 1000) });
-  for (const receipt of [MINE, MINE, THEIRS]) assert.deepEqual(await key(receipt), NOTHING);
+  assert.deepEqual(line(), { id: OTHER, version, stopped: null, valid: 0, files: 0, bytes: 0, day: 0, day_bytes: 0, yes: MINE, notice: 1, made: Math.floor(NOW / 1000) });
+  for (const yes of [MINE, MINE, THEIRS]) assert.deepEqual(await key(yes), NOTHING);
   // The key is in no line of the database.
   for (const table of ['things', 'passes', 'gateway']) assert.ok(!JSON.stringify(sqlite.prepare(`SELECT * FROM ${table}`).all()).includes(secret));
   assert.equal((await put(OVERWRITE, secret)).status, 200);
@@ -88,6 +90,65 @@ test('a key that ended in hosted.json stays so when the Thing comes back by the 
   assert.deepEqual([(await put(OVERWRITE, old)).status, (await put(OVERWRITE, secret)).status], [403, 200]);
 });
 
+test('a Thing that had a key or an entry stays ended after each deploy, and the files of a board go on', async () => {
+  const { source, env, pass, key, put, line, later, sqlite, asked } = await start();
+  const deploy = (used: Parameters<typeof linesOf>[0]) => { for (const command of linesOf(used)) sqlite.exec(command); };
+  const change = () => ({ date: amzDate(source.clock.now) });
+  const NEW = '11111111-2222-4333-8444-555555555555';
+  await pass();
+  const [, { secret: first }] = await key();
+  assert.equal((await put(OVERWRITE, first)).status, 200);
+  // A maintainer gives it a new key on purpose, with host-thing.mjs, and a deploy.
+  const version = nextVersion(0, NOW + 1000);
+  const second = await secretOf(MASTER, OTHER, version);
+  deploy({ ended: [[OTHER, version]], taken: [NEW] });
+  source.outside.hosted = { ...source.outside.hosted, [OTHER]: version };
+  assert.deepEqual([(await put(OVERWRITE, first)).status, (await put(OVERWRITE, second)).status], [403, 200]);
+  // The line is taken out to end that key, and a deploy.
+  delete source.outside.hosted[OTHER];
+  deploy({ ended: [[OTHER, version]], taken: [NEW] });
+  assert.deepEqual([(await put(OVERWRITE, first)).status, (await put(OVERWRITE, second)).status], [403, 403]);
+  assert.equal(line()?.stopped, 'ended');
+  // Nobody gets it at the desk again, also much later. The same for one that has an entry, or had one.
+  for (const seconds of [1, UNUSED + 1]) for (const [thing, yes] of [[OTHER, MINE], [OTHER, THEIRS], [NEW, MINE]]) {
+    later(seconds);
+    await pass(yes);
+    assert.deepEqual(await key(yes, thing), NOTHING);
+  }
+  // A new key on purpose still works, with the line alone.
+  source.state.minutes += (source.clock.now - NOW) / 60_000;
+  const third = nextVersion(version, source.clock.now);
+  source.outside.hosted[OTHER] = third;
+  deploy({ ended: [[OTHER, third]], taken: [NEW] });
+  assert.equal((await put(OVERWRITE, await secretOf(MASTER, OTHER, third), change())).status, 200);
+  // The board of a Thing that was in hosted.json all the time has the same line, and its files never ask for it.
+  deploy({ ended: [[OTHER, third], [THING, VERSION]], taken: [NEW] });
+  assert.equal(line(THING)?.stopped, 'ended');
+  asked.length = 0;
+  assert.equal((await handle(await boardPut(OVERWRITE, change()), env, source.outside)).status, 200);
+  assert.deepEqual(asked, []);
+});
+
+test('a Thing of the desk that gets an entry goes on, and ends when that one is taken out', async () => {
+  const { pass, key, put, line, sqlite } = await start();
+  const deploy = (used: Parameters<typeof linesOf>[0]) => { for (const command of linesOf(used)) sqlite.exec(command); };
+  await pass();
+  const [, { secret }] = await key();
+  const before = line();
+  deploy({ ended: [], taken: [OTHER] });
+  assert.deepEqual([line(), (await put(OVERWRITE, secret)).status], [before, 200]);
+  deploy({ ended: [[OTHER, 1]], taken: [] });
+  assert.equal((await put(OVERWRITE, secret)).status, 403);
+  // Many Things go in some commands, and a second deploy changes nothing.
+  const many = Array.from({ length: 1001 }, (_, n): [string, number] => [`00000000-0000-4000-8000-${String(n).padStart(12, '0')}`, n + 1]);
+  assert.equal(linesOf({ ended: many, taken: [] }).length, 3);
+  const all = () => JSON.stringify(sqlite.prepare('SELECT * FROM things ORDER BY id').all());
+  deploy({ ended: many, taken: [OTHER] });
+  const once = all();
+  deploy({ ended: many, taken: [OTHER] });
+  assert.deepEqual([all() === once, JSON.parse(once).length], [true, 1002]);
+});
+
 test('two requests at the same moment give one key', async () => {
   const same = await start();
   await same.pass();
@@ -99,8 +160,9 @@ test('two requests at the same moment give one key', async () => {
   await two.pass(THEIRS);
   const each = await Promise.all([two.key(), two.key(THEIRS), two.key(), two.key(THEIRS)]);
   assert.equal(each.filter(([, { secret }]) => secret).length, 1);
-  // The pass of the other phone is gone too.
-  assert.deepEqual(await two.ask('/look', { thing: OTHER, receipt: THEIRS }), [200, { pass: false }]);
+  // The pass of the one that got none is no use either.
+  two.later(1);
+  assert.deepEqual([await two.key(), await two.key(THEIRS)], [NOTHING, NOTHING]);
 });
 
 test('a lost answer costs the same phone one more visit, and the key before it ends', async () => {
@@ -138,7 +200,7 @@ test('a place that no board used can be given to another phone after a day', asy
   later(2);
   await pass(THEIRS);
   assert.equal(typeof (await key(THEIRS))[1].secret, 'string');
-  assert.equal(line()?.receipt, THEIRS);
+  assert.equal(line()?.yes, THEIRS);
   for (const state of ["stopped = 'hold'", "stopped = 'ended'"]) {
     sqlite.exec(`UPDATE things SET ${state}`);
     later(UNUSED + 1);
@@ -146,57 +208,69 @@ test('a place that no board used can be given to another phone after a day', asy
   }
 });
 
-test('a Thing that has a place gets no key, and the page does not tell it', async () => {
+test('a Thing that has a place gets no key, with the same answer and the same questions', async () => {
   const { pass, key, line, sqlite, asked, later } = await start();
   const NEW = '11111111-2222-4333-8444-555555555555';
-  // One that the owner put into the table has no receipt.
+  // One that the owner put into the table has no yes.
   sqlite.prepare('INSERT INTO things (id, version) VALUES (?, 1)').run(OTHER);
   later(UNUSED + 1);
   const answers = [];
   const questions = [];
-  for (const thing of [THING, OTHER, NEW]) {
+  await pass();
+  // In hosted.json, in the table, and public in another way.
+  for (const [thing, known] of [[THING, false], [OTHER, false], [NEW, true]] as const) {
     asked.length = 0;
-    answers.push(JSON.stringify(await pass(MINE, thing)));
+    answers.push(JSON.stringify(await key(MINE, thing, known)));
     questions.push(asked.join());
   }
-  assert.deepEqual([new Set(answers).size, new Set(questions).size], [1, 1]);
-  // In hosted.json, in the table, and public in another way.
-  assert.deepEqual([await key(MINE, THING), await key(MINE, OTHER), await key(MINE, NEW, true)], [NOTHING, NOTHING, NOTHING]);
+  assert.deepEqual([new Set(answers).size, new Set(questions).size, answers[0]], [1, 1, JSON.stringify(NOTHING)]);
   assert.deepEqual([line(THING), line(OTHER)?.version, line(NEW)], [undefined, 1, undefined]);
 });
 
 test('a pass ends after an hour, and a day has room for so many', async () => {
-  const { pass, key, later, ask, sqlite, source } = await start({ NEW_PLACES: '2' });
+  const { pass, key, later, ask, asked, sqlite, source } = await start();
+  sqlite.exec('UPDATE gateway SET places = 2');
   await pass();
   later(PASS);
   assert.deepEqual(await key(), NOTHING);
   const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
-  await Promise.all([1, 2, 3, 4].map((n) => pass(MINE, id(n))));
+  const yes = (n: number) => hash(`yes ${n}`);
+  await Promise.all([1, 2, 3, 4].map((n) => pass(yes(n))));
   // The old one was taken away.
   assert.equal(sqlite.prepare('SELECT count(*) AS n FROM passes').get()?.n, 4);
-  const keys = await Promise.all([1, 2, 3, 4].map((n) => key(MINE, id(n))));
+  const keys = await Promise.all([1, 2, 3, 4].map((n) => key(yes(n), id(n))));
   assert.equal(keys.filter(([, { secret }]) => secret).length, 2);
   assert.deepEqual(await ask('/state'), [200, { state: 'full' }]);
-  assert.deepEqual(await pass(MINE, id(5)), [200, { state: 'full' }]);
+  assert.deepEqual(await pass(yes(5)), [200, { state: 'full' }]);
+  // The owner raises the number, and it counts at once.
+  sqlite.exec('UPDATE gateway SET places = 3');
+  const more = await Promise.all([1, 2, 3, 4].map((n) => key(yes(n), id(n))));
+  assert.equal(more.filter(([, { secret }]) => secret).length, 1);
+  for (const wrong of [-1, 1001, 1.5, 'NULL']) assert.throws(() => sqlite.exec(`UPDATE gateway SET places = ${wrong}`));
   source.clock.now = Date.UTC(2026, 9, 28);
   assert.deepEqual(await ask('/state'), [200, { state: 'open' }]);
-  const add = sqlite.prepare('INSERT INTO passes VALUES (?, ?, 1, ?)');
-  for (let n = 0; n < PASSES; n += 1) add.run(id(n), THEIRS, source.clock.now / 1000);
-  assert.deepEqual(await ask('/state'), [200, { state: 'full' }]);
+  const add = sqlite.prepare('INSERT OR REPLACE INTO passes VALUES (?, 1, ?)');
+  sqlite.exec('DELETE FROM passes');
+  for (let n = 1; n < PASSES; n += 1) add.run(yes(n), source.clock.now / 1000);
+  assert.deepEqual([await pass(), await pass(THEIRS)], [[200, { state: 'open' }], [200, { state: 'full' }]]);
+  // They are counted for a yes alone, since that reads a row for each one.
+  asked.length = 0;
+  assert.deepEqual(await ask('/state'), [200, { state: 'open' }]);
+  assert.doesNotMatch(asked.join(), /passes/);
 });
 
 test('each fault of ours is a 503 with nothing in it, and the log has fixed words', async () => {
-  const good = { thing: OTHER, receipt: MINE, known: false, notice: 1 };
+  const good = { thing: OTHER, yes: MINE, known: false, notice: 1 };
   const broken: [string, Partial<Env>, object?][] = [
     ['a wrong master secret', { MASTER_SECRET: 'canary-wrong' }], ['no check', { SETTINGS_CHECK: '' }], ['no database', { THINGS: undefined }],
     ['a database that fails', { THINGS: answering(async () => { throw new Error('canary-database'); }) }], ['an empty database', { THINGS: answering(async () => null) }],
-    ['the database of the other side', { THINGS: startDatabase('upload-dev.example.org').database }], ['no limit', { NEW_PLACES: undefined }], ['a wrong limit', { NEW_PLACES: 'x' }],
+    ['the database of the other side', { THINGS: startDatabase('upload-dev.example.org').database }],
     ['the desk of the other side', {}, { gateway: 'upload-dev.example.org' }], ['a desk with no name', {}, { gateway: undefined }],
-    ['no UUID', {}, { thing: 'x' }], ['a receipt that is none', {}, { receipt: 'canary-receipt-1' }],
+    ['no UUID', {}, { thing: 'x' }], ['a yes that is none', {}, { yes: 'canary-yes-1' }],
   ];
   for (const [what, env, body] of broken) {
     const { ask } = await start(env);
-    for (const path of ['/pass', '/look', '/key']) {
+    for (const path of what === 'no UUID' ? ['/key'] : ['/pass', '/look', '/key']) {
       log.length = 0;
       assert.deepEqual(await ask(path, { ...good, ...body }), [503, {}], `${what} ${path}`);
       assert.deepEqual(log, ['the desk got no answer'], what);
@@ -213,7 +287,7 @@ test('no log and no answer but the one has the key', async () => {
   const { pass, key, ask } = await start();
   const answers = [await pass()];
   const [, { secret }] = await key();
-  answers.push(await key(), await pass(), await ask('/state'), await ask('/look', { thing: OTHER, receipt: MINE }), await key('x'));
+  answers.push(await key(), await pass(), await ask('/state'), await ask('/look', { yes: MINE }), await key('x'));
   assert.ok(secret.length > 40 && !JSON.stringify(answers).includes(secret));
   assert.ok(!log.join().includes(secret));
   assert.doesNotMatch(readFileSync(new URL('../src/desk.ts', import.meta.url), 'utf8'), /console\.(?!error\('the desk got no answer'\))|writeDataPoint|waitUntil|caches/);
@@ -222,7 +296,7 @@ test('no log and no answer but the one has the key', async () => {
 test('the address for boards never leads to the desk', async () => {
   const { env, source } = await start();
   for (const path of ['/state', '/pass', '/look', '/key', '/Desk', '/desk']) for (const method of ['GET', 'POST']) {
-    const answer = await handle(new Request(`https://${HOST}${path}`, { method, body: method === 'POST' ? JSON.stringify({ gateway: HOST, thing: OTHER, receipt: MINE, known: false }) : undefined }), env, source.outside);
+    const answer = await handle(new Request(`https://${HOST}${path}`, { method, body: method === 'POST' ? JSON.stringify({ gateway: HOST, thing: OTHER, yes: MINE, known: false }) : undefined }), env, source.outside);
     assert.ok(answer.status >= 400 && !(await answer.text()).includes('secret'), path);
   }
   assert.deepEqual(Object.keys(worker), ['fetch']);
@@ -254,8 +328,8 @@ test('the desk of development gives no key to a Thing of production, and none of
   const ask = async (given: Env, thing: string) => {
     const { sqlite, database } = startDatabase(HOST);
     sqlite.exec('UPDATE gateway SET is_open = 1');
-    sqlite.prepare('INSERT INTO passes VALUES (?, ?, 1, ?)').run(thing, MINE, Math.floor(NOW / 1000));
-    const answer = await handleDeskOfDevelopment(new Request('https://desk.internal/key', { method: 'POST', body: JSON.stringify({ gateway: HOST, thing, receipt: MINE, known: false }) }),
+    sqlite.prepare('INSERT INTO passes VALUES (?, 1, ?)').run(MINE, Math.floor(NOW / 1000));
+    const answer = await handleDeskOfDevelopment(new Request('https://desk.internal/key', { method: 'POST', body: JSON.stringify({ gateway: HOST, thing, yes: MINE, known: false }) }),
       { ...given, THINGS: database as Database }, { ...source.outside, hosted: {} }, { [THING]: 1 });
     return [answer.status, Object.keys(await answer.json() as object)];
   };

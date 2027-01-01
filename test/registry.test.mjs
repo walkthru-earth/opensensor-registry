@@ -1158,7 +1158,7 @@ test('no backup and no key is in the repository, and git ignores one that is put
   for (const path of tables) {
     const text = readFileSync(join(ROOT, path), 'utf8').replace(/^--.*$/gm, '')
       // What a trigger takes away of its own Thing is no data.
-      .replace(/^BEGIN\n  DELETE FROM \w+ WHERE id = NEW\.id;\nEND;$/gm, '');
+      .replace(/^BEGIN\n  DELETE FROM \w+ WHERE yes = NEW\.yes;\nEND;$/gm, '');
     assert.ok(text.length < 5000 && !/\bINTO\b|^\s*(?:UPDATE|DELETE|DROP|REPLACE)\b/im.test(text), path);
     assert.doesNotMatch(text, /[0-9a-f]{8}-[0-9a-f]{4}-/);
   }

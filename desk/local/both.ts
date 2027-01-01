@@ -8,12 +8,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { prepareDatabase, switchDesk } from '../../gateway/database.mjs';
+import { prepareDatabase, setDesk, taskOf } from '../../gateway/database.mjs';
 import { checkOf } from '../../gateway/src/keys.ts';
 import { deskConfig } from '../../scripts/lib/desk.mjs';
-import { devConfig, readDatabase, readSettings } from '../../scripts/lib/hosting.mjs';
+import { devConfig, readDatabase, readSettings, usedThings } from '../../scripts/lib/hosting.mjs';
 import { prepareDesk } from '../desk.mjs';
-import { RECEIPT, THING, hashOf } from '../test/support.ts';
+import { proofOf } from '../src/index.ts';
+import { RECEIPT, THING } from '../test/support.ts';
 
 // The one that wrangler brings.
 const require = createRequire(createRequire(import.meta.url).resolve('wrangler/package.json'));
@@ -36,7 +37,7 @@ export const check = async (side: 'production' | 'development') => {
     writeFileSync(config, JSON.stringify({ ...dev, main: join(gateway, 'src/dev.ts'), d1_databases: [{ ...dev.d1_databases[0], migrations_dir: join(gateway, 'migrations') }] }));
   }
   const data = { name, host, config, where: ['--local', '--persist-to', join(folder, 'data')], env };
-  prepareDatabase(data);
+  prepareDatabase({ ...data, used: usedThings(side) });
 
   const { config: deskFile, settings } = prepareDesk(side, join(folder, 'desk'), { ...deskConfig(side), main: fileURLToPath(new URL('../src/index.ts', import.meta.url)) });
   const bundle = (from: string, to: string) => {
@@ -48,7 +49,8 @@ export const check = async (side: 'production' | 'development') => {
   const outboundService = async (request: Request) => {
     asked.push(request.url);
     if (request.url.startsWith('https://challenges.cloudflare.com/')) return Answer.json({ success: true, hostname: settings.vars.HOSTNAME, action: 'desk' });
-    if (request.url === settings.vars.REGISTRY) return new Answer('{"things":[]}');
+    if (settings.vars.LISTS.includes(request.url)) return new Answer('{"things":[]}');
+    if (request.url.startsWith(settings.vars.ENTRIES)) return new Answer('', { status: 404 });
     return new Answer('<ListBucketResult></ListBucketResult>');
   };
   const shared = { modules: true, compatibilityDate: settings.compatibility_date, outboundService };
@@ -64,10 +66,11 @@ export const check = async (side: 'production' | 'development') => {
     const answer = await both.dispatchFetch(`https://${settings.vars.HOSTNAME}${path}`, body && { method: 'POST', headers: { origin: `https://${settings.vars.HOSTNAME}` }, body: JSON.stringify(body) });
     return [answer.status, await answer.json(), answer.headers.get('cache-control')];
   };
-  const yes = () => send('/v1/pass', { thing: THING, receipt: hashOf(RECEIPT), notice: 1, token: 'x' });
+  const proof = await proofOf(THING, RECEIPT);
+  const yes = () => send('/v1/pass', { proof, end: THING.slice(-4), notice: 1, token: 'x' });
   assert.deepEqual([await send('/v1/state'), await yes()], [[200, { state: 'closed' }, 'no-store'], [503, { error: 'closed' }, 'no-store']]);
-  assert.throws(() => switchDesk(true, { ...data, host: 'upload.example.org' }), /belongs to .* Nothing was changed/);
-  switchDesk(true, data);
+  assert.throws(() => setDesk(taskOf('open')!, { ...data, host: 'upload.example.org' }), /belongs to .* Nothing was changed/);
+  setDesk(taskOf('open')!, data);
   assert.deepEqual([await send('/v1/state'), await yes()], [[200, { state: 'open' }, 'no-store'], [200, {}, 'no-store']]);
   const answers = await Promise.all(Array.from({ length: 6 }, () => send('/v1/key', { thing: THING, receipt: RECEIPT })));
   const good = answers.filter(([status]) => status === 200);
@@ -77,6 +80,6 @@ export const check = async (side: 'production' | 'development') => {
   // The host name of the gateway has no way to the inner side.
   const gate = await both.getWorker(name);
   for (const path of ['/state', '/key']) assert.ok((await gate.fetch(`https://${host}${path}`, { method: 'POST', body: JSON.stringify({ gateway: host }) })).status >= 400);
-  switchDesk(false, data);
+  setDesk(taskOf('close')!, data);
   assert.deepEqual(await send('/v1/state'), [200, { state: 'closed' }, 'no-store']);
 };

@@ -7,6 +7,8 @@ import { ROOT } from './spec.mjs';
 
 export const SIDES = ['production', 'development'];
 const REGISTRY = 'https://registry.opensensor.space/index.json';
+// What is merged counts at once, and not only after the next daily run or the next deploy.
+const MAIN = 'https://raw.githubusercontent.com/walkthru-earth/opensensor-registry/main/';
 const SETTINGS_FILE = join(ROOT, 'gateway/wrangler.toml');
 // Any number that no other Worker of the account uses, docs/hosting.md and docs/environments.md.
 const LIMITS = { production: '1004', development: '1005' };
@@ -32,7 +34,7 @@ export const deskConfig = (side, places = PLACES, file = SETTINGS_FILE) => {
     preview_urls: false,
     routes: [{ pattern: host, custom_domain: true }],
     // A Thing of production gets no place in development, so that desk looks at both. Production does not look at tests.
-    vars: { HOSTNAME: host, GATEWAY: gateway.host, REGISTRY, STORES: [...storesOf(side, places), ...(isDev ? storesOf('production', places) : [])] },
+    vars: { HOSTNAME: host, GATEWAY: gateway.host, LISTS: [REGISTRY, `${MAIN}gateway/hosted.json`, ...(isDev ? [`${MAIN}gateway/hosted-dev.json`] : [])], ENTRIES: `${MAIN}things/`, STORES: [...storesOf(side, places), ...(isDev ? storesOf('production', places) : [])] },
     assets: { directory: 'site' },
     // The export Desk of the gateway has no public address. Only a Worker of the same account can name it.
     services: [{ binding: 'DESK', service: gateway.worker, entrypoint: 'Desk' }],

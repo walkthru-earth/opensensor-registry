@@ -11,8 +11,10 @@
     "deploy:dev": "node ready.mjs --dev && node dev.mjs deploy",
     "desk:open": "node database.mjs open",
     "desk:close": "node database.mjs close",
+    "desk:places": "node database.mjs places",
     "desk:open:dev": "node dev.mjs open",
     "desk:close:dev": "node dev.mjs close",
+    "desk:places:dev": "node dev.mjs places",
     "delete:dev": "node dev.mjs delete",
     "secret:dev": "node dev.mjs secret"
   },

@@ -33,8 +33,6 @@ SETTINGS_CHECK = "def5a4f9f952ff59"
 NEW_FILES = "2000"
 NEW_MIB = "64"
 DAY_MIB = "512"
-# How many Things the desk gives a place in one day, in UTC, docs/desk.md.
-NEW_PLACES = "25"
 
 # 20 files in 60 seconds for each Thing, counted in each Cloudflare location on its own. A board sends about 5 in 15 minutes,
 # and one after the other when many wait. All Things share the requests of a day. The namespace is any number no other Worker of the account uses.

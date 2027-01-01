@@ -47,7 +47,7 @@ ${block('p', 'desk.intro')}
 ${block('p', 'desk.thing_end')}
 <section class="note" aria-labelledby="notice-title">
 ${block('h2', 'desk.notice_title', ' id="notice-title"')}
-${['data', 'people', 'list', 'licence', 'host', 'fixed', 'removal', 'yes'].map((name) => block('p', `desk.notice_${name}`)).join('\n')}
+${['data', 'card', 'home', 'end', 'licence', 'list', 'host', 'fixed', 'yes'].map((name) => block('p', `desk.notice_${name}`)).join('\n')}
 </section>
 <div id="challenge" data-sitekey="${escapeHtml(sitekey)}"></div>
 <p>${block('button', 'desk.send', ' type="submit" id="send"')}</p>

@@ -5,7 +5,7 @@ import { UUID, versionOf } from './keys.ts';
 // The part of D1 that is used.
 export type Database = { prepare(query: string): { bind(...values: unknown[]): { first(): Promise<Record<string, unknown> | null> } } };
 // How much a Thing may send, as texts of wrangler.toml.
-export type Allowance = { NEW_FILES?: string; NEW_MIB?: string; DAY_MIB?: string; NEW_PLACES?: string };
+export type Allowance = { NEW_FILES?: string; NEW_MIB?: string; DAY_MIB?: string };
 export type State = 'new' | 'full' | 'hold' | 'ended';
 export type Place = { version: number; state: State; day: number; dayBytes: number };
 
@@ -46,7 +46,7 @@ export const placeOf = async (database: Database | undefined, host: string, thin
   return { version, state: stopped as 'hold' | 'ended' | null ?? (valid ? 'full' : 'new'), day: day as number, dayBytes: dayBytes as number };
 };
 
-export const numberOf = (text: string | undefined) => {
+const numberOf = (text: string | undefined) => {
   if (!/^[1-9]\d{0,8}$/.test(text ?? '')) throw new Error('an allowance is missing or wrong');
   return Number(text);
 };

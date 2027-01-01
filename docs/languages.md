@@ -114,7 +114,7 @@ The person can change it in the menu at the top. Nothing is stored, so the next 
 again. A change keeps the values and asks Turnstile for a new answer. When a file does not load, the language on screen stays. A language with no
 text in the group `guest` is not in the menu.
 
-The page of the desk chooses in the same order. It is one page for each language, as the network page is, and a change opens the other one with the same values.
+The page of the desk chooses in the same order. It is one page for each language, as the network page is, and a change opens the other one with the same values. Its texts say sensor for the whole device and not Thing, since a person reads them who knows only the app.
 
 ## For developers
 

@@ -3,6 +3,7 @@
 //   node dev.mjs deploy                npm run deploy:dev, after ready.mjs --dev. It makes the database ready first, database.mjs
 //   node dev.mjs open                  npm run desk:open:dev, the switch of the desk of development, docs/desk.md
 //   node dev.mjs close                 npm run desk:close:dev
+//   node dev.mjs places <n>            npm run desk:places:dev -- <n>
 //   node dev.mjs delete                npm run delete:dev, which asks first
 //   node dev.mjs secret <NAME> < file  npm run secret:dev -- <NAME> < file
 // Its settings come from places.json each time, and each command names their file, so none of them can reach the Worker of production.
@@ -11,8 +12,8 @@ import { spawnSync } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { devConfig } from '../scripts/lib/hosting.mjs';
-import { prepareDatabase, switchDesk } from './database.mjs';
+import { devConfig, usedThings } from '../scripts/lib/hosting.mjs';
+import { prepareDatabase, setDesk, taskOf } from './database.mjs';
 import { complain } from '../scripts/lib/text.mjs';
 
 const here = fileURLToPath(new URL('.', import.meta.url));
@@ -20,14 +21,16 @@ const [task, name, ...rest] = process.argv.slice(2);
 const tasks = {
   check: name === undefined && ['deploy', '--dry-run'],
   deploy: name === undefined && ['deploy'],
-  open: name === undefined && [],
-  close: name === undefined && [],
+  open: [],
+  close: [],
+  places: [],
   delete: name === undefined && ['delete'],
   secret: ['MASTER_SECRET', 'SOURCE_KEY'].includes(name) && ['secret', 'put', name],
 };
 const args = Object.hasOwn(tasks, task ?? '') && tasks[task];
-if (!args || rest.length > 0) {
-  complain('usage: node dev.mjs check, node dev.mjs deploy, node dev.mjs open, node dev.mjs close, node dev.mjs delete, or node dev.mjs secret <MASTER_SECRET or SOURCE_KEY> < file');
+const change = taskOf(task, name);
+if (!args || rest.length > 0 || (args.length === 0 && !change)) {
+  complain('usage: node dev.mjs check, node dev.mjs deploy, node dev.mjs open, node dev.mjs close, node dev.mjs places <0 to 1000>, node dev.mjs delete, or node dev.mjs secret <MASTER_SECRET or SOURCE_KEY> < file');
   process.exit(2);
 }
 const config = join(here, '.dev/wrangler.json');
@@ -43,16 +46,16 @@ writeFileSync(config, `${JSON.stringify(settings, null, 2)}\n`);
 // A variable that names an environment of wrangler has no meaning here, and one that names another Worker would win over the settings.
 // wrangler also reads it from a file .env when it is not set or empty, so it gets the right name.
 const env = { ...process.env, CLOUDFLARE_ENV: '', WRANGLER_CI_OVERRIDE_NAME: settings.name };
-if (['deploy', 'open', 'close'].includes(task)) {
+if (task === 'deploy' || change) {
   const side = { name: settings.d1_databases[0].database_name, host: settings.vars.HOSTNAME, config, env };
   try {
-    if (task === 'deploy') prepareDatabase(side);
-    else switchDesk(task === 'open', side);
+    if (change) setDesk(change, side);
+    else prepareDatabase({ ...side, used: usedThings('development') });
   } catch (e) {
     complain(e.message);
     process.exit(1);
   }
-  if (task !== 'deploy') process.exit(0);
+  if (change) process.exit(0);
 }
 const { status, error } = spawnSync(join(here, 'node_modules/.bin/wrangler'), [...args, '--config', config], { stdio: 'inherit', env });
 if (error) complain(`wrangler did not start, ${error.message}. Run npm ci --ignore-scripts in gateway/`);

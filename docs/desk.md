@@ -11,9 +11,9 @@ sequenceDiagram
   participant D as desk/
   participant G as gateway/, inner side
   A->>A: make a receipt, 32 random bytes, and keep it
-  A->>P: open the page with the UUID and the SHA-256 of the receipt
+  A->>P: open the page with one SHA-256 of the UUID and the receipt
   P->>D: the yes, with the answer of Turnstile
-  D->>G: keep a pass for one hour
+  D->>G: keep the yes for one hour
   A->>D: UUID and receipt
   D->>G: one key, when all is right
   G-->>A: the key, through the desk
@@ -46,47 +46,106 @@ Both gateways have a master secret of their own, and each desk is bound to the g
 ## The link and the two requests
 
 ```
-https://place.opensensor.space/#thing=<uuid>&receipt=<SHA-256 of the receipt as 64 hex digits>&lang=<en or ar-EG>
+https://place.opensensor.space/#proof=<64 hex digits>&end=<4 characters>&lang=<en or ar-EG>
 ```
 
-The receipt is 32 random bytes as base64url, which are 43 characters. The hash is of these characters. What stands behind `#` goes to no server. The page takes it out of the address before Turnstile starts.
-Without `lang` the languages of the browser count, and the whole tag counts before the language alone.
+- `proof` is the SHA-256 of the UUID, a dot and [the receipt](#what-the-app-does), as text. **The link has no UUID**, so what a browser keeps of it names no Thing.
+- `end` has the last four characters of the UUID. The page shows them, so a person can compare them with the app.
+- `lang` opens the page in that language. Without it the languages of the browser count, and the whole tag counts before the language alone.
 
-After the page the app asks for the key. It is a request of the app itself and not of a web page, so there are no CORS headers.
+What stands behind `#` goes to no server. The page takes it out of the address before Turnstile starts.
 
-```
-POST /v1/key
-{ "thing": "<uuid>", "receipt": "<the receipt>" }
-```
+The page uses `GET /v1/state` and `POST /v1/pass`, and the app `POST /v1/key`. Each answer has `cache-control: no-store`. For a yes the desk keeps one value, **the SHA-256 of `proof`, a dot and `end`**. The app sends the UUID and the receipt, and the desk makes the same value from them. So a yes fits only the Thing whose four characters were on the page, and only who has the receipt can use it.
 
-| Answer | What it means | What the app does |
+## What the app does
+
+Not built yet. This is the contract for `opensensor-space-mobile`.
+
+1. **Make a receipt.** 32 bytes from the secure random source of the phone, as base64url with no `=`, which are 43 characters. Make a new one for each new try. Keep it with the UUID in the encrypted store of the phone, marked as never in a backup and never on another phone.
+2. **Open the link in the browser of the phone**, and never in a web view, since the app must not see that page. Write the UUID in small letters. Open `/ar-EG/` for Arabic and `/` for English, both with `lang`, so the page does not load twice. Show the same four characters in the app.
+
+   | | For a test |
+   | --- | --- |
+   | UUID | `123e4567-e89b-12d3-a456-426614174000` |
+   | Receipt | `AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8` |
+   | Link | `https://place.opensensor.space/ar-EG/#proof=bb8df6b0d537e83c96c590e49413eb1399215ddb9cf6f2ac17e43e4bf9217ab3&end=4000&lang=ar-EG` |
+
+3. **Ask for the key when the person comes back.** The page does not open the app, so the app asks when it is in front again, and also by a button. It is a request of the app itself and not of a web page, so there are no CORS headers. Wait up to 60 seconds for the answer, and never send two at the same time.
+
+   ```
+   POST https://place.opensensor.space/v1/key
+   content-type: application/json
+
+   { "thing": "<uuid>", "receipt": "<the receipt>" }
+   ```
+
+   | Answer | What it means | What the app does |
+   | --- | --- | --- |
+   | 200 `{ "secret": "..." }` | The key, this once | Go on with step 4 |
+   | 403 `refused` | There is no key for this request. It never says why. The person may not have said yes yet | Offer to open the page again with the same receipt. That is safe |
+   | 400 `input` | The request is not right | A fault of the app |
+   | 429 `slow` | More than 20 requests in 10 seconds from one address | Wait a minute |
+   | 503 `again`, or no answer | The gateway, the database or a public list did not answer in time | Try again within the hour, with longer and longer waits. **When that ends with 403, the key was made and its answer got lost.** Open the page again with the same receipt |
+
+4. **Give the key to the board.** Turn its upload off, write [the settings of the place](hosting.md#for-an-owner) with the UUID as `up.s3.key_id` and the key as `up.s3.secret`, and turn the upload on. Hold the key in memory until the board has it, and then forget it. When the board did not take it, open the page again with the same receipt.
+5. **Keep the receipt until the board has sent its first file.** Until then the same receipt gets a new key, and the old key ends. Later it gets none, so delete it.
+
+**One address for each build.** A release knows production only and a build for tests development only. The address is in the code and comes from no server.
+
+| | Where it may be | Never |
 | --- | --- | --- |
-| 200 `{ "secret": "..." }` | The key, this once | Give it to the board and forget it |
-| 403 `refused` | There is no key for this request. It never says why | Say that it did not work. Opening the page again is safe |
-| 400 `input` | The request is not right | A fault of the app |
-| 429 `slow` | More than 20 requests in 10 seconds from one address | Wait |
-| 503 `again` | The gateway, the database or a public list gave no answer | Try again within the hour. The pass stays |
+| The key | In memory, and on the board | On the phone after step 4, on the screen, in the clipboard |
+| The receipt | In the encrypted store of the phone, and in the request of step 3 | In the link, on the screen, in the clipboard, in a backup |
+| The UUID together with the yes | In the encrypted store, and in the request of step 3 | In the link |
 
-The page uses `GET /v1/state` and `POST /v1/pass`. Each answer has `cache-control: no-store`.
+**None of the three, and no link and no text of an answer, goes into a log, a crash report, a count of use or a notification.** An error may have the number of the answer and its one word.
 
 ## What holds
 
-- **One key for one yes.** The conditions and the change are one question to the database, and the same change takes each pass of the Thing away. So of many requests at the same moment one gets the key.
+- **One key for one yes.** The conditions and the change are one question to the database, and the same change takes the yes away. So of many requests at the same moment one gets the key.
 - **A Thing that has a place gets no second key here.** That counts for a line in `hosted.json`, a line in the database that a board used, an entry in the registry and a file in the shared store.
+- **A Thing that was ended or removed stays so.** Each deploy of the gateway [writes it down](hosting.md#what-stays-ended), and the desk gives it no key. A maintainer still can.
 - **When the answer with the key got lost**, the same phone can go to the page again. It gets a new key and the old one ends. This works until the board has sent its first file. After a day without one, another phone can have the place too.
 - **The version of a new key is the time**, so it is above each one that the Thing had in `hosted.json` before. A deploy and CI refuse a version there from a time that is still to come.
-- **The page says the same for each UUID**, and the app hears one refusal for all reasons. The gateway also says the same about a Thing of the database as about one it does not know, until the signature is right. Only a person who said yes on the page, and then asks with the receipt, hears whether there is a key.
+- **The page does not know for which Thing it is**, and the app hears one refusal for all reasons. The gateway also says the same about a Thing of the database as about one it does not know, until the signature is right. Only a person who said yes on the page, and then asks with the receipt, hears whether there is a key.
 - **The key is in no log, no address, no error text and no count.** Both Workers log fixed words only, the request log of Cloudflare is off, and the page never sees the key.
-- **25 places a day**, `NEW_PLACES` in `gateway/wrangler.toml` for both sides, and 500 people who said yes and did not get their key yet.
-- The desk reads two things outside, `index.json` of the registry and the public list of the shared store, and only after a yes. When one of them gives no answer, nobody gets a key. The gateway still never reads the store.
+- **25 places a day**, in UTC, and 500 people who said yes and did not get their key yet. [The first number](#when-the-day-is-full) is in the database, and the second one in `gateway/src/desk.ts`.
+- **What is public already is asked outside**, and only after a yes. These are `index.json` of the registry, `gateway/hosted.json` and `things/<uuid>.yaml` on `main` at GitHub, and the public list of the shared store. When one of them gives no answer, nobody gets a key. GitHub keeps an answer for up to 5 minutes, so a merge counts after that. The gateway still never reads the store.
 - **Development refuses a Thing of production**, since its desk looks at the lists and stores of both sides. Production does not look at tests.
 
-**What is kept.** One line for each Thing with the UUID, the version of its key, the SHA-256 of the receipt, the time and the number of the notice that was on the page. No name, no address of a person or a network, and no key. A pass that was not used goes with the next yes after its hour. So the record says what was agreed
+**What is kept.** One line for each Thing with the UUID, the version of its key, the SHA-256 of its yes, the time and the number of the notice that was on the page. No name, no address of a person or a network, and no key. A yes that was not used has its SHA-256, the number and the time, and no UUID. It goes with the next yes after its hour. So the record says what was agreed
 to and when, and it cannot say by whom. The app shows the page in the browser of the phone, so Cloudflare sees the address of the network there, as with each page.
 
 **A new text of the notice** needs a new number in `desk/src/notice.ts`. A test holds the two together.
 
 **To end a place**, a Thing of the database gets [the state](hosting.md#the-four-states) `ended`. A Thing in `hosted.json` is never looked up there, so a state does nothing for it. That one ends only as in [End the key of one Thing](hosting.md#end-the-key-of-one-thing).
+
+## When it says 503 or is full
+
+| Who sees it | Answer | Reason | What to do |
+| --- | --- | --- | --- |
+| Page and app | 503 `again` | The gateway is not deployed, or its settings or its database have a fault | Deploy the gateway again. Its command names what is wrong |
+| Page and app | 503 `again` | The database gave no answer in 2 seconds, or [its free plan](hosting.md#its-deploy-and-its-limits) is used up | Wait. The plan starts again at midnight UTC |
+| Page and app | 503 `again` | The desk is bound to the gateway of the other side | Look at `desk` in `places.json`, then deploy the desk |
+| Page | 503 `again` | Turnstile did not answer | Wait, or look at the widget |
+| App | 503 `again` | GitHub, the registry or the store did not answer | Wait. The yes stays for its hour |
+| Page | 503 `closed` | The desk is closed | [Step 4](#owner-setup) |
+| Page | 503 `full` | The places of the day are given, or 500 people wait for their key | See below |
+
+**Boards that have a place notice none of this**, but for a database with no answer, where they wait.
+
+### When the day is full
+
+The number of places in one day is in the database and counts from the next request on, with no deploy. Each command is for `gateway/`.
+
+| | Development | Production |
+| --- | --- | --- |
+| 40 places a day, or any number from 0 to 1000 | `npm run desk:places:dev -- 40` | `npm run desk:places -- 40` |
+| No new places for now | `npm run desk:close:dev` | `npm run desk:close` |
+
+- **Real people wait.** Raise the number. It goes back by the same command.
+- **They do not look like real people.** Close the desk. Boards with a place go on, and the next day starts at 0 again.
+- **One Thing cannot wait.** A maintainer adds it with [`host-thing.mjs`](hosting.md#for-a-maintainer). That needs no desk and does not count.
 
 ## Owner setup
 
@@ -118,12 +177,16 @@ Do development first, all four steps, and production later. **Nothing opens by a
    For production it is `npm run secret`. *Check.* It says that the secret was uploaded.
 4. **Open or close**, in `gateway/`. It counts from the next request on, with no deploy.
 
+   **Before production opens the first time**, take the field for the UUID out of the two forms `hosting.yml` and `hosting-moving.yml` in `.github/ISSUE_TEMPLATE/`, or take the forms away, in a pull request. An issue is public, and with the desk nobody needs to write a UUID there. Whoever still asks by a form gives the UUID to the maintainer in private. The command looks at both forms and does not open while one asks for it.
+
    | | Open | Close |
    | --- | --- | --- |
    | Development | `npm run desk:open:dev` | `npm run desk:close:dev` |
    | Production | `npm run desk:open` | `npm run desk:close` |
 
    *Check.* It says `The desk of`, the host name of the gateway and `is open` or `is closed`. Closing stops new places only. Boards that have one go on.
+
+**After the database went back in time**, close the desk at once and follow [its steps](hosting.md#when-the-database-goes-back-in-time) before you open it again.
 
 The rate rule of the domain counts each address over all its hosts, [hosting.md](hosting.md#the-rules-of-the-domain). The page has few files, so it fits into that.
 
@@ -134,5 +197,6 @@ On 2027-01-01, on a computer.
 - `npm test`, with the code of both Workers together and the real tables.
 - `npm run test:local` in `desk/` for both sides. Both Workers ran in the local runtime of Cloudflare with the real D1 and the real binding between them. Turnstile and the lists outside were a stand in. The desk was closed, then open by its command, six requests at once got one key, and then it was closed again.
 - The page in Chrome, in English and in Arabic, with no Turnstile on it.
+- The addresses at GitHub, read from a computer. An entry that is there gave 200 and one that is not gave 404.
 
-**Not tested.** All of it at Cloudflare, a real Turnstile widget, a phone, the app, and a board with such a key. No native speaker has read the Arabic.
+**Not tested.** All of it at Cloudflare, and so also whether GitHub answers a Worker as often as it is asked, a real Turnstile widget, a phone, the app, and a board with such a key. No native speaker has read the Arabic.
