@@ -571,6 +571,9 @@ test('CI and the deploy both compare the versions with the past', () => {
   commit({});
   git('remote', 'add', 'origin', root);
   assert.equal(ready().status, 0, ready().stderr);
+  // It says whether the files of a Thing that moves wait, which is different on the two sides.
+  assert.match(ready().stdout, /the files of these do not wait/);
+  assert.match(ready('--dev').stdout, /the files of these wait for 24 hours after the end of their day/);
   // A wrong year stops it, and both ways that the text names let it go on.
   const C = 'cccccccc-0000-4000-8000-cccccccccccc';
   commit({ [C]: 20970101120000 });
@@ -769,6 +772,10 @@ test('the host name is the one Cloudflare gives the Worker, and stands in one fi
   assert.throws(() => read((t) => t.replace('workers_dev = false', 'workers_dev = true')), /HOSTNAME/);
   assert.throws(() => read((t) => t.replace(route, 'workers_dev = false')), /HOSTNAME/);
   assert.throws(() => read((t) => t.replace(route, 'workers_dev = true')), /HOSTNAME/);
+  // The wait of a Thing that moves is on in this one form, and a line that says something else must not count as none. A comment may name it.
+  const withLine = (line) => read((t) => t.replace('[vars]\n', `[vars]\n${line}\n`)).MOVING_WAIT;
+  assert.deepEqual(['MOVING_WAIT = "on"', '# MOVING_WAIT = "on"'].map(withLine), ['on', undefined]);
+  for (const line of ['MOVING_WAIT = on', 'MOVING_WAIT = true', 'MOVING_WAIT = "off"', 'MOVING_WAIT="on"', ' MOVING_WAIT = "on"', '"MOVING_WAIT" = "on"']) assert.throws(() => withLine(line), /MOVING_WAIT/, line);
   const dev = read((t) => t.replace(route, 'workers_dev = true').replace(`HOSTNAME = "${own}"`, 'HOSTNAME = "gateway.example.workers.dev"'));
   assert.equal(dev.HOSTNAME, 'gateway.example.workers.dev');
   // It is in one place, so that a network of its own has one file to change.

@@ -81,6 +81,8 @@ test('its settings share nothing with production but the service', () => {
   assert.deepEqual([mine.UPSTREAM, mine.REGION, mine.BUCKET], [theirs.UPSTREAM, theirs.REGION, theirs.BUCKET]);
   assert.ok(mine.PREFIX.startsWith(`${development.product}/`));
   assert.match(mine.SETTINGS_CHECK, /^([0-9a-f]{16})?$/);
+  // The files of a Thing that moves wait here, and in production only after the owner said so. Then this line changes together with wrangler.toml.
+  assert.deepEqual([mine.MOVING_WAIT, devConfig().vars.MOVING_WAIT, theirs.MOVING_WAIT], ['on', 'on', undefined]);
   const toml = readFileSync(new URL('../wrangler.toml', import.meta.url), 'utf8');
   const config = devConfig();
   assert.notEqual(config.name, /^name = "(.+)"$/m.exec(toml)?.[1]);

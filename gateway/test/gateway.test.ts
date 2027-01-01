@@ -425,6 +425,81 @@ test('a yes lets the files in from its time on, for this Thing alone', async () 
   await passed(source, PARQUET.replace('2300', '2330'), { body: parquet('moving') }, MOVES);
 });
 
+test('with a yes all files of the Thing wait until 24 hours after the end of their day', async () => {
+  const source = await start();
+  source.env.MOVING_WAIT = 'on';
+  // The session lasts until the next day, to which the clock goes below.
+  source.state.minutes = 24 * 60;
+  source.outside.moving = { [THING]: '2026-10-25T12:00:00Z' };
+  const at = (name: string, day: number, time: string) => name.replace('day=26', `day=${day}`).replace('2300', time);
+  const files = [PARQUET, ITEM] as const;
+  const bodyOf = (name: string, mobility = 'fixed') => (name.endsWith('.parquet') ? parquet(mobility) : JSON.stringify(item({ properties: { 'opensensor:mobility': mobility } })));
+  const answerTo = async (name: string, body: string | Uint8Array, more = {}) => {
+    const answer = await source.send(name, { body, ...more });
+    return [answer.status, answer.status === 200 ? '' : await answer.text()];
+  };
+  const early = (until: string) => [429, `<?xml version="1.0" encoding="UTF-8"?>\n<Error><Code>ObjectTooEarly</Code><NotBefore>${until}</NotBefore><Message>This file may come later</Message></Error>`];
+  const says = (updated: string) => JSON.stringify(collection(source.env.UPSTREAM, { updated }));
+
+  // It is 2026-10-27, 09:05. The same moment for each file of a day, fixed or moving, the first and the last one.
+  for (const name of files) for (const mobility of ['fixed', 'moving']) for (const [day, time, until] of [[26, '0000', '2026-10-28'], [26, '2345', '2026-10-28'], [27, '0900', '2026-10-29'], [28, '0000', '2026-10-30']] as const) {
+    assert.deepEqual(await answerTo(at(name, day, time), bodyOf(name, mobility)), early(`${until}T00:00:00Z`), `${name} ${mobility} ${day} ${time}`);
+  }
+  // Also one with a fault, since nothing of it was looked at, and one that is too large. Nothing is written for any of them.
+  assert.deepEqual(await answerTo(PARQUET, 'damaged'), early('2026-10-28T00:00:00Z'));
+  assert.deepEqual(await answerTo(PARQUET, Buffer.alloc(300 * 1024)), early('2026-10-28T00:00:00Z'));
+  assert.equal(source.got.length, 0);
+
+  // The day before is over for long enough, from the time of the yes on and before it. What is from before the yes never waits.
+  for (const name of files) for (const [day, time] of [[25, '2345'], [25, '1200'], [25, '1145']] as const) assert.equal((await answerTo(at(name, day, time), bodyOf(name)))[0], 200, `${name} ${day} ${time}`);
+  // What a board writes from the files that are there never waits, so no round of it can begin again and again. The last file can be a new one when it
+  // went up before the wait was on. The test of the place says nothing about a day.
+  for (const updated of ['2026-10-25T23:59:59.999Z', '2026-10-27T08:59:50Z']) assert.equal((await answerTo(COLLECTION, says(updated)))[0], 200, updated);
+  for (const name of [COLLECTION.replace('collection.json', 'README.md'), COLLECTION.replace('collection.json', 'AGENTS.md'), CREATE, OVERWRITE]) assert.equal((await answerTo(name, 'x'))[0], 200, name);
+  // To the millisecond, by the clock of the gateway.
+  source.clock.now = Date.UTC(2026, 9, 28) - 1;
+  const date = { date: amzDate(source.clock.now) };
+  assert.deepEqual(await answerTo(PARQUET, parquet('moving'), date), early('2026-10-28T00:00:00Z'));
+  source.clock.now += 1;
+  for (const name of files) assert.equal((await answerTo(name, bodyOf(name, 'moving'), date))[0], 200, name);
+});
+
+test('the wait changes no other answer, and holds only for a Thing with a yes and where it is on', async () => {
+  const source = await start();
+  const file = { body: parquet('moving') };
+  const codesOf = async (name: string, change: object) => (await codeOf(await source.send(name, change))).join(' ');
+  // Off, as production until its line is there. The time of the yes is the only rule.
+  source.outside.moving = { [THING]: '2026-10-26T23:00:00Z' };
+  assert.equal((await source.send(PARQUET, file)).status, 200);
+  source.env.MOVING_WAIT = 'on';
+  // The first window of the yes waits, and the one before it does not.
+  assert.equal(await codesOf(PARQUET.replace('2300', '2300_02'), file), '429 ObjectTooEarly');
+  // A file from before the yes is refused for good at once, and a day that is too far ahead too. It must not hold up the rest.
+  await passed(source, PARQUET.replace('2300', '2245'), file, MOVES);
+  await passed(source, PARQUET.replace('day=26', 'day=29'), file, /The date is too far ahead/);
+  // A fault of the key or of the header is said first.
+  assert.equal(await codesOf(PARQUET, { ...file, secret: 'x'.repeat(43) }), '403 SignatureDoesNotMatch');
+  assert.equal(await codesOf(PARQUET, { ...file, headers: { 'if-none-match': undefined } }), '400 InvalidRequest');
+  // A Collection with a fault of its own hears that.
+  assert.equal(await codesOf(COLLECTION, { body: JSON.stringify(collection(source.env.UPSTREAM, { license: 'x' })) }), '400 LicenseNotAllowed');
+  // A Thing with no yes never waits.
+  source.outside.moving = { [OTHER]: '2026-01-01T00:00:00Z' };
+  assert.equal((await source.send(PARQUET.replace('2300', '2315'), { body: parquet() })).status, 200);
+  assert.equal((await source.send(COLLECTION, { body: JSON.stringify(collection(source.env.UPSTREAM)) })).status, 200);
+  // A line, a list or a setting that is wrong is our fault. Nobody knows then if the file has to wait, so it does.
+  const before = source.got.length;
+  for (const moving of [{ [THING]: 'soon' }, [], null]) {
+    source.outside.moving = moving as unknown as typeof source.outside.moving;
+    assert.equal(await codesOf(PARQUET.replace('2300', '2330'), { body: parquet() }), '503 ServiceUnavailable');
+  }
+  source.outside.moving = {};
+  for (const wrong of ['', 'off', 'ON', 'true', true]) {
+    source.env.MOVING_WAIT = wrong as string;
+    assert.equal(await codesOf(PARQUET.replace('2300', '2330'), { body: parquet() }), '503 ServiceUnavailable');
+  }
+  assert.equal(source.got.length, before);
+});
+
 test('the largest File Item of a moving Thing goes in', async () => {
   const source = await start();
   source.outside.moving = { [THING]: '2026-01-01T00:00:00Z' };
@@ -513,6 +588,11 @@ test('a refused file is read up to a limit, and nothing of one that says it is l
   assert.deepEqual(await count(undefined), [DROPPED_BYTES + 64 * 1024, 400, 'ObjectNotAccepted']);
   assert.deepEqual(await count(String(DROPPED_BYTES + 1)), [0, 400, 'ObjectNotAccepted']);
   assert.deepEqual(await count(String(DROPPED_BYTES + 1), PARQUET), [0, 400, 'ObjectNotAccepted']);
+  // One that comes too early is read in the same way, since its board has to hear that it waits.
+  source.env.MOVING_WAIT = 'on';
+  source.outside.moving = { [THING]: '2026-01-01T00:00:00Z' };
+  assert.deepEqual(await count(String(DROPPED_BYTES), PARQUET), [DROPPED_BYTES + 64 * 1024, 429, 'ObjectTooEarly']);
+  assert.deepEqual(await count(String(DROPPED_BYTES + 1), PARQUET), [0, 429, 'ObjectTooEarly']);
   // A stranger is not read at all.
   const stranger = await boardPut(PARQUET, { secret: 'x' });
   assert.deepEqual(await codeOf(await handle(stranger, source.env, source.outside)), [403, 'SignatureDoesNotMatch']);

@@ -4,7 +4,7 @@
 // A board stops until a person acts on 401, 403 and most other answers from 400 to 499. It waits and tries again on 408, 429, 5xx
 // and the codes RequestTimeTooSkewed and XAmzContentSHA256Mismatch. So a fault that is not the board's own is always 503.
 // ObjectNotAccepted is about one file, and a board that knows it goes on with the next one.
-import { DROPPED_BYTES, answerOf, encoded, isAhead, kindOf, mayMoveBy, pairOf, startOf, type Fault } from './files.ts';
+import { DROPPED_BYTES, answerOf, encoded, isAhead, kindOf, mayMoveBy, movingSince, pairOf, startOf, waitsUntil, type Fault } from './files.ts';
 import { handleDesk } from './desk.ts';
 import { checkOf, secretOf, versionOf, type Settings } from './keys.ts';
 import { mayStore, placeOf, type Allowance, type Database } from './list.ts';
@@ -18,13 +18,15 @@ export type Env = SourceEnv & Settings & Allowance & ReportEnv & {
   LIMITER: { limit(options: { key: string }): Promise<{ success: boolean }> };
   // Without it the list is hosted.json alone.
   THINGS?: Database;
+  // "on" when the files of a Thing with a yes for moving wait. Without it none waits, and any other value is a fault of ours.
+  MOVING_WAIT?: string;
 };
 
 const WINDOW_MS = 15 * 60_000;
 const AUTHORIZATION = /^AWS4-HMAC-SHA256 Credential=([^/,\s]{3,128})\/(\d{8})\/([a-z0-9-]{1,32})\/s3\/aws4_request, ?SignedHeaders=([a-z0-9;-]{1,512}), ?Signature=([0-9a-f]{64})$/;
 
 // The form of an S3 store. A board reads the status and the code. The text is always one of ours and repeats nothing.
-const refuse = (status: number, code: string, message: string) => new Response(`<?xml version="1.0" encoding="UTF-8"?>\n<Error><Code>${code}</Code><Message>${message}</Message></Error>`, {
+const refuse = (status: number, code: string, message: string, more = '') => new Response(`<?xml version="1.0" encoding="UTF-8"?>\n<Error><Code>${code}</Code>${more}<Message>${message}</Message></Error>`, {
   status, headers: { 'content-type': 'application/xml', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' },
 });
 const unavailable = () => refuse(503, 'ServiceUnavailable', 'Try again later');
@@ -134,6 +136,16 @@ const take = async (request: Request, env: Env, { fetcher, clock, memory, hosted
     return refuse(status, code, FAULTS[fault]);
   };
   if (isAhead(name, clock())) return wrong('DateInFuture');
+  // Before the body is looked at. A board that does not know the code waits as for any other 429, and the file stays on its card.
+  if (env.MOVING_WAIT !== undefined && env.MOVING_WAIT !== 'on') throw new Error('MOVING_WAIT is wrong');
+  const [since, start] = [env.MOVING_WAIT ? movingSince(moving, thing) : undefined, startOf(name)];
+  // A Collection and a guide have no time in their name and never wait. A board writes them from the files that are in the store already, so they say
+  // nothing new. And it sends its guides first, so each round with a 429 for the Collection alone would begin again after 30 seconds.
+  const until = since === undefined || start === undefined ? undefined : waitsUntil(start, since, clock());
+  if (until !== undefined) {
+    await drop(request);
+    return refuse(429, 'ObjectTooEarly', 'This file may come later', `<NotBefore>${new Date(until).toISOString().replace('.000Z', 'Z')}</NotBefore>`);
+  }
   if (!/^[0-9a-f]{64}$/.test(payload)) return refuse(400, 'InvalidRequest', 'The SHA-256 of the body is missing');
   const length = request.headers.get('content-length') ?? '';
   if (!/^\d{1,15}$/.test(length)) return refuse(411, 'MissingContentLength', 'The length is missing');
@@ -143,7 +155,7 @@ const take = async (request: Request, env: Env, { fetcher, clock, memory, hosted
   if (!body) return refuse(408, 'RequestTimeout', 'The body did not arrive whole');
   if (await sha256(body) !== payload) return refuse(400, 'XAmzContentSHA256Mismatch', 'The body is not the one that was signed');
   const fault = kind.faultOf?.(body, {
-    thing, platform: env.UPSTREAM, bucket: env.BUCKET, prefix: env.PREFIX, now: clock(), start: startOf(name), mayMove: mayMoveBy(moving, thing),
+    thing, platform: env.UPSTREAM, bucket: env.BUCKET, prefix: env.PREFIX, now: clock(), start, mayMove: mayMoveBy(moving, thing),
   });
   if (fault) return wrong(fault);
 
