@@ -311,6 +311,7 @@ test('the switch of the desk moves for its own side alone, with one question and
       const broken = run(script, 'end', ENTRY);
       assert.deepEqual([broken.status, broken.stdout], [1, '']);
       assert.match(broken.stderr, /not known if the change was made\. Run the same command again, that is safe/, answer);
+      assert.doesNotMatch(broken.stderr, /from before this command/);
       at({ states: states() });
       assert.match(run(script, 'end', ENTRY).stdout, /had ended already/);
     }

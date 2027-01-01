@@ -124,14 +124,15 @@ test('the step of a deploy makes the tables of production, and the Worker finds 
   assert.deepEqual(await yesOf(), begun);
   for (let twice = 0; twice < 2; twice += 1) turn('moving-end', HERE, HOST, mine);
   assert.deepEqual([await yesOf(), await fields(HERE)], [{ moves: null, waits: begun.waits }, was]);
-  turn('moving', HERE, HOST, mine);
-  const again = await yesOf();
-  assert.deepEqual([again.waits, again.moves >= begun.moves], [begun.waits, true]);
   await assert.rejects(list.prepare('UPDATE things SET waits = NULL WHERE id = ?1').bind(HERE).run(), /a wait stays/);
   // The Worker asks the same tables. A file of today has to wait, and that is written down once.
   await list.prepare('INSERT INTO things (id, version, waits, moves) VALUES (?1, ?2, 1761393600, 1761393600)').bind(MOVES, VERSION).run();
   const early = await handle(await boardPut(PARQUET.replaceAll(THING, MOVES), { key: MOVES, body: parquet('', `{"thing":{"id":"${MOVES}","mobility":"moving"}}`) }), { ...source.env, THINGS: list }, source.outside);
   assert.deepEqual([early.status, /ObjectTooEarly/.test(await early.text()), await list.prepare('SELECT tried FROM things WHERE id = ?1').bind(MOVES).first('tried')], [429, true, 1]);
+  // A new yes after an end begins later, and the wait goes on from the first one.
+  for (const task of ['moving-end', 'moving']) turn(task, MOVES, HOST, mine);
+  const again = await list.prepare('SELECT moves, waits FROM things WHERE id = ?1').bind(MOVES).first();
+  assert.deepEqual([again.waits, again.moves >= begun.moves], [1761393600, true]);
   for (const task of ['hold', 'free', 'end', 'full', 'moving', 'moving-end']) {
     assert.throws(() => turn(task, HERE, HOST, { ...mine, hosted: { [HERE]: 5 } }), task.startsWith('moving') ? /Its yes stands there too/ : /a state does nothing for it/);
     assert.throws(() => turn(task, HERE, 'upload-dev.example.org', mine), /belongs to .* Nothing was changed/);

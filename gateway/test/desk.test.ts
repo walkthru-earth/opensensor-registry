@@ -245,8 +245,9 @@ test('a place whose first files have to wait is in use, and a yes for moving sta
   await given();
   sqlite.exec(`UPDATE things SET waits = ${time}, moves = ${time}, moves_notice = 7`);
   // The same phone asks again after a lost answer, and keeps it.
+  later(2);
   const secret = await given();
-  assert.deepEqual(yes(), [time, 7, time]);
+  assert.deepEqual([typeof secret, ...yes()], ['string', time, 7, time]);
   // No board came, so another phone gets the place after a day. It said yes to no trip, and its files wait all the same.
   later(UNUSED + 1);
   const other = await given(THEIRS);
