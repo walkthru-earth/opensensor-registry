@@ -1,0 +1,157 @@
+// The real page of each language with desk.js, with the few parts of a browser that it needs.
+import assert from 'node:assert/strict';
+import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, test } from 'node:test';
+import { runInNewContext } from 'node:vm';
+import { Element, parse, settle } from '../../intake/test/page.ts';
+import { deskConfig } from '../../scripts/lib/desk.mjs';
+import { readLanguages } from '../../scripts/lib/languages.mjs';
+import { PLACES } from '../../scripts/lib/places.mjs';
+import { prepareDesk } from '../desk.mjs';
+import { NOTICE } from '../src/notice.ts';
+import { THING } from './support.ts';
+
+const languages = readLanguages();
+const [en, ar] = ['en', 'ar-EG'].map((tag) => languages.find((l: { tag: string }) => l.tag === tag));
+const folder = mkdtempSync(join(tmpdir(), 'desk-page-'));
+after(() => rmSync(folder, { recursive: true, force: true }));
+prepareDesk('production', folder, deskConfig('production'), { sitekey: '0xcanary-sitekey' });
+const site = (path: string) => readFileSync(join(folder, 'site', path), 'utf8');
+const RECEIPT = 'a1'.repeat(32);
+const HASH = `#thing=${THING}&receipt=${RECEIPT}`;
+
+const openPage = ({ path = '/', hash = HASH, languages: wanted = ['en'], state = 'open', api = () => ({}) as any, turnstile = true }: { path?: string; hash?: string; languages?: string[]; state?: string; api?: (body: any) => any; turnstile?: boolean } = {}) => {
+  const root = parse(site(`${path.slice(1)}index.html`));
+  const at = (id: string): any => root.all.find((e) => e.attributes.id === id);
+  const options = at('language').all;
+  for (const option of options) option.value = option.attributes.value;
+  at('language').options = options;
+  const went: string[] = [];
+  const replaced: unknown[][] = [];
+  const sent: any[] = [];
+  const widgets: any[] = [];
+  const loads: (() => void)[] = [];
+  const location = { hash, pathname: path, reload: () => went.push('reload'), assign: (to: string) => went.push(`assign ${to}`), replace: (to: string) => went.push(`replace ${to}`) };
+  const window: any = { addEventListener: (name: string, run: () => void) => { if (name === 'load') loads.push(run); } };
+  if (turnstile) window.turnstile = { render: (_: string, o: any) => { assert.equal(replaced.length, 1, 'the values are out of the address first'); return widgets.push(o) - 1; }, reset: () => {} };
+  runInNewContext(site('desk.js'), {
+    document: { documentElement: root.all.find((e) => e.name === 'html'), getElementById: at }, location, window, URLSearchParams, navigator: { languages: wanted },
+    history: { replaceState: (...args: unknown[]) => replaced.push(args) },
+    fetch: async (to: string, o: any) => {
+      if (to === '/v1/state') return Response.json({ state });
+      assert.equal(to, '/v1/pass');
+      sent.push(JSON.parse(o.body));
+      const answer = api(sent.at(-1));
+      return answer instanceof Response ? answer : Response.json(answer);
+    },
+  });
+  for (const run of loads) run();
+  const press = async () => { await at('desk').on.submit({ preventDefault: () => {} }); await settle(); };
+  return { at, root, went, replaced, sent, widgets, press, said: () => at('message').textContent };
+};
+
+test('each text of the desk is on the page in both languages, and nothing else', () => {
+  for (const [path, language] of [['index.html', en], ['ar-EG/index.html', ar]] as [string, any][]) {
+    const root = parse(site(path));
+    const html = root.all.find((e) => e.name === 'html')!;
+    assert.deepEqual([html.attributes.lang, html.attributes.dir], [language.tag, language.dir]);
+    const values: Record<string, string> = { licence: 'CC BY 4.0', email: 'hi@walkthru.earth', host: 'challenges.cloudflare.com', end: '', maker: ' walkthru.earth' };
+    const texts = root.all.filter((e) => ['title', 'h1', 'h2', 'p', 'button'].includes(e.name) && !e.all.some((c) => ['button', 'label'].includes(c.name))).map((e) => e.textContent);
+    assert.deepEqual(texts.sort(), Object.values(language.desk as Record<string, string>).map((text) => text.replace(/\{(\w+)\}/g, (_, name) => values[name])).sort());
+    for (const name of ['header', 'language']) assert.ok(root.textContent.includes(language.shared[name]));
+    // Nothing from another host but Turnstile, and no side is named.
+    const addresses = root.all.flatMap((e) => (['link', 'script', 'img'].includes(e.name) ? [e.attributes.href ?? e.attributes.src] : []));
+    for (const address of addresses) assert.ok(address.startsWith('/') || address === 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit', address);
+    for (const address of addresses.filter((a) => a.startsWith('/'))) assert.ok(readFileSync(join(folder, 'site', address)).length > 0);
+    assert.doesNotMatch(site(path), /\bstyle=|<style|\bon[a-z]+="/);
+  }
+});
+
+test('a missing text is in English and says so, and no text is HTML', async () => {
+  const { renderDesk } = await import('../page.mjs');
+  const half = { ...ar, desk: { ...ar.desk, title: en.desk.title, send: '<b>"&' }, missing: ['desk.title'] };
+  const html = renderDesk([en, half], { sitekey: '"><x', notice: 1 })['ar-EG/index.html'];
+  assert.ok(html.includes(`<h1 lang="en" dir="ltr">${en.desk.title}</h1>`) && html.includes('id="send">&lt;b&gt;&quot;&amp;</button>') && html.includes('data-sitekey="&quot;&gt;&lt;x"'));
+  const none = { ...ar, desk: en.desk, missing: Object.keys(en.desk).map((key) => `desk.${key}`) };
+  assert.deepEqual(Object.keys(renderDesk([en, none], { sitekey: 'x', notice: 1 })), ['index.html']);
+});
+
+test('the yes goes out once with the number of the notice, and the page says what to do next', async () => {
+  for (const [path, language] of [['/', en], ['/ar-EG/', ar]] as [string, any][]) {
+    const page = openPage({ path, languages: [language.tag] });
+    await settle();
+    assert.deepEqual([page.went, page.replaced[0][2], page.at('desk').hidden, page.at('end').textContent], [[], path, false, THING.slice(-4)]);
+    assert.ok(!page.root.textContent.includes(THING), 'the whole UUID is not on the screen');
+    const [widget] = page.widgets;
+    assert.deepEqual([widget.sitekey, widget.action, widget.language], ['0xcanary-sitekey', 'desk', language.tag.toLowerCase()]);
+    await page.press();
+    assert.deepEqual([page.said(), page.sent], [language.desk.say_token, []]);
+    widget.callback('token');
+    await page.press();
+    assert.deepEqual(page.sent, [{ thing: THING, receipt: RECEIPT, notice: NOTICE, token: 'token' }]);
+    assert.deepEqual([page.said(), page.at('desk').hidden], [language.desk.say_done, true]);
+  }
+});
+
+test('each refusal has its text, and a token counts once', async () => {
+  const cases: [any, string][] = [
+    [Response.json({ error: 'closed' }, { status: 503 }), 'error_closed'], [Response.json({ error: 'full' }, { status: 503 }), 'error_full'], [Response.json({ error: 'challenge' }, { status: 403 }), 'error_challenge'],
+    [Response.json({ error: 'slow' }, { status: 429 }), 'error_slow'], [Response.json({ error: 'again' }, { status: 503 }), 'error_other'], [Response.json({ error: '__proto__' }, { status: 400 }), 'error_other'], [new Response('<html>'), 'error_no_answer'],
+  ];
+  for (const [answer, key] of cases) {
+    const page = openPage({ api: () => answer });
+    page.widgets[0].callback('token');
+    await page.press();
+    assert.deepEqual([page.said(), page.at('desk').hidden, page.at('send').disabled], [en.desk[key], false, false], key);
+    await page.press();
+    assert.deepEqual([page.said(), page.sent.length], [en.desk.say_token, 1]);
+  }
+});
+
+test('the page says at once when it cannot be used', async () => {
+  for (const [options, key] of [[{ hash: '' }, 'say_empty'], [{ hash: '#thing=x' }, 'say_bad_link'], [{ hash: `#thing=${THING}&receipt=x` }, 'say_bad_link'], [{ turnstile: false }, 'say_no_challenge'], [{ state: 'closed' }, 'error_closed'], [{ state: 'full' }, 'error_full']] as [object, string][]) {
+    const page = openPage(options);
+    await settle();
+    assert.equal(page.said(), en.desk[key].replace('{host}', 'challenges.cloudflare.com'), key);
+    if (key !== 'say_no_challenge') assert.equal(page.at('desk').hidden, true, key);
+  }
+});
+
+test('each person gets the page of their language with the same values, and can change it', () => {
+  const to = (tag: string) => `${HASH}&lang=${tag}`;
+  assert.deepEqual(openPage({ languages: ['ar'] }).went, [`replace /ar-EG/${to('ar-EG')}`]);
+  assert.deepEqual(openPage({ languages: ['xx', 'ar_SA'] }).went, [`replace /ar-EG/${to('ar-EG')}`]);
+  assert.deepEqual(openPage({ path: '/ar-EG/', languages: ['de'] }).went, [`replace /${to('en')}`]);
+  // The link counts alone, and a page that was chosen stays.
+  assert.deepEqual(openPage({ path: '/ar-EG/', hash: to('ar-EG'), languages: ['en'] }).went, []);
+  assert.deepEqual(openPage({ hash: to('//evil.example'), languages: ['ar'] }).went, []);
+  const page = openPage();
+  page.at('language').value = '/ar-EG/';
+  page.at('language').on.change();
+  assert.deepEqual(page.went, [`assign /ar-EG/${to('ar-EG')}`]);
+  assert.ok(page.at('message') instanceof Element);
+});
+
+test('the folder of the page has its own files and the look of brand/ alone', () => {
+  const files = (readdirSync(join(folder, 'site'), { recursive: true }) as string[]).filter((path) => path.includes('.') || path === '_headers').sort();
+  assert.deepEqual(files, ['_headers', 'ar-EG/index.html', 'brand/apple-touch-icon.png', 'brand/cairo.LICENSE.txt', 'brand/cairo.woff2', 'brand/favicon.png', 'brand/logo.webp', 'brand/quicksand.LICENSE.txt', 'brand/quicksand.woff2', 'brand/walkthru-earth.svg', 'desk.js', 'favicon.ico', 'form.css', 'index.html']);
+  assert.match(site('_headers'), /default-src 'none'; script-src 'self' https:\/\/challenges\.cloudflare\.com; .*connect-src 'self'; .*frame-ancestors 'none'/);
+});
+
+test('each side has a desk, a gateway and places of its own', () => {
+  const [production, development] = ['production', 'development'].map((side) => deskConfig(side));
+  assert.deepEqual([production.services, development.services], [[{ binding: 'DESK', service: 'opensensor-gateway', entrypoint: 'Desk' }], [{ binding: 'DESK', service: PLACES.development.gateway.worker, entrypoint: 'Desk' }]]);
+  for (const read of [(c: any) => c.name, (c: any) => c.vars.HOSTNAME, (c: any) => c.vars.GATEWAY, (c: any) => c.routes[0].pattern, (c: any) => c.ratelimits[0].namespace_id]) assert.notEqual(read(production), read(development));
+  assert.ok(production.vars.STORES.every((store: string) => !store.includes(PLACES.development.product)));
+  assert.deepEqual(development.vars.STORES.filter((store: string) => !store.includes(PLACES.development.product)), production.vars.STORES);
+  for (const { observability, workers_dev: dev, preview_urls: preview, vars } of [production, development]) assert.deepEqual([observability.enabled, dev, preview, Object.keys(vars).sort()], [false, false, false, ['GATEWAY', 'HOSTNAME', 'REGISTRY', 'STORES']]);
+  const { production: p, development: d } = PLACES;
+  const swapped = [
+    ['production', { ...PLACES, production: { ...p, desk: d.desk } }], ['development', { ...PLACES, development: { ...d, desk: p.desk } }],
+    ['production', { ...PLACES, production: { ...p, desk: { ...p.desk, worker: 'opensensor-gateway' } } }], ['development', { ...PLACES, development: { ...d, desk: { ...d.desk, host: d.gateway.host } } }],
+    ['production', { ...PLACES, production: { ...p, desk: undefined } }], ['production', { ...PLACES, production: { ...p, desk: { ...p.desk, sitekey: 'secret' } } }], ['other', PLACES],
+  ] as [string, any][];
+  for (const [side, places] of swapped) assert.throws(() => deskConfig(side, places), /docs\/desk\.md|say production/, JSON.stringify(places[side]?.desk));
+});

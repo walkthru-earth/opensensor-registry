@@ -275,5 +275,115 @@
       "en": "No answer. Please send it again, that is safe.",
       "text": "مفيش رد. ابعته تاني من فضلك، مفيش مشكلة في كده."
     }
+  },
+  "desk": {
+    "page_title": {
+      "en": "Publish your Thing, OpenSensor.Space",
+      "text": "انشر جهازك، OpenSensor.Space"
+    },
+    "title": {
+      "en": "Publish your Thing",
+      "text": "انشر جهازك"
+    },
+    "intro": {
+      "en": "Your Thing gets a place in the public store, and its files go there by themselves. Read this first, then press the button.",
+      "text": "جهازك هياخد مكان في مساحة التخزين العامة، وملفاته هتروح هناك لوحدها. اقرا الكلام ده الأول، وبعدين دوس على الزرار."
+    },
+    "thing_end": {
+      "en": "The id of your Thing ends in {end}.",
+      "text": "كود جهازك آخره {end}."
+    },
+    "no_script": {
+      "en": "This page needs JavaScript.",
+      "text": "الصفحة دي محتاجة JavaScript."
+    },
+    "notice_title": {
+      "en": "This will be public",
+      "text": "الكلام ده هيبقى علني"
+    },
+    "notice_data": {
+      "en": "Everyone can read all measurements of your Thing with their times, its name and its place. The place can be your home, and the measurements can show when somebody is there.",
+      "text": "أي حد يقدر يقرا كل قياسات جهازك بمواعيدها، واسمه ومكانه. المكان ممكن يكون بيتك، والقياسات ممكن تبين إمتى فيه حد موجود هناك."
+    },
+    "notice_people": {
+      "en": "Everyone who lives or works there should know this and agree.",
+      "text": "كل اللي عايشين أو بيشتغلوا هناك لازم يكونوا عارفين ده وموافقين."
+    },
+    "notice_list": {
+      "en": "Your Thing also comes into the public list of the registry.",
+      "text": "جهازك هينزل كمان في القايمة العامة بتاعة السجل."
+    },
+    "notice_licence": {
+      "en": "The data is published under {licence}. Anyone may use it and must name the source.",
+      "text": "البيانات بتتنشر برخصة {licence}. أي حد من حقه يستخدمها ولازم يذكر المصدر."
+    },
+    "notice_host": {
+      "en": "Source Cooperative hosts the files. Walkthru.Earth runs this place, gives the key to your Thing and does removals.",
+      "text": "الملفات مستضافة عند Source Cooperative. و Walkthru.Earth هي اللي بتدير المكان ده وبتدي جهازك المفتاح وبتعمل الإزالة."
+    },
+    "notice_fixed": {
+      "en": "This is only for a Thing that stays in one place. Files from a time when it moves are not taken.",
+      "text": "ده للجهاز اللي ثابت في مكانه بس. الملفات اللي من وقت ما الجهاز بيتحرك مش بتتقبل."
+    },
+    "notice_removal": {
+      "en": "For a removal write to {email} and give the Thing id. Copies that others made before stay with them.",
+      "text": "لو عايز إزالة، ابعت لـ {email} واكتب كود الجهاز. النسخ اللي ناس تانية أخدتها قبل كده هتفضل عندهم."
+    },
+    "notice_yes": {
+      "en": "Press the button only when the Thing is yours and you want all of this.",
+      "text": "دوس على الزرار بس لو الجهاز بتاعك وإنت عايز كل ده."
+    },
+    "send": {
+      "en": "Yes, publish my Thing",
+      "text": "أيوه، انشر جهازي"
+    },
+    "say_wait": {
+      "en": "One moment.",
+      "text": "لحظة واحدة."
+    },
+    "say_done": {
+      "en": "Done here. Now go back to the app within one hour. It gives your Thing the key, or it tells you that it did not work.",
+      "text": "خلصنا هنا. ارجع للتطبيق دلوقتي في خلال ساعة. هو هيدي جهازك المفتاح، أو هيقول لك إن الموضوع منفعش."
+    },
+    "say_empty": {
+      "en": "This page needs the values of the app. Go back to the app and open this page from there.",
+      "text": "الصفحة دي محتاجة القيم اللي في التطبيق. ارجع للتطبيق وافتح الصفحة دي من هناك."
+    },
+    "say_bad_link": {
+      "en": "These values cannot be used. Go back to the app and open this page again from there.",
+      "text": "القيم دي مش هينفع تتستخدم. ارجع للتطبيق وافتح الصفحة دي تاني من هناك."
+    },
+    "say_no_challenge": {
+      "en": "The check against robots did not load. Allow {host}, go back to the app and open this page again.",
+      "text": "فحص الروبوتات محملش. اسمح لـ {host} وارجع للتطبيق وافتح الصفحة دي تاني."
+    },
+    "say_token": {
+      "en": "If the check against robots shows a box, tick it. If not, wait a moment. Then press the button again.",
+      "text": "لو فحص الروبوتات فيه مربع، علم عليه. لو مفيش، استنى لحظة. وبعدين دوس على الزرار تاني."
+    },
+    "error_closed": {
+      "en": "New Things cannot come in right now. Nothing was sent, and your Thing goes on as before.",
+      "text": "مفيش أجهزة جديدة بتدخل دلوقتي. مفيش حاجة اتبعتت، وجهازك شغال زي ما هو."
+    },
+    "error_full": {
+      "en": "So many Things came today that there is no more room. Nothing was sent. Please try again tomorrow.",
+      "text": "فيه أجهزة كتير دخلت النهارده ومبقاش فيه مكان. مفيش حاجة اتبعتت. جرب تاني بكرة من فضلك."
+    },
+    "error_challenge": {
+      "en": "The check against robots did not pass. Please try it again.",
+      "text": "فحص الروبوتات معداش. جرب تاني من فضلك."
+    },
+    "error_slow": {
+      "en": "Too many requests from your network. Wait a minute, then try again.",
+      "text": "فيه طلبات كتير أوي من شبكة النت بتاعتك. استنى دقيقة وبعدين جرب تاني."
+    },
+    "error_other": {
+      "en": "It did not work. Please try again later.",
+      "text": "منفعش. جرب تاني بعدين من فضلك."
+    },
+    "error_no_answer": {
+      "en": "No answer. Please try it again, that is safe.",
+      "text": "مفيش رد. جرب تاني من فضلك، مفيش مشكلة في كده."
+    }
   }
 }

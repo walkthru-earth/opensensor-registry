@@ -134,9 +134,12 @@ if (args[0] === 'd1') {
   if (args[1] === 'list') console.log(JSON.stringify(Object.keys(cloud.databases).map((name) => ({ name }))));
   if (args[1] === 'create') { cloud.databases[args[2]] = null; keep(); }
   if (args[1] === 'execute') {
-    cloud.databases[args[2]] ??= /VALUES \\(1, '([^']+)'\\)/.exec(args[args.indexOf('--command') + 1])[1];
+    const command = args[args.indexOf('--command') + 1];
+    cloud.databases[args[2]] ??= /VALUES \\(1, '([^']+)'\\)/.exec(command)[1];
+    const [, isOpen, host] = /SET is_open = ([01]) WHERE host = '([^']+)'/.exec(command) ?? [];
+    if (host && host === cloud.databases[args[2]]) cloud.open = { ...cloud.open, [args[2]]: Number(isOpen) };
     keep();
-    console.log(JSON.stringify([{ results: [] }, { results: [{ host: cloud.databases[args[2]] }] }]));
+    console.log(JSON.stringify([{ results: [] }, { results: [{ host: cloud.databases[args[2]], is_open: cloud.open?.[args[2]] ?? 0 }] }]));
   }
   process.exit(0);
 }
@@ -154,6 +157,21 @@ const startWith = (gateway: unknown, args: string[], script = 'dev.mjs', env: Re
   const { status, stderr } = spawnSync(process.execPath, [join(copy, 'gateway', script), ...args], { encoding: 'utf8', input: '', cwd: join(copy, 'gateway'), env: { ...process.env, CLOUDFLARE_ENV: 'other', WRANGLER_CI_OVERRIDE_NAME: 'opensensor-gateway', ...env } });
   return { status, stderr, run: existsSync(started) ? JSON.parse(readFileSync(started, 'utf8')) : undefined, calls: existsSync(calls) ? readFileSync(calls, 'utf8').trim().split('\n') : [] };
 };
+
+test('the switch of the desk moves for its own side alone, with one question and no deploy', () => {
+  const stateOf = () => JSON.parse(readFileSync(cloud, 'utf8')).open;
+  writeFileSync(cloud, JSON.stringify({ databases: { [THEIRS]: readSettings().HOSTNAME, [MINE]: development.gateway.host } }));
+  for (const [script, args, open] of [['dev.mjs', ['open'], { [MINE]: 1 }], ['database.mjs', ['open'], { [MINE]: 1, [THEIRS]: 1 }], ['dev.mjs', ['close'], { [MINE]: 0, [THEIRS]: 1 }], ['database.mjs', ['close'], { [MINE]: 0, [THEIRS]: 0 }]] as const) {
+    const { status, run, calls: asked } = startWith(development.gateway, [...args], script);
+    assert.deepEqual([status, run, asked.length, asked[0].startsWith(`d1 execute ${script === 'dev.mjs' ? MINE : THEIRS} --remote`), stateOf()], [0, undefined, 1, true, open]);
+  }
+  // The database of the other side, and a name that is no task.
+  writeFileSync(cloud, JSON.stringify({ databases: { [THEIRS]: 'upload-dev.example.org' } }));
+  const other = startWith(development.gateway, ['open'], 'database.mjs');
+  assert.deepEqual([other.status, /belongs to .* Nothing was changed/.test(other.stderr), stateOf()], [1, true, undefined]);
+  assert.match(startWith(development.gateway, ['opened'], 'database.mjs').stderr, /usage/);
+  rmSync(cloud);
+});
 
 test('each side has a database of its own, with the name of its Worker', () => {
   const toml = readFileSync(join(root, 'gateway/wrangler.toml'), 'utf8');

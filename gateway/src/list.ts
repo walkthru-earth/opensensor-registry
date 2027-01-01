@@ -5,7 +5,7 @@ import { UUID, versionOf } from './keys.ts';
 // The part of D1 that is used.
 export type Database = { prepare(query: string): { bind(...values: unknown[]): { first(): Promise<Record<string, unknown> | null> } } };
 // How much a Thing may send, as texts of wrangler.toml.
-export type Allowance = { NEW_FILES?: string; NEW_MIB?: string; DAY_MIB?: string };
+export type Allowance = { NEW_FILES?: string; NEW_MIB?: string; DAY_MIB?: string; NEW_PLACES?: string };
 export type State = 'new' | 'full' | 'hold' | 'ended';
 export type Place = { version: number; state: State; day: number; dayBytes: number };
 
@@ -26,7 +26,7 @@ const COUNT_NEW = `UPDATE things SET files = files + ?3, bytes = bytes + ?4
   WHERE id = ?1 AND version = ?2 AND valid = 0 AND stopped IS NULL AND files + ?3 <= ?5 AND bytes + ?4 <= ?6 RETURNING files`;
 const COUNT_DAY = 'UPDATE things SET day_bytes = CASE day WHEN ?2 THEN day_bytes ELSE 0 END + ?3, day = ?2 WHERE id = ?1 RETURNING day';
 
-const ask = async (database: Database, query: string, ...values: unknown[]) => {
+export const ask = async (database: Database, query: string, ...values: unknown[]) => {
   const answer = database.prepare(query).bind(...values).first();
   let timer: ReturnType<typeof setTimeout>;
   const late = new Promise<never>((_, fail) => { timer = setTimeout(() => fail(new Error('the database is too slow')), ANSWER_MS); });
@@ -46,7 +46,7 @@ export const placeOf = async (database: Database | undefined, host: string, thin
   return { version, state: stopped as 'hold' | 'ended' | null ?? (valid ? 'full' : 'new'), day: day as number, dayBytes: dayBytes as number };
 };
 
-const numberOf = (text: string | undefined) => {
+export const numberOf = (text: string | undefined) => {
   if (!/^[1-9]\d{0,8}$/.test(text ?? '')) throw new Error('an allowance is missing or wrong');
   return Number(text);
 };

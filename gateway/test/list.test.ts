@@ -111,15 +111,15 @@ test('a Thing in the database can do what one in hosted.json can, and nothing el
   assert.equal(source.files.size, Object.keys(own).length);
   assert.deepEqual(source.limit.keys, Object.keys(own).map(() => OTHER));
   const refused: [string, Change, number, string][] = [
-    [PARQUET, other, 403, 'AccessDenied'], [asOther(PARQUET), { ...other, secret: await secretOf(MASTER, OTHER, VERSION + 1) }, 403, 'SignatureDoesNotMatch'],
-    [asOther(PARQUET), { ...other, secret: await secretOf(MASTER, THING, VERSION) }, 403, 'SignatureDoesNotMatch'],
+    [PARQUET, other, 403, 'AccessDenied'], [asOther(PARQUET), { ...other, secret: await secretOf(MASTER, OTHER, VERSION + 1) }, 403, 'InvalidAccessKeyId'],
+    [asOther(PARQUET), { ...other, secret: await secretOf(MASTER, THING, VERSION) }, 403, 'InvalidAccessKeyId'],
     // Nobody gave a yes for its trips.
     [asOther(PARQUET), { ...other, body: parquet('', `{"thing":{"id":"${OTHER}","mobility":"moving"}}`) }, 400, 'ObjectNotAccepted'],
   ];
   for (const [name, change, status, code] of refused) assert.deepEqual(await codeOf(await sendTo(source, database, name, change)), [status, code]);
   // A new version ends the old key with the next file.
   sqlite.prepare('UPDATE things SET version = ? WHERE id = ?').run(VERSION + 1, OTHER);
-  assert.deepEqual(await codeOf(await sendTo(source, database, asOther(OVERWRITE), other)), [403, 'SignatureDoesNotMatch']);
+  assert.deepEqual(await codeOf(await sendTo(source, database, asOther(OVERWRITE), other)), [403, 'InvalidAccessKeyId']);
   assert.equal((await sendTo(source, database, asOther(OVERWRITE), { ...other, secret: await secretOf(MASTER, OTHER, VERSION + 1) })).status, 200);
 });
 
@@ -189,13 +189,18 @@ test('the tables keep a version that only rises, and each line for good', () => 
   assert.throws(() => sqlite.exec(`INSERT INTO gateway (one, host) VALUES (2, 'x')`));
 });
 
-test('only one file asks the database, and the Worker writes nothing but counts', () => {
+test('only two files ask the database, and a file of a board changes nothing but counts', () => {
   const folder = new URL('../src/', import.meta.url);
   const code = Object.fromEntries(readdirSync(folder).map((name) => [name, readFileSync(new URL(name, folder), 'utf8')]));
-  assert.deepEqual(Object.keys(code).filter((name) => /\.prepare\(|\bSELECT\b/.test(code[name])), ['list.ts']);
+  assert.deepEqual(Object.keys(code).filter((name) => /\.prepare\(|\bSELECT\b/.test(code[name])), ['desk.ts', 'list.ts']);
+  // desk.ts asks by the function of list.ts, and only its own export leads there.
+  assert.doesNotMatch(code['desk.ts'], /\.(?:prepare|exec|batch|run)\(|\b(?:DROP|ALTER|REPLACE)\b/);
+  assert.deepEqual([...code['desk.ts'].matchAll(/\b(?:INSERT INTO|DELETE FROM|UPDATE) (?!SET)(\w+)/g)].map(([text]) => text), ['DELETE FROM passes', 'INSERT INTO passes', 'UPDATE things', 'INSERT INTO things']);
   assert.doesNotMatch(code['list.ts'], /\b(?:INSERT|DELETE|REPLACE|DROP|ALTER)\b|\.(?:exec|batch|run)\(/);
   const changes = [...code['list.ts'].matchAll(/UPDATE things SET ([^]*?)\bWHERE id = \?1/g)].map(([, set]) => [...set.matchAll(/(\w+) = /g)].map(([, field]) => field));
   assert.deepEqual([changes, code['list.ts'].match(/\bUPDATE\b/g)?.length], [[['files', 'bytes'], ['day_bytes', 'day']], 2]);
   // A value is never put into the text of a question.
-  assert.doesNotMatch(code['list.ts'], /(?:SELECT|WHERE|JOIN)[^'`]*\$\{/);
+  // The two parts of desk.ts that stand in both of its questions are fixed texts too.
+  for (const name of ['list.ts', 'desk.ts']) assert.doesNotMatch(code[name].replaceAll(/\$\{(?:MAY|NOTICE)\}/g, ''), /(?:SELECT|WHERE|JOIN)[^'`]*\$\{/, name);
+  assert.match(code['desk.ts'], /\nconst MAY = `[^`$]*`;\nconst NOTICE = '[^']*';\n/);
 });

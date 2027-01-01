@@ -101,6 +101,10 @@ export const endedVersions = (root, path = 'gateway/hosted.json') => {
   return [...ended].sort();
 };
 
+// The Things that ever had a version from a time that is still to come. The desk makes its versions from the time, so it could give an ended one again.
+export const futureVersions = (root, path = 'gateway/hosted.json', now = Date.now()) => (
+  [...new Set(pastOf(root, path).flatMap(({ list }) => Object.keys(list).filter((id) => list[id] > nextVersion(0, now))))].sort());
+
 // The Things whose yes counts from before the commit that brought it, or from before now when it is in no commit yet. Such a yes would let in
 // the trips that a card has already, and nobody can take them back. A line of main that a branch got by a merge has a later commit there, so
 // what counts for it is its own commit on main. Never move or rename the file without a change here, or each line counts as a new one.
@@ -127,7 +131,7 @@ export const lateYeses = (root, path = 'gateway/moving.json', now = Date.now()) 
 };
 
 // How much a Thing of the database may send, docs/hosting.md#the-four-states. Both sides have the same numbers, so a test there says something.
-const ALLOWANCE = ['NEW_FILES', 'NEW_MIB', 'DAY_MIB'];
+const ALLOWANCE = ['NEW_FILES', 'NEW_MIB', 'DAY_MIB', 'NEW_PLACES'];
 
 // The [vars] of the Worker, which are plain texts.
 export const readSettings = (file = SETTINGS_FILE) => {

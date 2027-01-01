@@ -137,7 +137,7 @@ export const startSource = async () => {
   await new Promise<void>((ready) => { server.listen(0, '127.0.0.1', ready); });
   const { port } = server.address() as { port: number };
   const env: Env = {
-    HOSTNAME: HOST, UPSTREAM: `http://127.0.0.1:${port}`, BUCKET: 'walkthru-earth', PREFIX: 'opensensor-space/dev', REGION: 'us-west-2', SETTINGS_CHECK: '', NEW_FILES: '2000', NEW_MIB: '64', DAY_MIB: '512',
+    HOSTNAME: HOST, UPSTREAM: `http://127.0.0.1:${port}`, BUCKET: 'walkthru-earth', PREFIX: 'opensensor-space/dev', REGION: 'us-west-2', SETTINGS_CHECK: '', NEW_FILES: '2000', NEW_MIB: '64', DAY_MIB: '512', NEW_PLACES: '25',
     ROLE_ARN: 'arn:aws:iam::walkthru-earth--gateway:role/FullAccess', MASTER_SECRET: MASTER, SOURCE_KEY,
     LIMITER: { limit: async ({ key }) => { limit.keys.push(key); return { success: limit.success }; } },
   };

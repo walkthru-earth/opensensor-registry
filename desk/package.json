@@ -1,0 +1,23 @@
+{
+  "name": "opensensor-desk-source",
+  "private": true,
+  "type": "module",
+  "license": "CC-BY-4.0",
+  "scripts": {
+    "check": "tsc && node desk.mjs production check && node desk.mjs development check",
+    "test": "node --test test/*.test.ts",
+    "test:local": "node --test local/*.test.ts",
+    "deploy": "node desk.mjs production deploy",
+    "deploy:dev": "node desk.mjs development deploy",
+    "secret": "node desk.mjs production secret",
+    "secret:dev": "node desk.mjs development secret",
+    "delete:dev": "node desk.mjs development delete"
+  },
+  "devDependencies": {
+    "typescript": "7.1.2",
+    "wrangler": "4.177.0"
+  },
+  "overrides": {
+    "ws": "8.23.4"
+  }
+}

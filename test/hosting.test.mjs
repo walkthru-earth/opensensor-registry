@@ -10,7 +10,7 @@ import { kindOf, movingSince } from '../gateway/src/files.ts';
 import { checkOf, secretOf } from '../gateway/src/keys.ts';
 import { allowMoving, checkLine, hostThing as realHostThing } from '../scripts/host-thing.mjs';
 import { parseEntry } from '../scripts/lib/entry.mjs';
-import { HOSTED_DEV_FILE, boardSettings, checkKeyFile, endedVersions, folderOf, MOVING_DEV_FILE, lateYeses, listsOf, movingError, nextQuarter, nextVersion, onBothSides, readDevSettings, readHosted, readMaster, readMoving, readSettings, strangersOf, textOf } from '../scripts/lib/hosting.mjs';
+import { HOSTED_DEV_FILE, boardSettings, checkKeyFile, endedVersions, folderOf, futureVersions, MOVING_DEV_FILE, lateYeses, listsOf, movingError, nextQuarter, nextVersion, onBothSides, readDevSettings, readHosted, readMaster, readMoving, readSettings, strangersOf, textOf } from '../scripts/lib/hosting.mjs';
 import { MAX_FILES, MAX_STORED } from '../scripts/lib/plan-guard.mjs';
 import { ROOT, checkout } from '../scripts/lib/spec.mjs';
 import { addressOf } from '../scripts/store-catalog.mjs';
@@ -370,6 +370,13 @@ test('a version that was used before is refused, however it comes back', () => {
   const bad = [[{ [A]: 5 }, {}, { [A]: 5 }], [{ [A]: 5 }, { [A]: 6 }, { [A]: 5 }], [{ [A]: 5 }, {}, { [A]: 4 }], [{ [A]: 5 }, { [A]: 4 }], [{ [A]: 5 }, {}, { [A]: 5 }, { [A]: 5, [B]: 1 }],
     [{ [A]: 5 }, { [A]: 6 }, { [A]: 5 }, { [A]: 6 }], [{ [A]: 5 }, 'broken', { [A]: 5 }]];
   for (const lists of bad) assert.deepEqual(endedVersions(historyOf(...lists).root), [A], JSON.stringify(lists));
+});
+
+test('no version was ever later than now, since the desk makes its own from the time', () => {
+  const now = Date.UTC(2027, 0, 1, 12);
+  const { root } = historyOf({ [A]: 20270101120000, [B]: 20270101120001 }, {});
+  assert.deepEqual([futureVersions(root, undefined, now), futureVersions(root, undefined, now + 1000)], [[B], []]);
+  for (const path of ['gateway/hosted.json', 'gateway/hosted-dev.json']) assert.deepEqual(futureVersions(ROOT, path), []);
 });
 
 test('taking the pull request back that ended a key is refused, and so is a checkout without its past', () => {

@@ -36,7 +36,7 @@ flowchart LR
 - A key of source.coop reaches a whole product and has no smaller scope [1]. So no board gets one. The Worker in `gateway/`
   holds the only key, and each board has a key that opens only its own folder.
 - The Worker takes only an upload. It cannot read, list or delete a file. People read the data at `data.source.coop`, not through it.
-- The Worker is apart from the one in `intake/`, which holds a key of GitHub.
+- The Worker is apart from the one in `intake/`, which holds a key of GitHub, and from [the desk](desk.md), which holds neither its secrets nor its database.
 
 ## Before you ask
 
@@ -190,7 +190,7 @@ In this order. Each answer has the form of an S3 store, and the app shows its co
 | A method other than PUT, a query | 405, 400 |
 | Signed with a key of a Thing in `gateway/hosted.json`, or else in [the database](#the-list-in-the-database) | 403 `AccessDenied` or `InvalidAccessKeyId`, and 503 when the database does not say |
 | The region, and a time at most 15 minutes away | 400 `AuthorizationHeaderMalformed`, 403 `RequestTimeTooSkewed` |
-| The signature over the path as it was sent and the signed headers | 403 `SignatureDoesNotMatch` |
+| The signature over the path as it was sent and the signed headers | 403 `SignatureDoesNotMatch`. For a Thing of the database this comes before the row above, and the answer is `InvalidAccessKeyId`, the same as for a Thing that is in no list |
 | A Thing of the database that is [on hold](#the-four-states) | 503 `ServiceUnavailable` |
 | At most 20 files in 60 seconds for each Thing [3] | 429 `SlowDown` |
 | The path is one exact name that a board writes for its own Thing | 403 `AccessDenied` |
@@ -368,7 +368,7 @@ before you go on, and keep the `/` at the end of each address.
 
 ## The list in the database
 
-A second list of hosted Things is in a small database at Cloudflare, D1, for Things that get a place without a change of this repository. **No Thing is in it yet**, and nothing here writes one.
+A second list of hosted Things is in a small database at Cloudflare, D1, for Things that get a place without a change of this repository. Only [the desk](desk.md) adds one, and it is closed. **No Thing is in it yet.**
 
 - **`gateway/hosted.json` comes first.** A Thing with a line there is never looked up in the database, so it does not wait for it and no fault of it can hold it up.
 - **For every other key the Worker asks once for each file**, by the UUID. So a change of the list counts from the next file on, with no deploy.
@@ -379,7 +379,7 @@ A second list of hosted Things is in a small database at Cloudflare, D1, for Thi
 
 ### The four states
 
-A Thing in the database has one of them. A Thing in `hosted.json` has none of these limits and states. **Nothing sets a state yet**, the daily workflow and a maintainer come later.
+A Thing in the database has one of them. **A Thing in `hosted.json` has none of these limits and states**, and a state in the database does nothing for it. To stop that one, [end its key](#end-the-key-of-one-thing). Nothing sets a state yet, the daily workflow and a maintainer come later.
 
 | State | In the line | What it may send | Above that, or else |
 | --- | --- | --- | --- |
@@ -392,9 +392,18 @@ A Thing in the database has one of them. A Thing in `hosted.json` has none of th
 - **Only a file that passed each other check counts.** Each try counts, also one that source.coop did not take or had already. A Collection, a guide and the second test file replace one that is there, so they count by their bytes only. **Each file counts as at least 4 KiB**, so very small ones are not free.
 - **For a new Thing each file is counted before it is written**, so many at once cannot pass the limit together. When that fails the answer is 503.
 - For a full Thing one file in 32 is counted, for 32 of them. So the sum of a day is rough, and the daily workflow has [the exact one](#a-thing-with-too-much-data). When that fails the file goes in all the same.
-- 2,000 files are about 10 days of a board, with a Parquet file and a File Item for each 15 minutes. A board sends its Collection only when no other file waits. So a card with more than that has sent no Collection when it starts to wait, and **the check
-  that makes a Thing full must work without one**.
+- 2,000 files are about 10 days of a board, with a Parquet file and a File Item for each 15 minutes. A board sends its Collection only when no other file waits. So a card with more than that has sent no Collection when it starts to wait, see
+  [how a new Thing becomes full](#how-a-new-thing-becomes-full).
 - The numbers are `NEW_FILES`, `NEW_MIB` and `DAY_MIB` in `gateway/wrangler.toml`, for both sides. A change needs a deploy. One that is missing or wrong is a 503 for the Things of the database alone.
+
+### How a new Thing becomes full
+
+Not built yet. These are the rules for the step that does it.
+
+- **It never needs a Collection.** The daily check looks at the data files and their File Items in the folder of the Thing. With at least one of each and no fault in them the Thing is full.
+- **A Collection that is missing is not there yet, and no fault.** It is no reason to wait, and it does not count for a hold after days with faults. When it is there, it must be valid.
+- **Full is not the same as listed.** The pages and the Catalog need the title and the place, which only the Collection has. So a Thing can be full today and come into the list some days later, when its card is empty.
+- opensensor-validator finds a Thing by its Collection today. It first needs a way to check a folder without one. That belongs there and not here, since this repository has no second version of a check.
 
 ### Its deploy and its limits
 

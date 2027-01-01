@@ -1,0 +1,148 @@
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { readFileSync, readdirSync } from 'node:fs';
+import { test } from 'node:test';
+import { handle as upload } from '../../gateway/src/index.ts';
+import { OVERWRITE, THING as HOSTED, boardPut } from '../../gateway/test/support.ts';
+import { readLanguages } from '../../scripts/lib/languages.mjs';
+import { NOTICE } from '../src/notice.ts';
+import { HOST, KEY, RECEIPT, THING, TURNSTILE, hashOf, start } from './support.ts';
+
+const log: string[] = [];
+for (const name of ['error', 'log', 'warn', 'info', 'debug'] as const) console[name] = (...parts) => { log.push(parts.join(' ')); };
+const REFUSED = { status: 403, body: { error: 'refused' } };
+const short = ({ status, body }: { status: number; body: object }) => ({ status, body });
+
+test('a person says yes on the page, the app gets the key once, and the board can use it', async () => {
+  const desk = await start();
+  assert.deepEqual(short(await desk.send('/v1/state')), { status: 200, body: { state: 'open' } });
+  assert.deepEqual(short(await desk.pass()), { status: 200, body: {} });
+  const answer = await desk.key();
+  assert.deepEqual([answer.status, Object.keys(answer.body), answer.headers['cache-control']], [200, ['secret'], 'no-store']);
+  assert.match(answer.body.secret, KEY);
+  assert.deepEqual(short(await desk.key()), REFUSED);
+  const sent = await upload(await boardPut(OVERWRITE.replace(HOSTED, THING), { key: THING, secret: answer.body.secret }), desk.gatewayEnv, desk.source.outside);
+  assert.equal(sent.status, 200);
+});
+
+test('many requests of the app at once get one key', async () => {
+  const desk = await start();
+  await desk.pass();
+  const answers = await Promise.all(Array.from({ length: 10 }, () => desk.key()));
+  assert.deepEqual([answers.filter(({ status }) => status === 200).length, answers.filter(({ status }) => status === 403).length], [1, 9]);
+});
+
+test('the desk is closed by its switch, and the page and the app hear it', async () => {
+  const desk = await start({}, 0);
+  assert.deepEqual(short(await desk.send('/v1/state')), { status: 200, body: { state: 'closed' } });
+  assert.deepEqual(short(await desk.pass()), { status: 503, body: { error: 'closed' } });
+  assert.deepEqual(short(await desk.key()), REFUSED);
+});
+
+test('nobody hears from the page or the app if a UUID is known', async () => {
+  const world = {
+    'not known': {}, 'in hosted.json': { thing: HOSTED }, 'in the registry': { index: () => new Response(`{"things":[{"id":"${THING}"}]}`) },
+    'in the store': { store: (url: URL) => new Response(`<ListBucketResult>${url.searchParams.get('prefix')?.startsWith('product/things/') ? '<Key>x</Key>' : ''}</ListBucketResult>`) },
+    'in the database': { line: true },
+  } as Record<string, { thing?: string; index?: () => Response; store?: (url: URL) => Response; line?: boolean }>;
+  const answers: Record<string, string> = {};
+  for (const [what, { thing = THING, line, ...state }] of Object.entries(world)) {
+    const desk = await start();
+    Object.assign(desk.state, state);
+    if (line) desk.sqlite.prepare('INSERT INTO things (id, version) VALUES (?, 1)').run(thing);
+    // A stranger has the UUID and no pass.
+    const stranger = await desk.key({ thing });
+    const page = await desk.pass({ thing });
+    // And one with another receipt than that of the page.
+    const other = await desk.key({ thing, receipt: RECEIPT.replace('0', '1') });
+    answers[what] = JSON.stringify([stranger, page, other]);
+    const own = await desk.key({ thing });
+    assert.deepEqual(short({ ...own, body: what === 'not known' ? {} : own.body }), what === 'not known' ? { status: 200, body: {} } : REFUSED, what);
+    // The same questions in the same order, whatever the answer is.
+    answers[`${what} questions`] = JSON.stringify([desk.asked.map(({ url }) => url.replaceAll(thing, 'id')), desk.inner.map((text) => text.split(' ')[0])]);
+  }
+  assert.equal(new Set(Object.entries(answers).filter(([what]) => !what.endsWith('questions')).map(([, text]) => text)).size, 1);
+  assert.equal(new Set(Object.entries(answers).filter(([what]) => what.endsWith('questions')).map(([, text]) => text)).size, 1);
+});
+
+test('when a list does not say, nobody gets a key and the pass stays', async () => {
+  const desk = await start();
+  await desk.pass();
+  const good = { ...desk.state };
+  const faults: Partial<typeof desk.state>[] = [
+    { index: () => new Response('', { status: 404 }) }, { index: () => new Response('<html>') }, { index: () => new Response('{"things":[') }, { index: () => new Response('', { status: 302, headers: { location: 'https://x.example' } }) },
+    { index: () => { throw new Error('canary-fault'); } }, { store: () => new Response('', { status: 503 }) }, { store: () => new Response('<Error/>') }, { store: () => new Response('<ListBucketResult>') }, { store: () => new Response('x'.repeat(70_000)) },
+  ];
+  for (const fault of faults) {
+    Object.assign(desk.state, good, fault);
+    assert.deepEqual(short(await desk.key()), { status: 503, body: { error: 'again' } });
+  }
+  Object.assign(desk.state, good);
+  assert.equal((await desk.key()).status, 200);
+});
+
+test('only a person on the page of this desk gives a yes', async () => {
+  const desk = await start();
+  for (const headers of [{}, { origin: 'https://evil.example' }, { origin: 'null' }, { origin: `http://${HOST}` }] as Record<string, string>[]) assert.deepEqual(short(await desk.pass({}, headers)), { status: 403, body: { error: 'origin' } });
+  for (const change of [{ thing: 'x' }, { thing: HOSTED.toUpperCase() }, { thing: [THING] }, { receipt: RECEIPT }, { receipt: 'A'.repeat(64) }, { notice: NOTICE - 1 }, { notice: String(NOTICE) }, { more: 1 }]) assert.deepEqual(short(await desk.pass(change)), { status: 400, body: { error: 'input' } }, JSON.stringify(change));
+  assert.equal(desk.asked.length, 0);
+  for (const change of [{ token: '' }, { token: 'x'.repeat(2049) }, { token: 1 }]) assert.deepEqual(short(await desk.pass(change)), { status: 403, body: { error: 'challenge' } });
+  assert.equal(desk.asked.length, 0);
+  for (const person of [{ success: false }, { hostname: 'opensensor-intake.example' }, { action: 'guest' }, { action: undefined }]) {
+    const before = { ...desk.state.person };
+    Object.assign(desk.state.person, person);
+    assert.deepEqual(short(await desk.pass()), { status: 403, body: { error: 'challenge' } }, JSON.stringify(person));
+    desk.state.person = before;
+  }
+  assert.deepEqual(desk.inner, []);
+  assert.deepEqual(JSON.parse(desk.asked[0].body), { secret: TURNSTILE, response: 'canary-token' });
+});
+
+test('a wrong request, a wrong way and too many requests end before anything is asked', async () => {
+  const desk = await start();
+  for (const [path, method] of [['/', 'GET'], ['/v1/key', 'GET'], ['/v1/state', 'POST'], ['/v1/pass', 'PUT'], ['/v1/key?thing=x', 'POST'], ['/key', 'POST'], ['/v1/look', 'POST'], ['/v1/key/', 'POST']]) assert.equal((await desk.send(path, method === 'GET' ? undefined : '{}', { method })).status, 404, `${method} ${path}`);
+  assert.equal(desk.limit.keys.length, 0);
+  for (const body of ['', 'x', '[]', 'null', '{}', { thing: THING }, { thing: THING, receipt: hashOf(RECEIPT) }, { thing: THING, receipt: RECEIPT, known: false }, { thing: 'x', receipt: RECEIPT }, 'x'.repeat(9000)]) assert.deepEqual(short(await desk.send('/v1/key', body, { method: 'POST' })), { status: 400, body: { error: 'input' } });
+  desk.limit.success = false;
+  for (const answer of [await desk.pass(), await desk.key(), await desk.send('/v1/state')]) assert.deepEqual(short(answer), { status: 429, body: { error: 'slow' } });
+  assert.deepEqual([desk.asked, desk.inner, new Set(desk.limit.keys)], [[], [], new Set(['192.0.2.7'])]);
+  desk.env.LIMITER = undefined as never;
+  assert.equal((await desk.key()).status, 503);
+});
+
+test('the key, the receipt and the secret of Turnstile are in no log, no address and no other answer', async () => {
+  log.length = 0;
+  const desk = await start();
+  const answers = [await desk.pass()];
+  const { body: { secret } } = await desk.key();
+  answers.push(await desk.key(), await desk.send('/v1/state'), await desk.pass({ token: '' }), await desk.key({ receipt: secret }));
+  desk.env.DESK = { fetch: async () => { throw new Error(`canary ${secret} ${RECEIPT}`); } };
+  answers.push(await desk.key(), await desk.send('/v1/state'));
+  desk.env.DESK = { fetch: async () => new Response(`{"secret":"${secret}"`) };
+  answers.push(await desk.key());
+  for (const hidden of [secret, RECEIPT, TURNSTILE]) {
+    for (const text of [log.join(), desk.asked.map(({ url }) => url).join(), JSON.stringify(answers)]) assert.ok(!text.includes(hidden));
+  }
+  // The gateway sees the hash alone.
+  assert.ok(!desk.inner.join().includes(RECEIPT) && desk.inner.join().includes(hashOf(RECEIPT)));
+  assert.deepEqual([...new Set(log)], ['the desk failed']);
+  for (const { headers } of answers) assert.equal(headers['cache-control'], 'no-store');
+  // And no code writes them anywhere.
+  const folder = new URL('../src/', import.meta.url);
+  const code = readdirSync(folder).map((name) => readFileSync(new URL(name, folder), 'utf8')).join('\n');
+  assert.doesNotMatch(code, /console\.(?!error\('the desk failed'\))|writeDataPoint|waitUntil|caches\b|access-control|MASTER_SECRET|SOURCE_KEY|THINGS\b/);
+});
+
+test('a desk never gets a key from the gateway of the other side', async () => {
+  const desk = await start({ GATEWAY: 'upload-dev.example.org' });
+  for (const answer of [await desk.send('/v1/state'), await desk.pass(), await desk.key()]) assert.deepEqual(short(answer), { status: 503, body: { error: 'again' } });
+});
+
+test('a new text of the notice gets a new number', () => {
+  const [english] = readLanguages();
+  const text = Object.entries(english.desk).filter(([name]) => name.startsWith('notice_') || name === 'send').map(([, value]) => value).join('\n');
+  // When this fails, raise NOTICE in src/notice.ts and add a line. Never change an old one, since it says what people said yes to.
+  const NOTICES: Record<number, string> = { 1: '6074ae7180af556e' };
+  assert.equal(createHash('sha256').update(text).digest('hex').slice(0, 16), NOTICES[NOTICE]);
+  assert.equal(Math.max(...Object.keys(NOTICES).map(Number)), NOTICE);
+});

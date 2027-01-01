@@ -5,7 +5,7 @@ import { secretOf } from '../src/keys.ts';
 import { HOST, MASTER, OTHER, OVERWRITE, THING, VERSION, boardPut, startSource } from '../test/support.ts';
 import { open } from './support.ts';
 
-const { host, prepare, database } = open('production');
+const { host, prepare, turn, database } = open('production');
 const source = await startSource();
 const { error } = console;
 console.error = () => {};
@@ -16,6 +16,16 @@ test('the step of a deploy makes the tables of production, and the Worker finds 
   prepare();
   const list = await database();
   assert.equal(await list.prepare('SELECT host FROM gateway').first('host'), host);
+  // The switch of the desk is off after a deploy, and moves only with the name of its own gateway.
+  const isOpen = () => list.prepare('SELECT is_open FROM gateway').first('is_open');
+  assert.equal(await isOpen(), 0);
+  turn(true);
+  prepare();
+  assert.equal(await isOpen(), 1, 'a deploy leaves it as it is');
+  assert.throws(() => turn(false, 'upload-dev.example.org'), /belongs to .* Nothing was changed/);
+  assert.equal(await isOpen(), 1);
+  turn(false);
+  assert.equal(await isOpen(), 0);
   const send = async (key: string, change = {}) => {
     const answer = await handle(await boardPut(OVERWRITE.replace(THING, key), { key, ...change }), { ...source.env, THINGS: list }, source.outside);
     return [answer.status, /<Code>([^<]*)<\/Code>/.exec(await answer.text())?.[1]];
@@ -27,7 +37,7 @@ test('the step of a deploy makes the tables of production, and the Worker finds 
   assert.deepEqual(await send(OTHER), [403, 'InvalidAccessKeyId'], 'an empty list');
   await list.prepare('INSERT INTO things (id, version) VALUES (?1, ?2)').bind(OTHER, VERSION).run();
   assert.deepEqual(await send(OTHER), [200, undefined]);
-  assert.deepEqual(await send(OTHER, { secret: await secretOf(MASTER, OTHER, VERSION + 1) }), [403, 'SignatureDoesNotMatch']);
+  assert.deepEqual(await send(OTHER, { secret: await secretOf(MASTER, OTHER, VERSION + 1) }), [403, 'InvalidAccessKeyId']);
   await assert.rejects(list.prepare('UPDATE things SET version = version - 1').run(), /rises/);
   await assert.rejects(list.prepare('REPLACE INTO things (id, version) VALUES (?1, 1)').bind(OTHER).run(), /never replaced/);
   await assert.rejects(list.prepare('REPLACE INTO things (id, version) VALUES (?1, ?2)').bind(OTHER, VERSION + 1).run(), /never replaced/);

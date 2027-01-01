@@ -3,7 +3,7 @@
 // and the Worker opens the pull request at once, as the GitHub App. It keeps nothing, and asks for no contact.
 // The order is the rate limit in index.ts, the origin, the settings, the shape and size, the proof of a person, then GitHub
 // and last the store the guest names. So a script reaches neither GitHub nor a store.
-import { isPerson, readJson, reply } from './common.ts';
+import { bodyOf, isPerson, reply } from './common.ts';
 import { attemptOf, signIn, type App, type Pull } from './github.ts';
 import { COLLECTION, EMAIL_IN_NOTES, HIDDEN, HIDDEN_IN_NOTES, PUBLIC_LIMITS, SEEN, UUID } from './rules.ts';
 import { isPublic, lookAt } from './store.ts';
@@ -22,8 +22,6 @@ export const MAX_OPEN = 20;
 // one gives it up.
 export const GO_ON = 300;
 export const LEFT_OVER = 600;
-// Milliseconds for the body, which has at most 8 KiB.
-const BODY_MS = 10_000;
 // The same limit as in scripts/lib/entry.mjs.
 const MAX_ENTRY_BYTES = 4096;
 
@@ -108,11 +106,6 @@ const propose = async (entry: GuestEntry, app: App, fetcher: typeof fetch, clock
   if (!winner) throw new Error('GitHub refused the pull request');
   return pending(winner.number);
 };
-
-// A body that does not arrive in time counts as none.
-const bodyOf = (request: Request) => Promise.race([readJson(request), new Promise<undefined>((done) => {
-  AbortSignal.timeout(BODY_MS).addEventListener('abort', () => done(undefined));
-})]);
 
 export const guest = async (request: Request, env: GuestEnv, fetcher: typeof fetch, clock: () => number) => {
   if (request.headers.get('origin') !== `https://${env.HOSTNAME}`) return reply(403, { error: 'origin' });
