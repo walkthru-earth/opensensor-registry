@@ -3,6 +3,7 @@
 // catalog.json, README.md, AGENTS.md, index.json, index.html, favicon.ico, brand/, admin/ when the repository has one, and
 // a folder with an index.html for each other language of intake/public/lang/.
 // A Thing that fails its check stays in index.json with its status and errors, and leaves catalog.json after 30 days.
+// A Thing that got its place from the desk is in it with no entry and a neutral name, docs/hosting.md#the-public-list.
 // An entry that points at a place for tests is left out of all of it, docs/environments.md.
 // SITE_URL, when set, is where the site is published. The build reads the last index.json there and names it in catalog.json,
 // and the pages name each other and the Portolan browser with it.
@@ -18,21 +19,24 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { adminErrors, brandErrors, withGuestLink } from './lib/admin.mjs';
-import { checkThings, stacErrors } from './lib/collection.mjs';
+import { BUDGET_MS, checkThings, stacErrors } from './lib/collection.mjs';
 import { developmentStore, entriesIn, foldersOf } from './lib/development.mjs';
 import { entryNames, readEntry } from './lib/entry.mjs';
 import { lastRead, loadHistory, siteOf } from './lib/history.mjs';
+import { listsOf, readSettings } from './lib/hosting.mjs';
 import { LANGUAGES, readLanguages } from './lib/languages.mjs';
+import { deskEntries, foldersOfIndex, readUnlisted } from './lib/listed.mjs';
 import { buildCatalog, buildIndex, indexText, isCarried, renderAgents, renderPages, renderReadme } from './lib/network.mjs';
 import { PLACES } from './lib/places.mjs';
 import { ROOT, loadSpec } from './lib/spec.mjs';
 import { selfTest } from './lib/store.mjs';
 import { complain, printable, say } from './lib/text.mjs';
+import { usedThings } from './lib/used.mjs';
 
 // The font and the pictures that the page and the form both use.
 const BRAND = join(ROOT, 'brand');
 
-export const build = async ({ things, out, admin, brand = BRAND, languages = LANGUAGES, now, site, form = false, guest = false, options }) => {
+export const build = async ({ things, out, admin, brand = BRAND, languages = LANGUAGES, now, site, form = false, guest = false, desk = async () => ({ entries: [] }), options }) => {
   const hasAdmin = existsSync(admin);
   const changed = [...brandErrors(brand), ...(hasAdmin ? adminErrors(admin) : [])];
   if (changed.length > 0) throw new Error(changed.join(', '));
@@ -42,12 +46,17 @@ export const build = async ({ things, out, admin, brand = BRAND, languages = LAN
   // First, since it says which Things were read longest ago.
   const history = await loadHistory(site, options);
   const entries = entryNames(things).map((name) => readEntry(things, name));
-  const checked = await checkThings(entries, spec, { shuffle: now, lastRead: (entry) => lastRead(entry, history, now), ...options });
+  const given = { shuffle: now, lastRead: (entry) => lastRead(entry, history, now), ...options };
+  const end = Date.now() + (options?.budgetMs ?? BUDGET_MS);
+  const checked = await checkThings(entries, spec, given);
+  // After the entries and with the time that they left, so many new Things take none from those. Without time each one stays as the last index has it.
+  const { entries: own, lists } = await desk(history);
+  if (own.length > 0) checked.push(...await checkThings(own, spec, { ...given, lists, budgetMs: Math.max(0, end - Date.now()) }));
   // A test never shows in the public list, not even as a Thing that fails and not for the 30 days of one that did pass.
   const results = checked.filter(({ misplaced }) => !misplaced);
-  for (const { name, errors: [why] } of checked.filter(({ misplaced }) => misplaced)) {
-    say(`left out ${name}, ${why}`);
-    if (process.env.GITHUB_ACTIONS) console.log(`::error title=Entry left out::${printable(name).replaceAll('%', '%25')} is not in the right place, see the log of the build step`);
+  for (const { name, id, errors: [why] } of checked.filter(({ misplaced }) => misplaced)) {
+    say(`left out ${name ?? `thing=${id}`}, ${why}`);
+    if (name !== null && process.env.GITHUB_ACTIONS) console.log(`::error title=Entry left out::${printable(name).replaceAll('%', '%25')} is not in the right place, see the log of the build step`);
   }
   const index = buildIndex(results, spec, now, history);
   const catalog = buildCatalog(index, spec, site);
@@ -73,6 +82,36 @@ export const build = async ({ things, out, admin, brand = BRAND, languages = LAN
   if (hasAdmin) copy(admin, 'admin');
   if (hasAdmin && guest) writeFileSync(join(out, 'admin/index.html'), withGuestLink(readFileSync(join(admin, 'index.html'), 'utf8')));
   return index;
+};
+
+const sharedStore = () => {
+  const { UPSTREAM, BUCKET, PREFIX } = readSettings();
+  return `${UPSTREAM}/${BUCKET}/${PREFIX}`;
+};
+// The Things of the desk in the shared store, docs/hosting.md#the-public-list. No fault here stops the build. Without a listing those of the last index are
+// looked at, and when it is not known whom a person took out, none is shown.
+export const deskThings = async (history, { place = sharedStore, listing = (store) => foldersOf(store, { development: false }), used = usedThings, unlisted = readUnlisted, ms = 60_000 } = {}) => {
+  const warn = (text) => {
+    say(`warning, ${text}`);
+    if (process.env.GITHUB_ACTIONS) console.log(`::warning title=Things with no entry::${printable(text).replaceAll('%', '%25')}`);
+  };
+  try {
+    const store = place();
+    const known = { store, used: used(), unlisted: unlisted() };
+    let timer;
+    const folders = await Promise.race([listing(store), new Promise((_, fail) => { timer = setTimeout(() => fail(new Error('it took too long')), ms); })])
+      .catch((e) => {
+        warn(`the shared store gave no listing, ${e.message}. Those of the last index are looked at`);
+        return foldersOfIndex(history, store);
+      }).finally(() => clearTimeout(timer));
+    const entries = deskEntries({ folders, ...known });
+    // The desk gives a place to a Thing that does not move only, so each of these is one with no yes for that.
+    const { hosted, moving } = listsOf();
+    return { entries, lists: { hosted: { ...hosted, ...Object.fromEntries(entries.map(({ id }) => [id, 1])) }, moving } };
+  } catch (e) {
+    warn(`no Thing without an entry is shown in this run, ${e.message}`);
+    return { entries: [] };
+  }
 };
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
@@ -102,6 +141,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const index = isDev ? await buildDevelopment() : await build({
     things: join(ROOT, 'things'), out, admin: join(ROOT, 'admin'), now,
     site: siteOf(process.env.SITE_URL), form: process.env.FORM_SIGN_IN === 'true', guest: process.env.FORM_GUEST === 'true',
+    desk: deskThings,
   });
   const { things, history } = index;
   if (history.message) {
@@ -109,7 +149,8 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     if (process.env.GITHUB_ACTIONS && history.status !== 'off') console.log(`::warning title=History::${printable(history.message).replaceAll('%', '%25')}`);
   }
   let unread = 0;
-  for (const { entry, status, errors, warnings, stale, store_checked: checked, last_checked: read } of things) {
+  for (const { id, entry: file, status, errors, warnings, stale, store_checked: checked, last_checked: read } of things) {
+    const entry = file ?? `thing=${id}, with no entry`;
     const late = status === 'unread' || isCarried({ last_checked: read }, index);
     if (late) unread += 1;
     say(`${status} ${entry}${stale ? ', still linked' : ''}${late ? `, not read in this run, last read ${read ?? 'never'}` : ''}`);
@@ -127,4 +168,6 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   }
   const linked = things.filter((t) => t.status === 'valid' || t.stale).length;
   say(`${things.length} Things, ${linked} linked in the Catalog. Written to ${out}`);
+  // A listing that got no answer still runs, and would keep the process alive.
+  process.exit();
 }

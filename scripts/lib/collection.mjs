@@ -177,7 +177,7 @@ export const checkThings = async (entries, spec, { budgetMs = BUDGET_MS, shuffle
   // Read here, so that a fault in our own lists stops the run and marks no Thing.
   const lists = options.lists ?? listsOf(options.side);
   const results = [];
-  const rank = ({ name }) => (shuffle ? createHash('sha256').update(`${shuffle} ${name}`).digest('hex') : '');
+  const rank = ({ name, id }) => (shuffle ? createHash('sha256').update(`${shuffle} ${name ?? id}`).digest('hex') : '');
   const order = [...entries.entries()].map(([at, entry]) => ({ at, entry, read: lastRead(entry), rank: rank(entry) }));
   order.sort((a, b) => a.read - b.read || (a.rank < b.rank ? -1 : Number(a.rank > b.rank)));
   const queue = order.values();

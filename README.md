@@ -186,7 +186,7 @@ start it later. It also runs when a change in `things/` is merged. **Run workflo
 | File | Content |
 | --- | --- |
 | `catalog.json` | A STAC root Catalog with one absolute `child` link for each Thing, and a `self` link when `SITE_URL` is set |
-| `index.json` | Every registered Thing, valid or not |
+| `index.json` | Every registered Thing, valid or not, and [those with no entry](docs/hosting.md#the-public-list) |
 | `index.html` | The network page, which lists them in English |
 | `ar-EG/index.html` | The same page in Egyptian Arabic, from right to left. Each other file in `intake/public/lang/` gives one such folder, [docs/languages.md](docs/languages.md) |
 | `README.md`, `AGENTS.md` | The two guides the Portolan profile asks for beside a Catalog, in English |

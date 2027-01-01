@@ -4,13 +4,13 @@ The list of files is in the [README](../README.md#what-the-build-writes).
 
 ## The fields of index.json
 
-`index.json` has `generated`, `spec_commit`, `history` and `things`. Each Thing has
+`index.json` has each Thing with an entry, and those of [the public list](hosting.md#the-public-list) that have none. It has `generated`, `spec_commit`, `history` and `things`. Each Thing has
 these fields. The last two rows are `null` for a Thing that is neither valid nor
 stale.
 
 | Field | Meaning |
 | --- | --- |
-| `id`, `entry`, `collection` | The UUID, the file here and the address of the Collection |
+| `id`, `entry`, `collection` | The UUID, the file here and the address of the Collection. `entry` is `null` for a Thing that has none. Its `title` is then a neutral name, and its `errors` and `warnings` have the numbers of the rules only |
 | `invalid_since`, `unreachable_since` | When it first failed that way. Both are kept until it is valid again or its address changes |
 | `unread_ms` | How much of the time since the first failure does not count to the 30 days, in milliseconds, since the runs had no time to read the Thing or to check its marked store. It is added at the next read, and is 0 while the Thing does not fail |
 | `stale` | `true` when it fails and is still linked with its last known data |

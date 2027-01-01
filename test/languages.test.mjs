@@ -34,7 +34,7 @@ test('the English texts are those of the network page', () => {
   const time = '2026-12-27T02:41:00Z';
   const thing = (status, more) => ({ title: 'A', collection: 'https://store.example/', status, mobility: 'fixed', last_checked: time, ...more });
   const old = { stale: true, last_checked: '2026-12-26T02:41:00Z' };
-  const things = [thing('valid'), thing('invalid', { mobility: 'moving' }), thing('unreachable', old), thing('unread')];
+  const things = [thing('valid'), thing('invalid', { mobility: 'moving' }), thing('unreachable', old), thing('unread'), thing('valid', { id: '3f2b9c1e-6a7d-4e58-9b1c-2d4f6a8e0c13', entry: null })];
   const row = (status, mobility) => ['A', status, mobility];
   const stale = fill(n.status_stale, { status: n.status_unreachable });
   const html = renderPages({ generated: time, things }, languages, { form: true, site: 'https://net.example' })['index.html'];
@@ -44,6 +44,7 @@ test('the English texts are those of the network page', () => {
     n.head_thing, n.head_status, n.head_mobility, n.head_cell, n.head_since, n.head_updated,
     ...row(n.status_valid, n.mobility_fixed), ...row(n.status_invalid, n.mobility_moving),
     ...row(fill(n.status_carried, { status: stale, date: '2026-12-26' }), n.mobility_fixed), ...row(n.status_unread, n.mobility_fixed),
+    fill(n.new_sensor, { start: '3f2b9c1e' }), n.status_valid, n.mobility_fixed,
     fill(n.grace, { days: GRACE_DAYS }), fill(n.last_run, { time: '2026-12-27 02:41 UTC' }), fill(en.shared.made_by, MAKER),
   ]);
 });

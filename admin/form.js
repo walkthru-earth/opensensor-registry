@@ -20,12 +20,12 @@
     return { collection: (TEXTS[lang] ?? TEXTS[lang.split('-')[0]] ?? TEXTS.en)[key] };
   };
 
-  // Each registered Thing is in the index of this site. Without the index the save goes on, and the check on GitHub decides.
+  // Each registered Thing is in the index of this site. One with no entry is there too, and it may still get one. Without the index the save goes on, and the check on GitHub decides.
   let index;
   const isListed = async (thing) => {
     index ??= fetch('../index.json', { cache: 'no-cache', signal: AbortSignal.timeout(5000) })
       .then((answer) => answer.json())
-      .then(({ things }) => new Set(things.map(({ id }) => id)))
+      .then(({ things }) => new Set(things.filter(({ entry }) => entry !== null).map(({ id }) => id)))
       .catch(() => new Set());
     return (await index).has(thing);
   };

@@ -1,0 +1,211 @@
+// The Things in the public list that have no entry, from the folders of a shared store to each file of the site. The good
+// Collection is an example of the pinned stac-opensensor. Nothing leaves this computer.
+import assert from 'node:assert/strict';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, describe, test } from 'node:test';
+import YAML from 'yaml';
+import { build, deskThings } from '../scripts/build.mjs';
+import { readHosted } from '../scripts/lib/hosting.mjs';
+import { UNLISTED_FILE, deskEntries, foldersOfIndex, neutralTitle, readUnlisted, shownOf, unlistedText } from '../scripts/lib/listed.mjs';
+import { ROOT, loadSpec } from '../scripts/lib/spec.mjs';
+import { copyOf, guidesOf } from '../scripts/network-copy.mjs';
+import { checkOnce } from './quick.mjs';
+
+const spec = await loadSpec();
+const scratch = mkdtempSync(join(tmpdir(), 'registry-listed-'));
+after(() => rmSync(scratch, { recursive: true, force: true }));
+
+const ID = '3f2b9c1e-6a7d-4e58-9b1c-2d4f6a8e0c13';
+const MOVING = '7c1e4b9a-3d52-4f86-a0b7-e9d2c5f81a46';
+const SITE = 'https://registry.opensensor.space';
+const STORE = 'https://data.source.coop/walkthru-earth/opensensor-space/dev';
+const urlOf = (id, store = STORE) => `${store}/thing=${id}/collection.json`;
+const example = (id) => JSON.parse(readFileSync(join(spec.folder, 'examples', `thing=${id}`, 'collection.json')));
+// Each text that an owner types has this word in it.
+const BAD = 'Badword';
+const typed = (id = ID) => {
+  const doc = example(id);
+  doc.title = `${BAD} title`;
+  doc.description = `${BAD} description`;
+  doc.keywords = [...doc.keywords, `${BAD} keyword`];
+  doc.providers = doc.providers.map((p) => ({ ...p, name: `${BAD} ${p.name}`, description: BAD }));
+  return doc;
+};
+const day = (n) => new Date(Date.UTC(2026, 11, 1) + n * 86_400_000).toISOString();
+const good = { status: 'valid', errors: [], warnings: [], complete: true };
+const none = { ended: [], taken: [] };
+const folders = (...ids) => async () => ids.map((id) => `thing=${id}`);
+
+// One run of the build a day, with the index of the day before. pages has the documents of the stores.
+const network = (name, { things = {}, form } = {}) => {
+  const [at, out] = [join(scratch, `${name}-things`), join(scratch, name)];
+  mkdirSync(at);
+  for (const [id, text] of Object.entries(things)) writeFileSync(join(at, `${id}.yaml`), text);
+  let last;
+  return {
+    at, out,
+    run: async (n, { pages = {}, store = good, listing = folders(ID), used = () => none, unlisted = () => [], place = () => STORE, budgetMs, desk } = {}) => {
+      const answers = { ...Object.fromEntries(Object.entries(pages).map(([url, doc]) => [url, JSON.stringify(doc)])), ...(last ? { [`${SITE}/index.json`]: last } : {}) };
+      const asked = [];
+      const fetcher = async (url) => { asked.push(url); return url in answers ? new Response(answers[url]) : new Response('', { status: 404 }); };
+      const index = await build({
+        things: at, out, admin: join(scratch, 'none'), now: day(n), site: SITE, form,
+        desk: desk ?? ((history) => deskThings(history, { place, listing, used, unlisted, ms: 50 })),
+        options: { fetcher, waitMs: 0, store: async () => store, checkCollection: checkOnce, budgetMs },
+      });
+      last = readFileSync(join(out, 'index.json'), 'utf8');
+      const texts = readdirSync(out, { recursive: true }).filter((path) => /\.(json|html|md)$/.test(path)).map((path) => readFileSync(join(out, path), 'utf8')).join('\n');
+      return { index, texts, asked, thing: index.things.find((t) => t.id === ID), page: readFileSync(join(out, 'index.html'), 'utf8'), arabic: readFileSync(join(out, 'ar-EG/index.html'), 'utf8'), catalog: JSON.parse(readFileSync(join(out, 'catalog.json'), 'utf8')) };
+    },
+  };
+};
+const childrenOf = ({ catalog }) => catalog.links.filter((l) => l.rel === 'child').map((l) => [l.href, l.title]);
+
+// Each has folders of its own, so some run at the same time.
+describe('the public list', { concurrency: 3 }, () => {
+  test('a Thing of the desk is in the list with a neutral name, and no text of its owner is in any file', async () => {
+    const { thing, texts, page, arabic, catalog, index } = await network('neutral').run(0, { pages: { [urlOf(ID)]: typed() }, store: { ...good, warnings: [`OST-LNK-002 ${BAD}`, `OST-LNK-002 again ${BAD}`, `${BAD} and no rule`] } });
+    assert.deepEqual([thing.entry, thing.title, thing.status, thing.collection], [null, 'New sensor 3f2b9c1e', 'valid', urlOf(ID)]);
+    assert.deepEqual(thing.warnings, ['OST-LNK-002', 'see the log of the build']);
+    assert.match(thing.grid_code, /^H3-88/);
+    assert.deepEqual(childrenOf({ catalog }), [[urlOf(ID), 'New sensor 3f2b9c1e']]);
+    assert.doesNotMatch(texts, new RegExp(BAD, 'i'));
+    // The page says it in its language, and the row keeps its address.
+    assert.match(page, new RegExp(`<tr id="${ID}">\\n<td><a href="${urlOf(ID)}">New sensor <bdi dir="ltr">3f2b9c1e</bdi></a></td>`));
+    assert.match(arabic, />حساس جديد <bdi dir="ltr">3f2b9c1e<\/bdi><\/a>/);
+    // The copy at the root of the product is made from the same two files.
+    const copy = copyOf(catalog, 'https://data.source.coop/walkthru-earth/opensensor-space');
+    const guides = guidesOf(copy, index, spec.portolan);
+    assert.match(guides['README.md'], /\[New sensor 3f2b9c1e\]/);
+    assert.doesNotMatch(JSON.stringify([copy, guides]), new RegExp(BAD, 'i'));
+  });
+
+  test('its own name comes with an entry, and it goes when a person takes the entry out again', async () => {
+    const net = network('named');
+    const pages = { [urlOf(ID)]: typed() };
+    assert.equal((await net.run(0, { pages })).thing.title, 'New sensor 3f2b9c1e');
+    writeFileSync(join(net.at, `${ID}.yaml`), `collection: ${urlOf(ID)}\nguest: true\n`);
+    const used = () => ({ ended: [], taken: [ID] });
+    const named = await net.run(1, { pages, used });
+    assert.deepEqual(named.index.things.map((t) => [t.entry, t.title]), [[`things/${ID}.yaml`, `${BAD} title`]]);
+    assert.match(named.page, new RegExp(`${BAD} title`));
+    rmSync(join(net.at, `${ID}.yaml`));
+    assert.deepEqual((await net.run(2, { pages, used })).index.things, []);
+  });
+
+  test('it comes in with its first check that is good and complete, and no fault before that is shown', async () => {
+    const net = network('first');
+    const pages = { [urlOf(ID)]: typed() };
+    for (const [n, given] of [
+      [0, { pages: {} }], [1, { pages: { [urlOf(ID)]: { type: 'Collection' } } }], [2, { pages, store: { ...good, complete: false } }],
+      [3, { pages, store: { status: 'invalid', errors: [`OST-PAR-001 ${BAD}`], warnings: [], complete: true } }], [4, { pages, budgetMs: 0 }],
+    ]) {
+      const { index, texts } = await net.run(n, given);
+      assert.deepEqual(index.things, [], String(n));
+      assert.ok(!texts.includes(ID), String(n));
+    }
+    assert.equal((await net.run(5, { pages })).thing.status, 'valid');
+    // Then a day with less is no reason to leave.
+    assert.equal((await net.run(6, { pages, store: { ...good, complete: false } })).thing.status, 'valid');
+  });
+
+  test('a fault of one that is listed shows its rule only, and after 30 days it leaves and can come back', async () => {
+    const net = network('grace');
+    const pages = { [urlOf(ID)]: typed() };
+    await net.run(0, { pages });
+    const bad = { status: 'invalid', errors: [`OST-PAR-001 ${BAD}`, `a fault with ${BAD}`], warnings: [], complete: true };
+    for (const n of [1, 29, 30]) {
+      const { thing, texts } = await net.run(n, { pages, store: bad });
+      assert.deepEqual([thing.status, thing.stale, thing.title], ['invalid', true, 'New sensor 3f2b9c1e'], String(n));
+      assert.deepEqual([thing.errors, thing.store_mark.errors], [['OST-PAR-001', 'see the log of the build'], ['OST-PAR-001', 'see the log of the build']]);
+      assert.doesNotMatch(texts, new RegExp(BAD, 'i'));
+    }
+    for (const n of [31, 32]) assert.deepEqual((await net.run(n, { pages, store: bad })).index.things, [], String(n));
+    assert.equal((await net.run(33, { pages })).thing.status, 'valid');
+  });
+
+  test('one that a person took out, that moves or that names another place is not shown, also when it was the day before', async () => {
+    const pages = { [urlOf(ID)]: typed() };
+    for (const [what, given] of [
+      ['unlisted', { pages, unlisted: () => [ID] }], ['its entry went', { pages, used: () => ({ ended: [], taken: [ID] }) }], ['in hosted.json', { pages, used: () => ({ ended: [[ID, 1]], taken: [] }) }],
+      ['its folder went', { pages, listing: folders() }], ['not known whom', { pages, unlisted: () => { throw new Error('x'); } }], ['no past', { pages, used: () => { throw new Error('no full history'); } }],
+    ]) {
+      const net = network(`out-${what.replaceAll(' ', '-')}`);
+      assert.equal((await net.run(0, { pages })).index.things.length, 1);
+      const { index, texts } = await net.run(1, given);
+      assert.deepEqual(index.things, [], what);
+      assert.ok(!texts.includes(ID), what);
+    }
+    const moving = await network('moving').run(0, { pages: { [urlOf(MOVING)]: typed(MOVING) }, listing: folders(MOVING) });
+    assert.ok(moving.asked.includes(urlOf(MOVING)));
+    assert.deepEqual(moving.index.things, []);
+  });
+
+  test('no fault of the store or of these Things changes what is said about the entries', async () => {
+    const other = 'https://store.example/net';
+    const entry = `collection: ${urlOf(ID, other)}\ncontact: octocat\n`;
+    const pages = { [urlOf(ID, other)]: example(ID) };
+    const alone = await network('alone', { things: { [ID]: entry } }).run(0, { pages, desk: async () => ({ entries: [] }) });
+    const NEW = '00000000-0000-4000-8000-000000000001';
+    for (const [n, given] of [
+      { listing: async () => { throw new Error('HTTP 503'); } }, { listing: () => new Promise(() => {}) }, { used: () => { throw new Error('no'); } }, { place: () => { throw new Error('no'); } }, { listing: folders(NEW) },
+    ].entries()) {
+      const { index } = await network(`beside-${n}`, { things: { [ID]: entry } }).run(0, { pages, ...given });
+      assert.deepEqual(index.things, alone.index.things, String(n));
+    }
+  });
+
+  test('without a listing the Things of the last index are looked at, and a person still takes one out', async () => {
+    const pages = { [urlOf(ID)]: typed() };
+    const listing = async () => { throw new Error('HTTP 503'); };
+    const net = network('no-listing');
+    await net.run(0, { pages });
+    assert.equal((await net.run(1, { pages, listing })).thing.title, 'New sensor 3f2b9c1e');
+    // Without the time for it, it stays as the last index has it.
+    const late = await net.run(2, { pages, listing, budgetMs: 0 });
+    assert.deepEqual([late.thing.title, late.thing.last_checked, late.thing.status], ['New sensor 3f2b9c1e', day(1), 'valid']);
+    assert.deepEqual((await net.run(3, { pages, listing, unlisted: () => [ID] })).index.things, []);
+    // Only what stands in the index as such a Thing of this store counts.
+    const things = [{ id: ID, entry: null, collection: urlOf(ID) }, { id: MOVING, entry: null, collection: urlOf(MOVING, 'https://evil.example') }, { id: 'x', entry: 'things/x.yaml', collection: urlOf('x') }, { id: 'y', collection: urlOf('y') }];
+    assert.deepEqual(foldersOfIndex({ things: new Map(things.map((t) => [t.id, t])) }, STORE), [`thing=${ID}`]);
+  });
+
+  test('the entries come first, and these Things get the time that is left', async () => {
+    const other = 'https://store.example/net';
+    const net = network('order', { things: { [MOVING]: `collection: ${urlOf(MOVING, other)}\ncontact: octocat\n` } });
+    const { asked } = await net.run(0, { pages: { [urlOf(MOVING, other)]: example(MOVING), [urlOf(ID)]: typed() } });
+    const of = (url) => asked.indexOf(url);
+    assert.ok(of(urlOf(MOVING, other)) >= 0 && of(urlOf(MOVING, other)) < of(urlOf(ID)));
+  });
+
+  test('only the folder of a Thing that no person had in hand gives an entry', () => {
+    const [A, B, C, D] = [1, 2, 3, 4].map((n) => `00000000-0000-4000-8000-00000000000${n}`);
+    const entries = deskEntries({
+      folders: [...[D, A, B, C, A].map((id) => `thing=${id}`), 'thing=x', `thing=${ID.toUpperCase()}`, `x/thing=${ID}`, '_probe', 'openaq'], store: STORE,
+      used: { ended: [[A, 5]], taken: [B] }, unlisted: [C],
+    });
+    assert.deepEqual(entries, [{ name: null, id: D, entry: { collection: urlOf(D) }, errors: [] }]);
+    assert.equal(neutralTitle(D), 'New sensor 00000000');
+    // An entry of a person goes through as it is.
+    const thing = { entry: 'things/x.yaml', status: 'invalid', errors: [BAD] };
+    assert.equal(shownOf(thing), thing);
+  });
+
+  test('the list of those taken out is in order and holds UUIDs only, and the build has the past that it needs', () => {
+    const hosted = Object.keys(readHosted());
+    for (const id of readUnlisted()) assert.ok(!hosted.includes(id), id);
+    assert.equal(readFileSync(UNLISTED_FILE, 'utf8'), unlistedText(readUnlisted()));
+    const file = join(scratch, 'unlisted.json');
+    for (const text of ['{}', '[1]', '["x"]\n', `["${ID}"]`, `[\n  "${MOVING}",\n  "${ID}"\n]\n`, `[\n  "${ID}",\n  "${ID}"\n]\n`, '[', JSON.stringify([ID.toUpperCase()], null, 2)]) {
+      writeFileSync(file, text);
+      assert.throws(() => readUnlisted(file), undefined, text);
+    }
+    writeFileSync(file, unlistedText([MOVING, ID]));
+    assert.deepEqual(readUnlisted(file), [ID, MOVING]);
+    assert.ok(existsSync(UNLISTED_FILE));
+    const { jobs } = YAML.parse(readFileSync(join(ROOT, '.github/workflows/publish.yml'), 'utf8'));
+    assert.equal(jobs.build.steps.find((s) => s.uses?.startsWith('actions/checkout@')).with['fetch-depth'], 0);
+  });
+});

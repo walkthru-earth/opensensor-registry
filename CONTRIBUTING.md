@@ -30,15 +30,16 @@ another host, and the first entry holds that UUID. Before you merge a new entry
    `gateway/hosted.json`, or be a Thing of Walkthru.Earth. Compare the author with the issue that asked for
    [the place](docs/hosting.md). When the Thing moves, that issue can be missing, since its owner may ask by mail. Its line
    in `gateway/moving.json` is the yes then, and nothing in the pull request may tie a name to it that its author did not give.
+   A Thing that got its place from the desk is in no file and in no issue. It gets an entry from a maintainer only, [with `guest`](docs/hosting.md#the-public-list).
 
 ### Remove a Thing
 
 - Your GitHub username is the contact. Open a pull request that deletes the file.
 - You sent it without a GitHub account and gave no contact. Write to the address on the page where you sent it,
   see [docs/guest.md](docs/guest.md#the-entry-on-main).
-- The entry has `guest`, the contact is an email address, or you are someone else with a reason, such as
+- There is no entry, the entry has `guest`, the contact is an email address, or you are someone else with a reason, such as
   the person who lives where the Thing stands. Open an issue with the form **Remove a
-  Thing**. A maintainer checks it and opens the pull request that deletes the file.
+  Thing**. A maintainer checks it and opens the pull request that deletes the file, or [takes it out of the list](docs/hosting.md#the-public-list).
 
 For a [hosted Thing](docs/hosting.md#take-the-files-of-one-thing-down) a maintainer also deletes the data when
 the request asks for it, within 30 days of the request.
