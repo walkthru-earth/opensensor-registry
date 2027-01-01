@@ -48,6 +48,11 @@ plain file name that ends in `.png`, `.jpg`, `.jpeg` or `.webp`, in lower case.
 
 The [table in the README](../README.md#the-check-of-the-store) has the effect of each rule.
 
+A Thing can change between fixed and moving, and its finished files stay as they are. So each File Item is compared with the
+footer of its own file, and one that differs is `OST-ITM-008`, which marks the Thing. The Collection names the mobility of the
+newest file that has a File Item. When it does not, that is only the warning `OST-COL-009`, since a board writes the file first and the
+Collection after it.
+
 A warning never starts the 30 days after which a Thing leaves the Catalog. The check of the
 store gives `unreachable` only when the Collection could not be read, or when a document of the
 board could not be read and none of the newest File Items was read together with its Parquet
