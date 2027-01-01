@@ -384,6 +384,43 @@ test('the sizes of a folder are read up to a number of files', async () => {
   assert.deepEqual(await s3.sizesOf('thing=none', 100), []);
 });
 
+test('what is left in a folder is known only from a whole listing', async () => {
+  const spec = await loadSpec(folder);
+  const files = only(boardFiles(), (name) => name.startsWith(THING));
+  const store = await storeWith(files);
+  const at = await openS3(spec, addressOf(store.url, {}));
+  assert.deepEqual(await at.leftIn(THING), { hasData: true });
+  const lists = () => store.asked('LIST').length;
+  for (const name of Object.keys(files).filter((n) => n.endsWith('.parquet'))) store.objects.delete(PREFIX + name);
+  const before = lists();
+  const rest = Object.keys(files).filter((n) => !n.endsWith('.parquet')).length;
+  assert.deepEqual(await at.leftIn(THING), { hasData: false, files: rest, isListed: true, isThere: true });
+  assert.ok(lists() - before > 1, 'all pages');
+  store.objects.delete(`${PREFIX}${THING}/collection.json`);
+  assert.deepEqual(await at.leftIn(THING), { hasData: false, files: rest - 1, isListed: false, isThere: false });
+  // The folder of a UUID that only begins the same is another one.
+  store.set(`${THING}0/data.parquet`, 'x');
+  for (const name of Object.keys(files)) store.objects.delete(PREFIX + name);
+  assert.deepEqual(await at.leftIn(THING), { hasData: false, files: 0, isListed: false, isThere: false });
+});
+
+for (const [name, listing, read = 404] of [
+  ['says nothing about its end', ''], ['says that there is more and not where', '<IsTruncated>true</IsTruncated>'],
+  ['counts more than it names', '<IsTruncated>false</IsTruncated><KeyCount>3</KeyCount>'], ['is good and the Collection gives an error', '<IsTruncated>false</IsTruncated>', 403],
+  ['is an error', undefined],
+]) {
+  test(`a folder whose listing ${name} is not known to be empty`, async () => {
+    const server = createServer((request, response) => {
+      const isList = request.url.includes('list-type');
+      response.writeHead(isList ? (listing === undefined ? 403 : 200) : read).end(isList ? (listing === undefined ? '<Error><Code>AccessDenied</Code></Error>' : `<ListBucketResult>${listing}</ListBucketResult>`) : '<Error><Code>x</Code></Error>');
+    });
+    servers.push(server);
+    await new Promise((ready) => { server.listen(0, '127.0.0.1', ready); });
+    const at = await openS3(await loadSpec(folder), addressOf(`http://127.0.0.1:${server.address().port}/b/p`, {}));
+    await assert.rejects(at.leftIn(THING));
+  });
+}
+
 test('no name of a board can be written, and one such name stops the whole plan', async () => {
   const store = await storeWith(boardFiles());
   const before = new Map(store.objects);

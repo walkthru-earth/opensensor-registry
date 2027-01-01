@@ -42,6 +42,11 @@ export const isListing = ({ folders, store, hosted, entries, history }) => {
   return there.size > 0 ? ours.length === 0 || ours.some((id) => there.has(id)) : ours.length === 0 && foldersOfIndex(history, store).length === 0;
 };
 
+// Whether the data of a Thing was deleted, from what leftIn of store-catalog.mjs says about its folder. No data file may be there, and what the store says
+// must agree, its listing of the folder with the direct read of the Collection and with the listing of the whole store. Anything else can be an answer
+// that lacks a part, and then the Thing stays. With an entry the Collection has to be gone too, since a Thing can have one before its first data.
+export const isDeleted = ({ hasData, files, isListed, isThere }, { isFolder, hasEntry }) => hasData === false && isListed === isThere && (files > 0) === isFolder && !(hasEntry && isThere);
+
 // The name in every file of the network, in English as all of them. The page has it in its own language.
 export const startOf = (id) => id.slice(0, 8);
 export const neutralTitle = (id) => `New sensor ${startOf(id)}`;

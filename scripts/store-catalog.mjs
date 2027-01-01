@@ -3,13 +3,14 @@
 // Moved here from tools/upload_catalog.mjs of opensensor-space-firmware.
 //
 // The planner, the documents and the list of names a host may write are the spec's, scripts/catalog-host.mjs.
-// This file adds six things.
+// This file adds seven things.
 // 1. A File Item counts only when its Parquet file is there too.
 // 2. The plan goes into a local folder. Only --upload changes the store.
 // 3. Every document is checked with the spec's validators before anything is written.
 // 4. An upload carries Cache-Control, no-cache, since these names are written again and again.
 // 5. A Thing whose Collection or number of files would stop the plan is left out, and the others go on.
 // 6. In a shared store a Thing with too many files or bytes is left out too, and the run says so.
+// 7. In the root of our own shared store a Thing with no merged entry has a neutral name, lib/root-names.mjs.
 import { createHash } from 'node:crypto';
 import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -18,7 +19,7 @@ import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { guardedStore, placeOf, planErrors } from './lib/plan-guard.mjs';
-import { isArchive, targetError } from './lib/places.mjs';
+import { isArchive, isProduction, targetError } from './lib/places.mjs';
 import { checkout } from './lib/spec.mjs';
 import { complain, say } from './lib/text.mjs';
 
@@ -163,6 +164,22 @@ export const openS3 = async (spec, address) => {
         if (sizes.length > most) break;
       }
       return sizes;
+    },
+    // What is left in the folder of a Thing, read up to its first data file. That none is there counts only when the store says itself that the listing
+    // is whole. files is then how many others there are, and the Collection is looked for in two ways, so a caller sees when they do not agree.
+    leftIn: async (folder) => {
+      const at = `${prefix ? `${prefix}/` : ''}${folder}/`;
+      const names = [];
+      let isWhole = false;
+      for await (const page of spec.aws.paginateListObjectsV2({ client }, { Bucket: bucket, Prefix: at })) {
+        const keys = (page.Contents ?? []).map(({ Key }) => Key);
+        if (keys.some((key) => key.endsWith('.parquet'))) return { hasData: true };
+        if ((page.KeyCount ?? keys.length) !== keys.length) throw new Error('the store named fewer files than it counted');
+        names.push(...keys);
+        isWhole = page.IsTruncated === false;
+      }
+      if (!isWhole) throw new Error('the store did not say that the listing is whole');
+      return { hasData: false, files: names.length, isListed: names.includes(`${at}collection.json`), isThere: await store.read(`${folder}/collection.json`) !== undefined };
     },
     write: async ({ path, body, etag }) => {
       try {
@@ -312,7 +329,13 @@ const run = async (options) => {
   const base = address.folder ? spec.localStore(address.folder) : await openS3(spec, address);
   const left = [];
   const guard = guardedStore(folder, pairedStore(spec, base, left, options), left, options);
-  const plan = await spec.planOf(guard.store, host, options).finally(guard.stop);
+  const planned = async () => {
+    if (address.folder || !isProduction(address)) return spec.planOf(guard.store, host, options);
+    // Loaded only here, since it reads entries with packages and the upload has none.
+    const { acceptedIn, planWithNames } = await import('./lib/root-names.mjs');
+    return planWithNames(spec, guard.store, host, options, acceptedIn());
+  };
+  const plan = await planned().finally(guard.stop);
   const { writes, unchanged, linked, notes, warnings, missing, invalid } = plan;
   for (const note of [...left, ...notes]) say(`note ${note}`);
   for (const warning of warnings) say(`warning ${warning}`);
