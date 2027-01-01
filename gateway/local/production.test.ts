@@ -1,0 +1,34 @@
+import assert from 'node:assert/strict';
+import { after, test } from 'node:test';
+import { handle } from '../src/index.ts';
+import { secretOf } from '../src/keys.ts';
+import { HOST, MASTER, OTHER, OVERWRITE, THING, VERSION, boardPut, startSource } from '../test/support.ts';
+import { open } from './support.ts';
+
+const { host, prepare, database } = open('production');
+const source = await startSource();
+after(() => source.close());
+
+test('the step of a deploy makes the tables of production, and the Worker finds a Thing in them', async () => {
+  prepare();
+  const list = await database();
+  assert.equal(await list.prepare('SELECT host FROM gateway').first('host'), host);
+  const send = async (key: string, change = {}) => {
+    const answer = await handle(await boardPut(OVERWRITE.replace(THING, key), { key, ...change }), { ...source.env, THINGS: list }, source.outside);
+    return [answer.status, /<Code>([^<]*)<\/Code>/.exec(await answer.text())?.[1]];
+  };
+  // The Worker of the tests has another host name than the real one, so this is not its database.
+  assert.deepEqual(await send(OTHER), [503, 'ServiceUnavailable']);
+  assert.deepEqual(await send(THING), [200, undefined], 'a board in hosted.json notices nothing');
+  await list.prepare('UPDATE gateway SET host = ?1').bind(HOST).run();
+  assert.deepEqual(await send(OTHER), [403, 'InvalidAccessKeyId'], 'an empty list');
+  await list.prepare('INSERT INTO things (id, version) VALUES (?1, ?2)').bind(OTHER, VERSION).run();
+  assert.deepEqual(await send(OTHER), [200, undefined]);
+  assert.deepEqual(await send(OTHER, { secret: await secretOf(MASTER, OTHER, VERSION + 1) }), [403, 'SignatureDoesNotMatch']);
+  await assert.rejects(list.prepare('UPDATE things SET version = version - 1').run(), /rises/);
+  await assert.rejects(list.prepare('REPLACE INTO things (id, version) VALUES (?1, 1)').bind(OTHER).run(), /never replaced/);
+  await assert.rejects(list.prepare('REPLACE INTO things (id, version) VALUES (?1, ?2)').bind(OTHER, VERSION + 1).run(), /never replaced/);
+  await assert.rejects(list.prepare('DELETE FROM things').run(), /stays/);
+  await list.prepare('DROP TABLE things').run();
+  assert.deepEqual([await send(OTHER), await send(THING)], [[503, 'ServiceUnavailable'], [200, undefined]]);
+});

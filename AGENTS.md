@@ -19,10 +19,11 @@ builds a network Catalog. Read [README.md](README.md) first.
 | `brand/` | The logo, icons and fonts of the pages and the form, [docs/brand.md](docs/brand.md). `intake/public/` has copies, so change both |
 | `intake/public/lang/` | The texts of the network page and the page for guests, one file for each language, read by `scripts/lib/languages.mjs`, [docs/languages.md](docs/languages.md) |
 | `intake/` | The Cloudflare Worker with the page that opens a pull request for a person without a GitHub account, [docs/guest.md](docs/guest.md). TypeScript, with its own lock file |
-| `gateway/` | A second Cloudflare Worker, which takes the uploads of Things without a store and writes them to source.coop, [docs/hosting.md](docs/hosting.md). TypeScript, with its own lock file. `hosted.json` is the list of those Things, and `moving.json` of those that may publish trips. `dev.mjs`, `hosted-dev.json`, `moving-dev.json` and `src/development.ts` are the same Worker for tests, [docs/environments.md](docs/environments.md#the-gateway-of-development) |
+| `gateway/` | A second Cloudflare Worker, which takes the uploads of Things without a store and writes them to source.coop, [docs/hosting.md](docs/hosting.md). TypeScript, with its own lock file. `hosted.json` is the list of those Things, and `moving.json` of those that may publish trips. `dev.mjs`, `hosted-dev.json`, `moving-dev.json` and `src/development.ts` are the same Worker for tests, [docs/environments.md](docs/environments.md#the-gateway-of-development). `migrations/` has the tables of its database and `database.mjs` makes it ready in each deploy, [docs/hosting.md](docs/hosting.md#the-list-in-the-database) |
 | `scripts/host-thing.mjs`, `scripts/lib/hosting.mjs` | Add a Thing to that list and write the key of its board, and write down the yes of one that moves |
 | `docs/checks.md`, `docs/output.md`, `docs/setup.md` | The limits of the checks and how a mark ends, the fields of `index.json`, and the setup of the repository. README has the short form |
 | `test/`, `intake/test/`, `gateway/test/` | All tests, `npm test` |
+| `gateway/local/` | The tests with the local D1 of wrangler, `npm run test:local` in `gateway/` |
 
 ## Ecosystem
 
@@ -122,8 +123,11 @@ Rules that hold in every repo.
   is for this repository with Contents and Pull requests only, no key, token or fetched text reaches an answer or a log,
   and no call may delete anything, change a file or move a branch. Each attempt makes a new branch `guest/add-<uuid>-<number>`,
   so a pull request always shows what its own request checked. Tests check it. The page keeps the public removal address.
-- The Worker in `gateway/` is apart from the one in `intake/`, and neither ever gets a secret of the other. It has no database, no package at run
-  time and one call that writes, a PUT. It never reads, lists or deletes in the store. Tests check it.
+- The Worker in `gateway/` is apart from the one in `intake/`, and neither ever gets a secret of the other. It has no package at run
+  time and one call that writes to the store, a PUT. It never reads, lists or deletes there. Tests check it.
+- The database of the gateway holds UUIDs, versions and what the Worker needs for them, and never a key, a name, an address or anything else about a person. Only the Worker in `gateway/` is bound to it, and only `list.ts` asks it.
+  `hosted.json` comes first, and a Thing in it never touches the database. No answer, a late one and a wrong one are 503. Each side has its own, with the name of its Worker and its host name inside. Tests check it.
+- A file in `gateway/migrations/` never changes once it is on main, and a new one only adds. The Worker of before must work with the tables of after, since the tables come first in a deploy.
 - In `gateway/` nothing of a request goes on before its signature, name, size, SHA-256 and content are checked, in the order of
   [docs/hosting.md](docs/hosting.md#what-the-worker-checks). The path is signed, compared and written as one text and never decoded or tidied.
   A new name needs a pattern of its own in `files.ts`, and no name of `HOST_FILE` may match one.

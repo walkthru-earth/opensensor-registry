@@ -1,6 +1,6 @@
 // Runs wrangler for the gateway of development, docs/environments.md. The npm scripts start it.
 //   node dev.mjs check                 bundles it and sends nothing
-//   node dev.mjs deploy                npm run deploy:dev, after ready.mjs --dev
+//   node dev.mjs deploy                npm run deploy:dev, after ready.mjs --dev. It makes the database ready first, database.mjs
 //   node dev.mjs delete                npm run delete:dev, which asks first
 //   node dev.mjs secret <NAME> < file  npm run secret:dev -- <NAME> < file
 // Its settings come from places.json each time, and each command names their file, so none of them can reach the Worker of production.
@@ -10,6 +10,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { devConfig } from '../scripts/lib/hosting.mjs';
+import { prepareDatabase } from './database.mjs';
 import { complain } from '../scripts/lib/text.mjs';
 
 const here = fileURLToPath(new URL('.', import.meta.url));
@@ -38,6 +39,14 @@ writeFileSync(config, `${JSON.stringify(settings, null, 2)}\n`);
 // A variable that names an environment of wrangler has no meaning here, and one that names another Worker would win over the settings.
 // wrangler also reads it from a file .env when it is not set or empty, so it gets the right name.
 const env = { ...process.env, CLOUDFLARE_ENV: '', WRANGLER_CI_OVERRIDE_NAME: settings.name };
+if (task === 'deploy') {
+  try {
+    prepareDatabase({ name: settings.d1_databases[0].database_name, host: settings.vars.HOSTNAME, config, env });
+  } catch (e) {
+    complain(e.message);
+    process.exit(1);
+  }
+}
 const { status, error } = spawnSync(join(here, 'node_modules/.bin/wrangler'), [...args, '--config', config], { stdio: 'inherit', env });
 if (error) complain(`wrangler did not start, ${error.message}. Run npm ci --ignore-scripts in gateway/`);
 process.exitCode = status ?? 1;

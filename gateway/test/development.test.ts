@@ -12,7 +12,7 @@ import { encoded } from '../src/files.ts';
 import { handle, type Env } from '../src/index.ts';
 import { checkOf } from '../src/keys.ts';
 import { OUTSIDE } from '../src/outside.ts';
-import { devConfig, readDevSettings, readSettings } from '../../scripts/lib/hosting.mjs';
+import { devConfig, readDatabase, readDevSettings, readSettings } from '../../scripts/lib/hosting.mjs';
 import { PLACES } from '../../scripts/lib/places.mjs';
 import { CREATE, MASTER, OVERWRITE, SOURCE_KEY, boardPut, startSource } from './support.ts';
 
@@ -115,13 +115,31 @@ test('each command of it names its own settings, and nothing else is run', () =>
 const root = fileURLToPath(new URL('../..', import.meta.url));
 const copy = mkdtempSync(join(tmpdir(), 'gateway-development-'));
 after(() => rmSync(copy, { recursive: true, force: true }));
-for (const path of ['scripts', 'gateway/src', 'gateway/dev.mjs', 'gateway/ready.mjs', 'gateway/hosted.json', 'gateway/hosted-dev.json', 'gateway/moving.json', 'gateway/moving-dev.json', 'gateway/wrangler.toml', 'gateway/package.json', 'package.json', 'places.json', 'spec.json']) cpSync(join(root, path), join(copy, path), { recursive: true });
+for (const path of ['scripts', 'gateway/src', 'gateway/dev.mjs', 'gateway/database.mjs', 'gateway/ready.mjs', 'gateway/hosted.json', 'gateway/hosted-dev.json', 'gateway/moving.json', 'gateway/moving-dev.json', 'gateway/wrangler.toml', 'gateway/package.json', 'package.json', 'places.json', 'spec.json']) cpSync(join(root, path), join(copy, path), { recursive: true });
 const started = join(copy, 'started.json');
+const calls = join(copy, 'calls.txt');
+// What is at Cloudflare in these tests, the names of the databases and the host in each one.
+const cloud = join(copy, 'cloud.json');
+const [THEIRS, MINE] = [readDatabase()?.database_name ?? '', devConfig().d1_databases[0].database_name];
 const tool = join(copy, 'gateway/node_modules/.bin/wrangler');
 mkdirSync(join(copy, 'gateway/node_modules/.bin'), { recursive: true });
 writeFileSync(tool, `#!${process.execPath}
-const { existsSync, readFileSync, writeFileSync } = require('node:fs');
+const { appendFileSync, existsSync, readFileSync, writeFileSync } = require('node:fs');
 const args = process.argv.slice(2);
+appendFileSync(${JSON.stringify(calls)}, args.slice(0, -2).join(' ') + '\\n');
+if (args[0] === 'd1') {
+  const cloud = JSON.parse(readFileSync(${JSON.stringify(cloud)}, 'utf8'));
+  const keep = () => writeFileSync(${JSON.stringify(cloud)}, JSON.stringify(cloud));
+  if (cloud.fails === args[1]) process.exit(1);
+  if (args[1] === 'list') console.log(JSON.stringify(Object.keys(cloud.databases).map((name) => ({ name }))));
+  if (args[1] === 'create') { cloud.databases[args[2]] = null; keep(); }
+  if (args[1] === 'execute') {
+    cloud.databases[args[2]] ??= /VALUES \\(1, '([^']+)'\\)/.exec(args[args.indexOf('--command') + 1])[1];
+    keep();
+    console.log(JSON.stringify([{ results: [] }, { results: [{ host: cloud.databases[args[2]] }] }]));
+  }
+  process.exit(0);
+}
 // As wrangler does it, a file .env in the folder where it starts counts for what is not set or empty.
 const file = existsSync('.env') ? readFileSync('.env', 'utf8').split('\\n').map((line) => line.split('=')) : [];
 for (const [name, value] of file) if (name && !process.env[name]) process.env[name] = value;
@@ -130,11 +148,64 @@ writeFileSync(${JSON.stringify(started)}, JSON.stringify({ args, config: JSON.pa
 chmodSync(tool, 0o755);
 const TASKS = [['check'], ['deploy'], ['delete'], ['secret', 'MASTER_SECRET'], ['secret', 'SOURCE_KEY']];
 const startWith = (gateway: unknown, args: string[], script = 'dev.mjs', env: Record<string, string | undefined> = {}) => {
-  rmSync(started, { force: true });
+  for (const file of [started, calls]) rmSync(file, { force: true });
+  if (!existsSync(cloud)) writeFileSync(cloud, JSON.stringify({ databases: {} }));
   writeFileSync(join(copy, 'places.json'), JSON.stringify({ ...PLACES, development: { ...development, gateway } }));
   const { status, stderr } = spawnSync(process.execPath, [join(copy, 'gateway', script), ...args], { encoding: 'utf8', input: '', cwd: join(copy, 'gateway'), env: { ...process.env, CLOUDFLARE_ENV: 'other', WRANGLER_CI_OVERRIDE_NAME: 'opensensor-gateway', ...env } });
-  return { status, stderr, run: existsSync(started) ? JSON.parse(readFileSync(started, 'utf8')) : undefined };
+  return { status, stderr, run: existsSync(started) ? JSON.parse(readFileSync(started, 'utf8')) : undefined, calls: existsSync(calls) ? readFileSync(calls, 'utf8').trim().split('\n') : [] };
 };
+
+test('each side has a database of its own, with the name of its Worker', () => {
+  const toml = readFileSync(join(root, 'gateway/wrangler.toml'), 'utf8');
+  assert.deepEqual([THEIRS, MINE], [/^name = "(.+)"$/m.exec(toml)?.[1], development.gateway.worker]);
+  assert.notEqual(THEIRS, MINE);
+  // The other name, an id, a second block and a name in another form are all refused, in both directions.
+  const file = join(copy, 'other.toml');
+  const read = (text: string) => { writeFileSync(file, text); return readDatabase(file); };
+  const line = `database_name = "${THEIRS}"`;
+  assert.deepEqual(read(toml), readDatabase());
+  for (const wrong of [toml.replace(line, `database_name = "${MINE}"`), toml.replace(line, `database_name = '${THEIRS}'`), toml.replace(line, `${line}\ndatabase_id = "00000000-0000-4000-8000-000000000000"`),
+    toml.replace(line, 'database_id = "00000000-0000-4000-8000-000000000000"'), toml.replace('binding = "THINGS"', 'binding = "OTHER"'), `${toml}\n[[d1_databases]]\nbinding = "MORE"\n`, toml.replace(/^name = .*$/m, 'name = "other"')]) {
+    assert.throws(() => read(wrong), /the database in wrangler.toml is not the one block/);
+  }
+  assert.equal(read(toml.replace(/\[\[d1_databases\]\]\n(?:\w.*\n)+/, '')), undefined);
+  assert.throws(() => devConfig({ ...PLACES, development: { ...development, gateway: { ...development.gateway, worker: THEIRS } } }), /names the Worker of production/);
+  writeFileSync(join(copy, 'gateway/wrangler.toml'), toml.replace(line, `database_name = "${MINE}"`));
+  try {
+    for (const script of ['ready.mjs', 'database.mjs']) {
+      const { status, stderr, calls: made } = startWith(development.gateway, [], script);
+      assert.deepEqual([status, made, /the database in wrangler.toml is not/.test(stderr)], [1, [], true], script);
+    }
+  } finally {
+    writeFileSync(join(copy, 'gateway/wrangler.toml'), toml);
+  }
+});
+
+test('a deploy makes its database once, and stops at one of the other side before anything is sent', () => {
+  const at = (databases: Record<string, string | null>, more = {}) => writeFileSync(cloud, JSON.stringify({ databases, ...more }));
+  const hosts = [readSettings().HOSTNAME, development.gateway.host];
+  const SIDES: [string, string, string[], string, string][] = [[THEIRS, hosts[0], [], 'database.mjs', hosts[1]], [MINE, hosts[1], ['deploy'], 'dev.mjs', hosts[0]]];
+  for (const [name, host, args, script, other] of SIDES) {
+    at({});
+    const first = startWith(development.gateway, args, script);
+    assert.equal(first.status, 0, first.stderr);
+    const steps = [`d1 migrations apply ${name} --remote`, `d1 execute ${name} --remote --json --command INSERT INTO gateway (one, host) VALUES (1, '${host}') ON CONFLICT DO NOTHING; SELECT host FROM gateway`, ...args];
+    assert.deepEqual(first.calls, ['d1 list --json', `d1 create ${name} --update-config=false`, ...steps]);
+    assert.deepEqual(startWith(development.gateway, args, script).calls, ['d1 list --json', ...steps]);
+    assert.deepEqual(JSON.parse(readFileSync(cloud, 'utf8')).databases, { [name]: host });
+    at({ [name]: other });
+    const swapped = startWith(development.gateway, args, script);
+    assert.deepEqual([swapped.status, swapped.run, /belongs to .* Nothing is deployed/.test(swapped.stderr)], [1, undefined, true]);
+    for (const fails of ['list', 'create', 'migrations', 'execute']) {
+      at({}, { fails });
+      const broken = startWith(development.gateway, args, script);
+      assert.deepEqual([broken.status, broken.run, /is not ready/.test(broken.stderr)], [1, undefined, true], fails);
+    }
+  }
+  at({});
+  const { scripts } = JSON.parse(readFileSync(join(root, 'gateway/package.json'), 'utf8'));
+  assert.equal(scripts.deploy, 'node ready.mjs && node database.mjs && wrangler deploy');
+});
 
 test('each command names the Worker of development, whatever the environment says', () => {
   for (const args of TASKS) {

@@ -148,6 +148,20 @@ export const readSettings = (file = SETTINGS_FILE) => {
 // The name of the Worker of production.
 const workerOf = (text) => /^name = "([^"\\\n]+)"$/m.exec(text)?.[1];
 
+// A database has the name of its Worker. So the two sides can only share one when they share the Worker, which checkGateway refuses.
+const databaseFor = (worker, folder) => ({ binding: 'THINGS', database_name: worker, migrations_dir: folder });
+// The one of production, or undefined when its settings have none.
+export const readDatabase = (file = SETTINGS_FILE) => {
+  const text = readFileSync(file, 'utf8');
+  if (!/^[^#\n]*(?:d1_databases|database_(?:name|id)|preview_database)/m.test(text)) return undefined;
+  const right = databaseFor(workerOf(text), 'migrations');
+  const block = `[[d1_databases]]\n${Object.entries(right).map(([name, value]) => `${name} = "${value}"\n`).join('')}`;
+  if (!text.includes(`\n${block}\n`) || text.match(/d1_databases|database_name =|database_id|preview_database/g).length !== 2) {
+    throw new Error('the database in wrangler.toml is not the one block with the name of its Worker, see docs/hosting.md#the-list-in-the-database');
+  }
+  return right;
+};
+
 // Every command for the gateway of development gets its settings here, so this is the one place that keeps it away from production.
 // wrangler finds a name of its own for a Worker that has none, and takes a host away from the Worker that had it. The end -dev also
 // keeps out each other Worker and host that this network has. Nothing of production reads this, so a fault here cannot stop it.
@@ -187,6 +201,7 @@ export const devConfig = (places = PLACES, file = SETTINGS_FILE) => {
     routes: [{ pattern: vars.HOSTNAME, custom_domain: true }],
     vars,
     ratelimits: [{ name: 'LIMITER', namespace_id: '1003', simple: { limit: 10, period: 60 } }],
+    d1_databases: [databaseFor(places.development.gateway.worker, '../migrations')],
     observability: { enabled: false },
   };
 };

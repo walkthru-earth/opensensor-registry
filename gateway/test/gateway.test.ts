@@ -1021,7 +1021,7 @@ test('no key, no token and no text of source.coop is in an answer or in the log'
 
 test('the Worker can only write one file, runs no package and is apart from the one with the key of GitHub', () => {
   const read = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
-  const code = ['index', 'files', 'keys', 'outside', 'sigv4', 'source'].map((name) => read(`src/${name}.ts`)).join('\n');
+  const code = readdirSync(new URL('../src/', import.meta.url)).filter((name) => !/^dev/.test(name)).map((name) => name.replace('.ts', '')).map((name) => read(`src/${name}.ts`)).join('\n');
   assert.deepEqual([...new Set([...code.matchAll(/method: '([A-Z]+)'/g)].map((m) => m[1]))].sort(), ['POST', 'PUT']);
   assert.equal(code.match(/await fetcher\(/g)?.length, 2);
   assert.ok([...code.matchAll(/from '([^']+)'/g)].every(([, from]) => from.startsWith('./') || ['../hosted.json', '../moving.json'].includes(from)));
