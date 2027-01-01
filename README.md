@@ -113,7 +113,7 @@ A pull request is checked only for the entries it changes.
 8. The author may make the change, as above. If not, the Collection is not read. A pull request that
    changes a file outside `things/` fails unless its author is a maintainer.
 9. Its store follows the profile, see [below](#the-check-of-the-store). This runs only when
-   the entry passes steps 1 to 7 and its author may change it. It reads the newest 24 data files
+   the entry passes steps 1 to 7 and its author may change it. It reads the newest 200 data files
    of the newest three months only, and a redirect to another host is refused there.
 
 When the address is not in the store the Collection names, the check prints a note
@@ -152,7 +152,7 @@ each rule id. This table says what a rule does here.
 | `OST-LNK-004` | The root Catalog does not link the Thing. The host writes it | A warning |
 | `OST-CRL-001` | A read failed, such as by an HTTP 403, 429 or 500 | `unreachable` for a document of the board when no File Item was read with its Parquet file, otherwise a warning |
 | `OST-CRL-002` | A limit of ours stopped the check. A good store that answers slowly can meet it | A warning |
-| `OST-CRL-003` | Older files were left out, since the check asks for the newest 24 | Not shown |
+| `OST-CRL-003` | Older files were left out, since the check asks for the newest 200 | Not shown |
 | `OST-CRL-008` | Something is beyond a limit of the validator, which says nothing bad about it | A warning |
 | `OST-CRL-009` | No data file was found. The Thing can be new | A warning |
 | `OST-CRL-010` | A gap in the validator, not a fault of the store | A warning |
