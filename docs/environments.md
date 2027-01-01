@@ -59,29 +59,16 @@ Things. The gateway of development writes only into the folders for Things and a
 - type the folder in each command by hand that writes or deletes, such as `.../opensensor-space-dev/dev/`, and look at `--dryrun` first
 - never delete the product to clean up. Delete the files of one folder.
 
-These folders are gone from production since 2027-01-01. Their files are here and in the second copy, and nowhere else is a copy to rely on.
+These old folders are gone from production, the first ones since 2027-01-01. Their files are here and in the second copy, and nowhere else is a copy to rely on.
 
 | Deleted folder | Files | Where they are now |
 | --- | --- | --- |
 | `enviroplus/` | 46,529 | `archive/enviroplus/` |
 | `enviroplus-health/` | 44,225 | `archive/enviroplus-health/` |
 | `openaq/` | 2,700 | `archive/air-quality-archive/openaq/` |
+| `openaq-aggregates/` | 17 | `archive/air-quality-archive/openaq-aggregates/` |
+| `share/` | 1 | `archive/share/` |
 | `_archive/`, a first copy of a part of the old data | 16,047 | The same paths in `archive/` |
-
-**Compare the rest** before step 8 of [the switch](#the-switch) deletes an old folder. This is a second look beside the lists of the copy itself. It only reads, takes no sign in and needs less than a minute. Run it in an empty folder outside of the repository, since it leaves its lists there.
-
-```bash
-list() { aws s3api list-objects-v2 --no-sign-request --endpoint-url https://data.source.coop --region us-west-2 --bucket walkthru-earth \
-  --prefix "$1/" --query 'Contents[].[Key,Size,ETag]' --output text > raw.txt && sed "s|^$1/||" raw.txt | LC_ALL=C sort > "$2" && [ -s "$2" ] && ! grep -qx None "$2"; }
-compare() { list "opensensor-space/$1" old.txt && list "opensensor-space-dev/$2" new.txt || { echo "$1 STOP, a list is empty or was cut short"; return 1; }
-  LC_ALL=C comm -23 old.txt new.txt > "missing-$1.txt"; echo "$1 has $(wc -l < old.txt) files, and $(wc -l < "missing-$1.txt") are not in $2"; }
-compare openaq-aggregates archive/air-quality-archive/openaq-aggregates
-compare share archive/share
-```
-
-*Check.* Each of the two lines ends with 0 files that are not there, and none says STOP. A file counts as missing when its name, size or ETag differs. The ETag also differs
-when a file was sent in parts, so download both and compare them.
-*Way back.* While the old folder is still there, copy what `missing-<folder>.txt` names again.
 
 `dev/` is not in the archive. What step 8 says about it comes first.
 
@@ -300,9 +287,8 @@ A Parquet file and a File Item have only relative links, so a move does not chan
 7. **Look at [who may write](#who-may-write) again**, once every Thing in our product has a line in `gateway/hosted.json` and sends its files through the gateway. Then take away what is not in the table.
    *Check.* A next file of each board arrives. *Way back.* The same command with `=write`.
 8. **Clean up**, only after a clear yes to the exact list and number of files, and only when nothing reads the old folders any more. The app has the folder for hosted Things in its code, so
-   its release with `things/` comes before a place for anyone else. The folders that are left are `dev/`, `openaq-aggregates/` and `share/`, and each waits for a yes of its own.
-   - All but `dev/` go only when [the comparison](#the-archive) finds nothing missing and the second copy outside of the store is checked too.
-   - `dev/` has no copy in the archive. In way A the boards send what is on their cards to `things/`, and in way B nothing of it. So first keep a copy outside of the store of each file that is not in `things/`, or say yes to its loss.
+   its release with `things/` comes before a place for anyone else. The only old folder that is left is `dev/`, and it waits for a yes of its own.
+   It has no copy in the archive. In way A the boards send what is on their cards to `things/`, and in way B nothing of it. So first keep a copy outside of the store of each file that is not in `things/`, or say yes to its loss.
 
    **The keys in `gateway/hosted.json` and the entries in `things/` stay.** The Things live on in the new folder, so do not follow the steps for the removal of a Thing. Those end its key and take it off the list.
 
@@ -314,7 +300,7 @@ A Parquet file and a File Item have only relative links, so a move does not chan
       eval "$(source-coop creds --format env)"
       export AWS_REGION=us-west-2 AWS_ENDPOINT_URL=https://data.source.coop
       ```
-   3. Look at one folder. This deletes nothing.
+   3. Look at the folder. This deletes nothing.
 
       ```sh
       FOLDER=dev
@@ -324,12 +310,11 @@ A Parquet file and a File Item have only relative links, so a move does not chan
       ```
 
       *Check.* The first number is the one that has the yes, and the second one is 0. If not, stop.
-   4. Delete that folder. When the session ends before it is done, sign in and run it again.
+   4. Delete it. When the session ends before it is done, sign in and run it again.
 
       ```sh
       aws s3 rm "s3://walkthru-earth/opensensor-space/${FOLDER:?}/" --recursive
       ```
-   5. Do 3 and 4 again for the next folder.
 
    *Check.* `aws s3 ls s3://walkthru-earth/opensensor-space/` shows the three files and `things/` only, and a next file of each board arrives there. **There is no sure way back.** source.coop can keep an old version for up to 90 days.
 
