@@ -221,6 +221,12 @@ test('only what a Catalog of a year or month lacks can wait for the next run', a
   const at = 'year=2026/month=12';
   for (const text of [`OST-LNK-002 ${at}/day=23/data_0315_02.json`, `OST-LNK-003 ${at}/catalog.json`, 'OST-LNK-001 year=2026/catalog.json']) assert.ok(isLateCatalog(text), text);
   for (const text of [`OST-LNK-001 ${at}/day=23/data_0315.json`, `OST-LNK-003 ${at}/README.md`, 'OST-FIL-001 thumbnail.png', 'OST-LNK-001 collection.json', `OST-LNK-002 ${at}/day=23/data_0315.json x`, `OST-DOC-001 ${at}/catalog.json`, 5, null]) assert.ok(!isLateCatalog(text), String(text));
+  // Two runs name the same one in whatever order the validator finds them.
+  const named = ['0315', '0300', '0330'].map((slot) => ({ rule: 'OST-LNK-002', severity: 'error', path: `${at}/day=23/data_${slot}.json`, message: slot }));
+  const { late, warnings } = verdictOf(summaryOf({ findings: named, counts: { items: 3, data_files: 3 }, listing: true }, real.RULES));
+  assert.deepEqual(late.map(({ what }) => what), [`OST-LNK-002 ${at}/day=23/data_0300.json`]);
+  assert.match(warnings[0], /3 found, first \S+data_0300\.json, 0300$/);
+  assert.ok(warnings.includes(late[0].line));
   // An error of the board stands beside it and stays.
   const both = await readsOf({ root: storeWith((root) => { HOSTS['a month Catalog that lacks an Item'](root); without(`${MONTH}/day=23/data_0300.json`)(root); }) });
   assert.deepEqual([both.status, ids(both.errors), both.late.length], ['invalid', ['OST-PAR-002'], 1]);
