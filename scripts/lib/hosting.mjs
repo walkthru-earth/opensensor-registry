@@ -163,6 +163,8 @@ export const readSettings = (file = SETTINGS_FILE) => {
   for (const name of ALLOWANCE) if (!/^[1-9]\d{0,8}$/.test(settings[name] ?? '')) throw new Error(`${name} of wrangler.toml is not a whole number above 0 in quotes`);
   for (const name of REPORTER) if (!/^[1-9]\d{0,18}$/.test(settings[name] ?? '')) throw new Error(`${name} of wrangler.toml is not the number of GitHub in quotes`);
   if (!/^[a-z-]+\.yml@refs\/heads\/[\w./-]+$/.test(settings.REPORT_FROM ?? '')) throw new Error('REPORT_FROM of wrangler.toml is not a workflow file and its branch');
+  // The Worker answers 503 to all with any other value, and one in another form would be read as none.
+  if (/MOVING_WAIT/.test(vars.replace(/^MOVING_WAIT = "on"$|^#.*$/gm, ''))) throw new Error('MOVING_WAIT of wrangler.toml is not "on" in quotes');
   if (!/^https:\/\/[a-z0-9.-]+$/.test(settings.UPSTREAM)) throw new Error('UPSTREAM of wrangler.toml is not an https address with nothing after the host');
   // Cloudflare and the Worker compare the bare name, in lower case.
   if (!/^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(settings.HOSTNAME)) throw new Error('HOSTNAME of wrangler.toml is not a host name in lower case with nothing around it');
@@ -218,6 +220,8 @@ export const readDevSettings = (places = PLACES, file = SETTINGS_FILE) => {
     HOSTNAME: gateway.host, UPSTREAM, BUCKET: account, PREFIX: `${product}/${gateway.folder}`, REGION,
     ROLE_ARN: `arn:aws:iam::${account}--${gateway.worker}:role/FullAccess`, SETTINGS_CHECK: gateway.settings_check,
     ...Object.fromEntries([...ALLOWANCE, ...REPORTER].map((name) => [name, settings[name]])), REPORT_FROM: 'dev.yml',
+    // Production gets this by a line in wrangler.toml, docs/hosting.md#files-that-come-too-early.
+    MOVING_WAIT: 'on',
   };
 };
 

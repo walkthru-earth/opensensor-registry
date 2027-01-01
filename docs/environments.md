@@ -182,7 +182,7 @@ Bring the list to `main` with a pull request, or the next deploy from another br
 *Check.* `https://data.source.coop/walkthru-earth/opensensor-space-dev/dev/thing=<uuid>/collection.json` opens. *Way back.* Take the line out and deploy, as for [any key](hosting.md#end-the-key-of-one-thing).
 
 **A test board that moves** needs `node scripts/host-thing.mjs <uuid> --moving --dev` too, which writes `gateway/moving-dev.json`. Its trips are public like all others, so read [the notice](hosting.md#a-sensor-that-moves)
-first. The time in that list is a day away, and the change must be on `main` before it. Set the board to Moving only when the deploy is done and that time is 15 minutes past.
+first. The time in that list is a day away, and the change must be on `main` before it. Set the board to Moving only when the deploy is done and that time is 15 minutes past. **From that time on all its files wait**, also the fixed ones. [Those of a day in UTC](hosting.md#files-that-come-too-early) go in 24 hours after the day has ended, and until then the app shows `throttled` with `ObjectTooEarly`.
 
 **To stop all test uploads at once**, `source-coop service-account edit walkthru-earth--opensensor-gateway-dev --disable`. The boards wait. `--enable` starts them again.
 

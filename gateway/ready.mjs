@@ -24,7 +24,7 @@ const countOf = (side) => {
 };
 try {
   const [dev, list] = ['--dev', '--list'].map((option) => process.argv[2] === option);
-  const { HOSTNAME, UPSTREAM, BUCKET, PREFIX, SETTINGS_CHECK } = dev ? readDevSettings() : readSettings();
+  const { HOSTNAME, UPSTREAM, BUCKET, PREFIX, SETTINGS_CHECK, MOVING_WAIT } = dev ? readDevSettings() : readSettings();
   if (!dev) readDatabase();
   const { count, moving } = countOf('production');
   // A fault in the list of development must not hold up a deploy of production, which can be the end of a key. CI looks at both.
@@ -42,7 +42,7 @@ try {
       if (!main || git('rev-parse', 'HEAD') !== main) throw new Error('this checkout is not main as it is on GitHub. Run git switch main and git pull');
     }
     say(`${HOSTNAME} will take files for ${dev ? tests.count : count} Things and write them to ${UPSTREAM}/${BUCKET}/${PREFIX}`);
-    say(`${dev ? tests.moving : moving} of them may send files from a time when they move`);
+    say(`${dev ? tests.moving : moving} of them may send files from a time when they move, and the files of these ${MOVING_WAIT ? 'wait for 24 hours after the end of their day' : 'do not wait'}`);
   }
 } catch (e) {
   complain(`not ready, ${e.message}`);

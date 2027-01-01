@@ -196,6 +196,7 @@ In this order. Each answer has the form of an S3 store, and the app shows its co
 | The path is one exact name that a board writes for its own Thing | 403 `AccessDenied` |
 | `If-None-Match: *` on a Parquet file, a File Item and the first test file, and on no other | 400 `InvalidRequest` |
 | The day in the name is at most one day ahead | 400 `ObjectNotAccepted`, and `DateInFuture` for a File Item |
+| The day of a file of a Thing with a yes for moving, where [the wait](#files-that-come-too-early) is on | 429 `ObjectTooEarly` |
 | The size, below | 411, 413 `EntityTooLarge`, and 400 `ObjectNotAccepted` for a data file or a File Item that is too large |
 | The body is whole and has the signed SHA-256 | 408, 400 `XAmzContentSHA256Mismatch` |
 | The content, below | 400 with a code of its own |
@@ -248,9 +249,9 @@ carried around is not noticed here.
 
 ## Files that come too early
 
-**Not built yet.** This is the contract for the gateway and for `opensensor-space-firmware`, so that both can be made at the same time.
+**The gateway of development does this. Production does not yet**, and no firmware knows the code yet. It is a setting, `MOVING_WAIT`, which development always has. Production gets it by the line `MOVING_WAIT = "on"` under `[vars]` in `gateway/wrangler.toml` and a deploy, and that waits for the word of the owner. Without the line a file of a Thing with a yes goes in at once. `npm run deploy` says which of the two it is.
 
-The files of a Thing with a yes for moving will wait. **The files of a day in UTC may come 24 hours after that day has ended**, so each one is 24 to 48 hours old. That holds for all files of the Thing from the time of its yes on, also the fixed ones. The day is the one in the name of the file, and the clock is the one of the gateway.
+The files of a Thing with a yes for moving wait. **The files of a day in UTC may come 24 hours after that day has ended**, so each one is 24 to 48 hours old. That holds for all files of the Thing from the time of its yes on, also the fixed ones. The day is the one in the name of the file, and the clock is the one of the gateway.
 
 A file that comes before that gets this answer, and nothing of it is kept.
 
@@ -270,9 +271,9 @@ cache-control: no-store
 | `NotBefore` | The first moment at which this file may come. Always UTC, whole seconds and 20 characters, `YYYY-MM-DDTHH:MM:SSZ`, and there once. The example is for each file of 2027-01-03. No header repeats it |
 | `Message` | For people. Its text can change |
 
-A Parquet file, its File Item and the Collection can get it. The Collection gets it when the day of its `updated` may not come yet. `README.md`, `AGENTS.md` and the test files never get it.
+A Parquet file, its File Item and the Collection can get it. The Collection gets it after all its other checks, when the day of its `updated` may not come yet. A file from before the time of the yes never gets it. `README.md`, `AGENTS.md` and the test files never get it.
 
-**A board that does not know the code** waits as for any other 429, and tries again after 30 seconds and then after longer and longer times, up to one hour. It loses no file and marks none as refused. But it sends its Collection only when no file waits, so the Collection falls behind.
+**A board that does not know the code** waits as for any other 429, and tries again after 30 seconds and then after longer and longer times, up to one hour. It loses no file and marks none as refused. That is about 30 tries a day, worked out from the code of the firmware and not measured. But it sends its Collection only when no file waits, so the Collection falls behind.
 
 **A board that knows it** does this.
 

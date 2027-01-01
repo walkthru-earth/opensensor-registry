@@ -55,6 +55,16 @@ export const isAhead = (name: string, now: number) => {
   return start !== undefined && start - (start % DAY_MS) > now + DAY_MS;
 };
 
+// From the time of a yes on, all files of that Thing wait, also the fixed ones, docs/hosting.md#files-that-come-too-early. The files of a day in UTC may
+// come 24 hours after that day has ended. So this is the same moment for each of them and never earlier for a later file, and a board can leave out all
+// that follow. undefined for a file that may come now. time is the start in the name of a file, or the end of the last file of a Collection.
+export const waitsUntil = (time: number, since: number, now: number) => {
+  const until = time - (time % DAY_MS) + 2 * DAY_MS;
+  return time >= since && now < until ? until : undefined;
+};
+// The end of the last file that a Collection knows. It is asked only for one that was checked.
+export const updatedOf = (body: Uint8Array) => Date.parse(parse(body).updated);
+
 // The files of a moving Thing show where a person was. So they need the yes of its owner, which is one line in moving.json with the time
 // from which it counts, docs/hosting.md. That is the start of a quarter of an hour, as for each window, so no file is partly before it.
 export type Moving = Record<string, string>;
