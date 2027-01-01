@@ -126,12 +126,12 @@ They stop before wrangler starts when the block `gateway` in `places.json` has n
 Commands run in the folder of the repository, or in `gateway/` where it says so. Nothing in production notices these steps. The second copy of [the archive](#the-archive) must be finished before step 1, since its
 account can write to the whole product.
 
-1. **The service account**, for this Worker alone. Its key goes into a new file. Note the day it ends.
+1. **The service account**, for this Worker alone. Its key goes into a new file. It never ends by itself, so [revoke it by hand](hosting.md#a-key-of-sourcecoop-that-never-ends) when somebody else may have it or when nothing uses it any more.
 
    ```sh
    source-coop auth login
    source-coop service-account create walkthru-earth--opensensor-gateway-dev --name "OpenSensor gateway, development" \
-     --access walkthru-earth/opensensor-space-dev=write --key "Cloudflare Worker" --expires 1y --out ~/opensensor-gateway-dev-source.txt
+     --access walkthru-earth/opensensor-space-dev=write --key "Cloudflare Worker" --expires never --out ~/opensensor-gateway-dev-source.txt
    ```
 
    *Check.* `source-coop service-account view walkthru-earth--opensensor-gateway-dev` shows one product, `opensensor-space-dev`. *Way back.* `source-coop service-account delete walkthru-earth--opensensor-gateway-dev`.
