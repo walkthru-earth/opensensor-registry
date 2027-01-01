@@ -171,7 +171,8 @@ const PARALLEL = 8;
 // in time is a warning.
 // lastRead gives for an entry when it last had its turn, in ms, and the one that waits longest comes first. shuffle is a text
 // that is another one in each run. It sets the order of those that were last read at the same time.
-export const checkThings = async (entries, spec, { budgetMs = BUDGET_MS, shuffle, lastRead = () => 0, ...options } = {}) => {
+// check is checkThing, or one that looks at a Thing in another way and never throws either.
+export const checkThings = async (entries, spec, { budgetMs = BUDGET_MS, shuffle, lastRead = () => 0, check = checkThing, ...options } = {}) => {
   const deadline = Date.now() + budgetMs;
   // Read here, so that a fault in our own lists stops the run and marks no Thing.
   const lists = options.lists ?? listsOf(options.side);
@@ -181,7 +182,7 @@ export const checkThings = async (entries, spec, { budgetMs = BUDGET_MS, shuffle
   order.sort((a, b) => a.read - b.read || (a.rank < b.rank ? -1 : Number(a.rank > b.rank)));
   const queue = order.values();
   await Promise.all(Array.from({ length: PARALLEL }, async () => {
-    for (const { at, entry } of queue) results[at] = await checkThing(entry, spec, { ...options, lists, deadline });
+    for (const { at, entry } of queue) results[at] = await check(entry, spec, { ...options, lists, deadline });
   }));
   return results;
 };

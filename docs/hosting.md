@@ -461,7 +461,7 @@ For a Thing of the database, with or without an entry. Run it in `gateway/`, aft
 Each day the jobs `hosted` and `report` of the daily workflow look at the files of the Things in the shared store, also of those with no entry, and tell the gateway what they found. They are apart from the jobs for the page and the Catalogs, and none of those waits for them.
 
 1. **The list** is made of the folders in the public store and of `gateway/hosted.json`. The run never asks the gateway which Things it has. A Thing of the database that sent no file has no folder, and there is nothing to look at.
-2. **The check** is the one of the daily build. It gives `good` for a Thing with a valid Collection and at least one data file with its File Item that it read, and `faults` for one that breaks a rule. Everything else is `not checked yet` and is not reported, such as a Thing with no Collection or a store that gave no answer.
+2. **The check** is the one of the daily build, and it also reads the rows of each file, which is the deep mode of opensensor-validator. It gives `good` for a Thing with at least one good data file and one good File Item, no file with a fault, a Collection that is right or not there yet, and no gap. A gap is a file or a listing that the check should have read in full and did not, and it is never counted as a fault. It gives `faults` for one with a file or a Collection that breaks a rule, after a second look, since a file can be on its way during the first one. Everything else is `not checked yet` and is not reported, such as a store that gave no answer or a run with a gap. **A Collection that is missing is not there yet and no fault.** The pinned opensensor-validator says what a folder without one has. One that does not know such a folder says nothing about it, and the Thing is `not checked yet`.
 3. **The report** has the time of the check and the result of each Thing. It goes to `POST /v1/report` of the gateway.
 
 | Result | What the gateway changes |
@@ -489,12 +489,12 @@ npx wrangler d1 execute opensensor-gateway --remote --command "SELECT id, valid,
 
 ### How a new Thing becomes full
 
-By [the daily report](#the-daily-report). Until opensensor-validator can check a folder without a Collection, only a Thing that has one gets a result. A card with more files than [the first allowance](#the-four-states) has sent none, so its Thing stays new until then. These are the rules.
+By [the daily report](#the-daily-report), and for a Thing with no Collection only with a validator that has the option `thing`. A card with more files than [the first allowance](#the-four-states) has sent no Collection, so without that option its Thing stays new. The option comes with the pin in `spec.json`. `folderOf` in `scripts/lib/store.mjs` is the one place that reads what such a validator says, and a test compares its words with the pinned one. These are the rules.
 
-- **It never needs a Collection.** The daily check looks at the data files and their File Items in the folder of the Thing. With at least one of each and no fault in them the Thing is full.
+- **It never needs a Collection.** The daily check looks at the data files and their File Items in the folder of the Thing. With at least one good one of each, no fault and no file that was missed the Thing is full. It looks at the newest 200 files, and older ones are no gap.
 - **A Collection that is missing is not there yet, and no fault.** It is no reason to wait, and it does not count for a hold after days with faults. When it is there, it must be valid.
 - **Full is not the same as listed.** The pages and the Catalog need the title and the place, which only the Collection has. So a Thing can be full today and come into the list some days later, when its card is empty.
-- opensensor-validator finds a Thing by its Collection today. It first needs a way to check a folder without one. That belongs there and not here, since this repository has no second version of a check.
+- What a good file is belongs to opensensor-validator and not here, since this repository has no second version of a check.
 
 ### Its deploy and its limits
 

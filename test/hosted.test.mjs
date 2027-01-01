@@ -1,17 +1,17 @@
 // The run side of the daily report, docs/hosting.md#the-daily-report. Nothing here reads the network.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 import YAML from 'yaml';
-import { checkHosted } from '../scripts/check-hosted.mjs';
+import { checkFolder, checkHosted } from '../scripts/check-hosted.mjs';
 import { LIMITS, nextOf, reportOf, resultOf, sendReport, thingsOf, turnsOf } from '../scripts/lib/hosted.mjs';
 import { readSettings } from '../scripts/lib/hosting.mjs';
 import { PLACES } from '../scripts/lib/places.mjs';
-import { ROOT } from '../scripts/lib/spec.mjs';
-import { STORE_LIMITS } from '../scripts/lib/store.mjs';
+import { ROOT, validatorCheckout } from '../scripts/lib/spec.mjs';
+import { FOLDER_WORDS, STORE_LIMITS, checkStore, folderOf } from '../scripts/lib/store.mjs';
 import { MAX_THINGS } from '../gateway/src/report.ts';
 
 const scratch = mkdtempSync(join(tmpdir(), 'registry-hosted-'));
@@ -55,13 +55,84 @@ test('one run has a limit on the Things, on each of them and on its time, and it
 });
 
 test('a result needs a file that was read, and a missing Collection is none', () => {
-  const store = { reported: true, read: true, missed: false };
+  const store = { reported: true, read: true, complete: true, missed: false };
   assert.equal(resultOf({ status: 'valid', store }), 'good');
-  assert.equal(resultOf({ status: 'valid', store: { ...store, complete: false } }), 'good', 'a full card is more than one check reads');
   assert.equal(resultOf({ status: 'invalid' }), 'faults');
-  for (const more of [{ reported: false }, { read: false }, { missed: true }]) assert.equal(resultOf({ status: 'valid', store: { ...store, ...more } }), undefined);
+  for (const more of [{ reported: false }, { read: false }, { complete: false }, { missed: true }]) assert.equal(resultOf({ status: 'valid', store: { ...store, ...more } }), undefined);
   for (const status of ['unreachable', 'unread']) assert.equal(resultOf({ status, store }), undefined);
   assert.equal(resultOf({ status: 'valid' }), undefined);
+  // What a validator says about the folder comes before that.
+  for (const [result, wanted] of [['good', 'good'], ['faults', 'faults'], ['open', undefined]]) {
+    for (const status of ['valid', 'invalid', 'unreachable']) assert.equal(resultOf({ status, store: { ...store, folder: { result } } }), wanted);
+  }
+});
+
+test('a folder is good with a good file, no fault, no gap and a Collection that is right or not there yet', async () => {
+  const table = {
+    missing: { good: 'good', fault: 'faults', gap: 'open', none: 'open' },
+    pass: { good: 'good', fault: 'faults', gap: 'open', none: 'open' },
+    fail: { good: 'faults', fault: 'faults', gap: 'open', none: 'faults' },
+    incomplete: { good: 'open', fault: 'faults', gap: 'open', none: 'open' },
+  };
+  assert.deepEqual(Object.fromEntries(FOLDER_WORDS.collection.map((collection) => [collection, Object.fromEntries(FOLDER_WORDS.files.map((files) => [files, folderOf({ collection, files }).result]))])), table);
+  assert.deepEqual(['missing', 'pass'].map((collection) => folderOf({ collection, files: 'good' }).isMissing), [true, false]);
+  // A word that is missing or that we do not know never makes a Thing good.
+  for (const wrong of [undefined, null, true, 'x']) assert.deepEqual([folderOf({ collection: wrong, files: 'good' }).result, folderOf({ collection: 'missing', files: wrong }).result], ['open', 'open']);
+  // Once the pinned validator knows a folder, its report has to have each word. Until then there is nothing to compare.
+  const { RULES } = await import(join(validatorCheckout(), 'src/index.mjs'));
+  const { thing } = JSON.parse(readFileSync(join(validatorCheckout(), 'schema/report.schema.json'), 'utf8')).properties;
+  assert.equal(thing !== undefined, RULES.has('OST-COL-010'));
+  if (thing) for (const [word, values] of Object.entries(FOLDER_WORDS)) assert.deepEqual([thing.required.includes(word), thing.properties[word].enum.toSorted()], [true, values.toSorted()]);
+});
+
+// A validator of our own that says what it was asked. Only one with the rule for a missing Collection knows the two options.
+const validatorWith = (thing, { isNew = true } = {}) => {
+  const at = mkdtempSync(join(scratch, 'validator-'));
+  mkdirSync(join(at, 'src'));
+  writeFileSync(join(at, 'package.json'), '{"type":"module"}');
+  writeFileSync(join(at, 'src/index.mjs'), `export class EntryError extends Error {}
+export const RULES = new Map(${isNew ? "[['OST-COL-010', { title: 'x' }]]" : '[]'});
+export const validate = async (target, { thing, bucket, mode }) => {
+  ${isNew ? '' : "if (thing !== undefined || bucket !== undefined) throw new EntryError('unknown option');"}
+  if (${isNew} && (bucket === undefined) !== (thing === undefined)) throw new Error('one option alone');
+  return { findings: [], counts: { data_files: 1, items: 1 }, listing: true, places: [{ stays: [{ grid_code: mode }] }], ...(thing ? { thing: ${JSON.stringify(thing)} } : {}) };
+};`);
+  return { validator: at };
+};
+test('the store is asked about a folder with no Collection only when the pinned validator knows it', async () => {
+  const bucket = 'https://store.example/bucket';
+  const target = `${STORE}/thing=${A}/collection.json`;
+  const said = { collection: 'missing', files: 'good', items: {} };
+  const ask = async (pins, more) => checkStore(target, pins, { limits: { totalMs: 20_000 }, ...more });
+  assert.deepEqual((await ask(validatorWith(said), { bucket })).folder, { isMissing: true, result: 'good' });
+  assert.equal((await ask(validatorWith({}), { bucket })).folder.result, 'open');
+  // The daily check asks for both, since the header of a file does not say if its rows are good.
+  assert.match(readFileSync(join(ROOT, 'scripts/check-hosted.mjs'), 'utf8'), /checkStore\(url, pins, \{ \.\.\.given, bucket, mode: 'deep', /);
+  for (const mode of [undefined, 'deep']) assert.equal((await ask(validatorWith(said), { mode })).cell, mode ?? null);
+  for (const [pins, more] of [[validatorWith(said), {}], [validatorWith(said, { isNew: false }), { bucket }]]) {
+    const answer = await ask(pins, more);
+    assert.deepEqual([answer.status, answer.reported, Object.hasOwn(answer, 'folder')], ['valid', true, false]);
+  }
+});
+
+test('a folder with no Collection is looked at alone, and a fault a second time', async () => {
+  const id = A;
+  const entry = { name: `${id}.yaml`, id, entry: { collection: `${STORE}/thing=${id}/collection.json` }, errors: [] };
+  const said = (collection, files) => ({ status: 'valid', errors: files === 'fault' ? ['canary'] : [], warnings: [], reported: true, read: true, complete: true, missed: false, folder: folderOf({ collection, files }) });
+  const run = async (status, answers) => {
+    let asked = 0;
+    const look = async (url) => { assert.equal(url, entry.entry.collection); asked += 1; return answers.shift(); };
+    const checked = await checkFolder(entry, {}, { look, waitMs: 1, fetcher: async () => new Response('{}', { status }) });
+    return [resultOf(checked), asked, checked.errors.join()];
+  };
+  assert.deepEqual(await run(404, [said('missing', 'good')]), ['good', 1, '']);
+  assert.deepEqual(await run(404, [said('missing', 'fault'), said('missing', 'good')]), ['good', 2, ''], 'the file was on its way');
+  assert.deepEqual(await run(404, [said('missing', 'fault'), said('missing', 'fault')]), ['faults', 2, 'canary']);
+  assert.deepEqual((await run(404, [said('missing', 'none')])).slice(0, 2), [undefined, 1]);
+  // A store that is away, and the validator of today, say nothing about it. Neither does one that saw a Collection, since that was not checked here.
+  for (const answer of [{ status: 'unreachable', errors: [], warnings: [], reported: true }, said('incomplete', 'good'), said('pass', 'good')]) assert.equal((await run(404, [answer]))[0], undefined);
+  // A Collection that is wrong is a fault of its own, and the files are not looked at.
+  assert.deepEqual((await run(200, [])).slice(0, 2), ['faults', 0]);
 });
 
 test('the check reports what it found and who had a turn, and one Thing never stops it', { timeout: 60_000 }, async () => {
@@ -71,7 +142,7 @@ test('the check reports what it found and who had a turn, and one Thing never st
   // No Collection, one that is no Collection, and a store that gives no answer.
   const answers = { [A]: () => new Response('', { status: 404 }), [B]: () => Response.json({ type: 'Collection' }), [C]: () => { throw new Error('away'); } };
   const fetcher = async (url) => { const id = /thing=([^/]+)/.exec(url)[1]; asked.push(url); return answers[id](); };
-  const input = { store: STORE, folders: [A, B, C].map((id) => `thing=${id}`), hosted: { [D]: 1 }, entries: [], now, options: { fetcher, fetch: fetcher } };
+  const input = { store: STORE, folders: [A, B, C].map((id) => `thing=${id}`), hosted: { [D]: 1 }, entries: [], now, options: { waitMs: 1, fetcher, look: async () => ({ status: 'unreachable', errors: [], warnings: [], reported: true }) } };
   const all = await checkHosted({ ...input, turns: { [A]: 5, [D]: 7 } });
   assert.deepEqual(all.report, { at, things: [[B, 'faults']] });
   assert.deepEqual(all.turns, { [A]: at, [B]: at, [C]: at }, 'a Thing with no folder is forgotten');

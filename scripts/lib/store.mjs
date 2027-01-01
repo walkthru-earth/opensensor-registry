@@ -130,13 +130,25 @@ const pairsOf = (findings, counts) => {
   return Math.max(byData, Math.min(byItems, counts.data_files - single.size));
 };
 
+// What a run on the folder of a Thing found, which may have no Collection yet. This is the only place that reads the member thing of a report.
+//   good    files is good, and the Collection is right or not there yet
+//   faults  files is fault, or the Collection is wrong beside files that were all checked
+//   open    everything else. A gap says that something was not checked, so it changes nothing. A report that lacks a word never makes a Thing good
+export const FOLDER_WORDS = { collection: ['missing', 'pass', 'fail', 'incomplete'], files: ['good', 'fault', 'gap', 'none'] };
+const FOLDER_RESULTS = ['good', 'faults', 'open'];
+export const folderOf = ({ collection, files }) => {
+  const isFault = files === 'fault' || (collection === 'fail' && ['good', 'none'].includes(files));
+  const isGood = files === 'good' && ['missing', 'pass'].includes(collection);
+  return { isMissing: collection === 'missing', result: isFault ? 'faults' : isGood ? 'good' : 'open' };
+};
+
 // A report of the validator in a few entries, one for each rule and writer, with how often and the first place.
 // The report leaves findings out above a limit for each rule and kind of document, and those count for the entry of that writer.
 // Its kind board is also the one of a finding that is about no document, so such a rule can have no entry of the board.
 // cell and cellEnd are those of the last stay of a fixed Thing, from the File Items that were read. The run is on one Thing,
 // so it has one place at most. placeOf says whether it is where the Thing is now. noFile says that nothing failed on the way
 // to the files, so when there is no cell no file has one. A dead link to a File Item is no failed read, its file is gone.
-export const summaryOf = ({ findings, findings_left_out: more = {}, counts, listing, places = [] }, RULES, thumbnail) => {
+export const summaryOf = ({ findings, findings_left_out: more = {}, counts, listing, places = [], thing }, RULES, thumbnail) => {
   // A full listing with no data file, or only with some that start after the check. Then only a Catalog of the host names a
   // File Item that the validator asks for.
   // Some stores answer 403 for one that its owner deleted, which is no failed read of a document of the board. All other
@@ -166,6 +178,7 @@ export const summaryOf = ({ findings, findings_left_out: more = {}, counts, list
     rules: [...rules.values()], pairs: pairsOf(findings, counts), complete: counts.data_files > 0 && !findings.some((f) => missed(f, { thumbnail, listing, tried })),
     settled, noFile: settled && (isEmpty || !findings.some(isHeld)),
     cell: places[0]?.stays.at(-1)?.grid_code, cellEnd: places[0]?.stays.at(-1)?.end,
+    ...(thing ? { folder: folderOf(thing) } : {}),
   };
 };
 
@@ -183,9 +196,10 @@ const levelOf = ({ rule, severity, writer }, pairs) => {
 //             read, such as older months, does not count, see sawNothing
 //   missed    the run had no time for the check, or could not start it
 //   reported  the validator gave a report
-// cell, cellEnd and noFile are those of summaryOf.
-export const verdictOf = ({ rules, pairs, complete, settled, cell, cellEnd, noFile }) => {
+// cell, cellEnd and noFile are those of summaryOf. folder is there only for a run on a folder, see folderOf.
+export const verdictOf = ({ rules, pairs, complete, settled, cell, cellEnd, noFile, folder }) => {
   if (typeof complete !== 'boolean') throw new Error('the report does not say whether it is complete');
+  if (folder && !FOLDER_RESULTS.includes(folder.result)) throw new Error('the report says nothing usable about the folder');
   const levels = rules.map((r) => ({ ...r, level: levelOf(r, pairs) }));
   const lines = (level) => levels.filter((f) => f.level === level)
     .map(({ rule, title, count, path, message }) => `${rule} ${title}, ${count} found, first ${path || 'the store'}, ${message}`.slice(0, MAX_TEXT));
@@ -195,7 +209,7 @@ export const verdictOf = ({ rules, pairs, complete, settled, cell, cellEnd, noFi
     errors: [...broken, ...unread].slice(0, MAX_LINES),
     // First, so that a cut never takes it away.
     warnings: [...(complete ? [] : ['the store was not checked in full']), ...lines('warning')].slice(0, MAX_LINES),
-    complete, read: pairs > 0, settled: settled === true, missed: false, reported: true, cell: cell ?? null, cellEnd: cellEnd ?? null, noFile: noFile === true,
+    complete, read: pairs > 0, settled: settled === true, missed: false, reported: true, cell: cell ?? null, cellEnd: cellEnd ?? null, noFile: noFile === true, ...(folder ? { folder } : {}),
   };
 };
 
@@ -220,7 +234,9 @@ export const notChecked = (why, missed = false) => ({
 
 // Runs the validator in a process of its own, with no variable of this one but PATH and a working folder of its own. So a
 // throw, a hang or a document that fills the memory ends that process only. It never throws.
-export const checkStore = async (target, spec, { deadline = Infinity, limits = {}, thumbnail } = {}) => {
+// bucket is the address of the bucket, for the folder of a Thing that may have no Collection yet. A pinned validator that does not know such a folder
+// checks it as any other. mode is that of the validator, and deep reads the rows too. Without one it reads the footers only.
+export const checkStore = async (target, spec, { deadline = Infinity, limits = {}, thumbnail, bucket, mode } = {}) => {
   const { graceMs, maxFiles, maxMonths, ...given } = { ...STORE_LIMITS, ...limits };
   const totalMs = Math.min(given.totalMs, Math.ceil(deadline - Date.now()));
   if (totalMs <= 0) return notChecked('the time for this run was used up', true);
@@ -233,7 +249,7 @@ export const checkStore = async (target, spec, { deadline = Infinity, limits = {
     folder = mkdtempSync(join(tmpdir(), 'opensensor-store-'));
     // The only value from a document. Any name that is not short and plain is left out, since writerOf would not take it.
     const picture = typeof thumbnail === 'string' && thumbnail.length <= PICTURE_LENGTH && PICTURE.test(thumbnail) ? thumbnail : undefined;
-    const input = JSON.stringify({ thumbnail: picture, options: { maxFiles, maxMonths, limits: { ...given, totalMs } } });
+    const input = JSON.stringify({ thumbnail: picture, bucket, options: { mode, maxFiles, maxMonths, limits: { ...given, totalMs } } });
     const { error, stdout } = await new Promise((done) => {
       execFile(process.execPath, ['--max-old-space-size=512', fileURLToPath(import.meta.url), spec.validator, target, input], {
         cwd: folder, timeout: totalMs + graceMs, killSignal: 'SIGKILL', maxBuffer: 1024 * 1024, env: { PATH: process.env.PATH },
@@ -272,11 +288,13 @@ export const selfTest = async (spec) => {
 // The process of its own. It prints one line of JSON, short even when a rule has very many findings.
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const [folder, target, input] = process.argv.slice(2);
-  const { thumbnail, options } = JSON.parse(input);
+  const { thumbnail, bucket, options } = JSON.parse(input);
   const { EntryError, RULES, validate } = await import(pathToFileURL(join(folder, 'src/index.mjs')));
   let answer;
   try {
-    answer = { report: summaryOf(await validate(target, options), RULES, thumbnail) };
+    // The rule for a Collection that is not there yet came together with the two options.
+    const folderOptions = bucket && RULES.has('OST-COL-010') ? { thing: true, bucket } : {};
+    answer = { report: summaryOf(await validate(target, { ...options, ...folderOptions }), RULES, thumbnail) };
   } catch (e) {
     answer = { [e instanceof EntryError ? 'unread' : 'thrown']: String(e?.message) };
   }

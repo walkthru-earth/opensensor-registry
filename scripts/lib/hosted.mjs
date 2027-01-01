@@ -27,11 +27,13 @@ export const nextOf = (things, turns, seed, most = LIMITS.things) => {
   return [...things].sort((a, b) => turnOf(a) - turnOf(b) || (rank.get(a) < rank.get(b) ? -1 : 1)).slice(0, most);
 };
 
-// good, faults, or undefined when the check says neither. One with no Collection is not checked yet, and so is one whose store gave no answer. A good
-// one had at least one data file with its File Item that were read.
+// good, faults, or undefined when the check says neither, such as for a store that gave no answer or a run that left a gap. folderOf in store.mjs
+// says it for a validator that knows a folder with no Collection. Any other says nothing about such a folder, and then the rules for a Thing with a
+// Collection are all there is.
 export const resultOf = ({ status, store }) => {
+  if (store?.folder) return store.folder.result === 'open' ? undefined : store.folder.result;
   if (status === 'invalid') return 'faults';
-  return status === 'valid' && store?.reported === true && store.read === true && store.missed !== true ? 'good' : undefined;
+  return status === 'valid' && store?.reported === true && store.read === true && store.complete === true && store.missed !== true ? 'good' : undefined;
 };
 
 // A file of another job or of an earlier run, so nothing in it is taken as it is. The turns of one that cannot be read are lost, and then each Thing

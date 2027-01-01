@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { checkThings } from './lib/collection.mjs';
+import { checkThing, checkThings } from './lib/collection.mjs';
 import { entriesIn, foldersOf } from './lib/development.mjs';
 import { entryNames, readEntry } from './lib/entry.mjs';
 import { LIMITS, nextOf, resultOf, thingsOf, turnsOf } from './lib/hosted.mjs';
@@ -19,7 +19,22 @@ import { complain, printable, say } from './lib/text.mjs';
 
 const MAX_LAST = 8 * 1024 * 1024;
 
-export const checkHosted = async ({ store, folders, hosted, entries, turns = {}, now = Date.now(), side = 'production', limits = LIMITS, options = {} }) => {
+// Checks the Collection as the build does, and its folder. Without a Collection that can be read it looks at the folder alone. A fault is looked at a
+// second time, since a check between a data file and its File Item misses the one that is on its way.
+export const checkFolder = async (entry, spec, { look, ...options }) => {
+  let how;
+  const twice = async (...args) => {
+    how = await look(...args);
+    if (resultOf({ status: how.status, store: how }) === 'faults') how = await look(...args);
+    return how;
+  };
+  const checked = await checkThing(entry, spec, { ...options, store: twice });
+  if (how !== undefined || checked.status !== 'unreachable') return checked;
+  await twice(entry.entry.collection, spec, { deadline: options.deadline });
+  return how.folder?.isMissing ? { ...checked, status: how.status, errors: how.errors, store: how } : checked;
+};
+
+export const checkHosted = async ({ store, bucket, folders, hosted, entries, turns = {}, now = Date.now(), side = 'production', limits = LIMITS, options = {} }) => {
   const spec = await loadSpec();
   await selfTest(spec);
   const { things, empty } = thingsOf({ folders, hosted, entries });
@@ -30,10 +45,10 @@ export const checkHosted = async ({ store, folders, hosted, entries, turns = {},
     entriesIn(made, store, chosen.map((id) => `thing=${id}`));
     const turnOf = ({ id }) => (Object.hasOwn(turns, id) ? turns[id] : 0);
     const checked = await checkThings(entryNames(made).map((name) => readEntry(made, name)), spec, {
-      budgetMs: limits.budgetMs, shuffle: String(now), lastRead: turnOf, side,
-      store: (url, pins, given) => checkStore(url, pins, { ...given, limits: { totalMs: limits.thingMs, graceMs: limits.graceMs } }), ...options,
+      budgetMs: limits.budgetMs, shuffle: String(now), lastRead: turnOf, side, check: checkFolder,
+      look: (url, pins, given) => checkStore(url, pins, { ...given, bucket, mode: 'deep', limits: { totalMs: limits.thingMs, graceMs: limits.graceMs } }), ...options,
     });
-    const results = checked.map((one) => ({ id: one.id, status: one.status, errors: one.errors, result: resultOf(one), late: one.status === 'unread' || one.store?.missed === true }));
+    const results = checked.map((one) => ({ id: one.id, status: one.status, errors: one.errors, result: resultOf(one), late: one.status === 'unread' || one.store?.missed === true, isWaiting: one.store?.folder?.isMissing === true }));
     // One that had no time keeps its place in the line. Each other one goes to its end, also when the check said nothing, or it would take a place each day.
     const had = Object.fromEntries(results.filter(({ late }) => !late).map(({ id }) => [id, at]));
     const before = Object.fromEntries(things.filter((id) => Object.hasOwn(turns, id)).map((id) => [id, turns[id]]));
@@ -54,11 +69,11 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const isFile = values.last && existsSync(values.last) && lstatSync(values.last).isFile() && lstatSync(values.last).size <= MAX_LAST;
   const turns = isFile ? turnsOf(readFileSync(values.last, 'utf8')) : {};
   const { report, turns: next, results, empty, left } = await checkHosted({
-    store, folders: await foldersOf(store, { development: values.dev }), hosted: readHosted(values.dev ? HOSTED_DEV_FILE : HOSTED_FILE),
+    store, bucket: `${UPSTREAM}/${BUCKET}`, folders: await foldersOf(store, { development: values.dev }), hosted: readHosted(values.dev ? HOSTED_DEV_FILE : HOSTED_FILE),
     entries: values.dev ? [] : entryNames(join(ROOT, 'things')).map((name) => name.slice(0, -5)), turns, side: values.dev ? 'development' : 'production',
   });
-  for (const { id, status, errors, result, late } of results) {
-    say(`${result ?? (late ? 'no time' : 'not checked yet')} thing=${id}`);
+  for (const { id, status, errors, result, late, isWaiting } of results) {
+    say(`${result ?? (late ? 'no time' : 'not checked yet')} thing=${id}${isWaiting ? ', with no Collection yet' : ''}`);
     if (result !== 'good') for (const error of errors) say(`  ${status}, ${error}`);
     if (result === 'faults' && process.env.GITHUB_ACTIONS) console.log(`::warning title=Files with a fault::thing=${printable(id)}, see the log of this step. Nothing was stopped, docs/hosting.md`);
   }
