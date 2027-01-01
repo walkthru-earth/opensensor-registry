@@ -9,7 +9,7 @@ import { handle, type Env } from './index.ts';
 import type { Hosted } from './keys.ts';
 import type { Outside } from './outside.ts';
 
-export const DEVELOPMENT: Outside = { fetcher: fetch, clock: Date.now, memory: {}, hosted, moving, random: Math.random };
+export const DEVELOPMENT: Outside = { fetcher: fetch, clock: Date.now, memory: {}, hosted, moving, random: Math.random, github: {} };
 
 const { account, development: { product, folders }, archive } = places;
 const mayWrite = ({ BUCKET, PREFIX }: Env) => BUCKET === account && folders.some((folder) => !archive.includes(folder) && PREFIX === `${product}/${folder}`);

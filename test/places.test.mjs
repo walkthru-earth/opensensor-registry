@@ -252,7 +252,7 @@ test('the run of development takes a folder of development only, and never the a
 
 test('the workflow of development starts by hand only and names nothing of production', () => {
   assert.deepEqual(Object.keys(dev.on), ['workflow_dispatch']);
-  assert.deepEqual(Object.keys(dev.jobs), ['build', 'store']);
+  assert.deepEqual(Object.keys(dev.jobs), ['build', 'store', 'hosted', 'report']);
   const { build: reads, store } = dev.jobs;
   assert.deepEqual(reads.permissions, { contents: 'read' });
   assert.equal(reads.environment, undefined);

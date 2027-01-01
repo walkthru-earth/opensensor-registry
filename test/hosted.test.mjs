@@ -1,0 +1,165 @@
+// The run side of the daily report, docs/hosting.md#the-daily-report. Nothing here reads the network.
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, test } from 'node:test';
+import YAML from 'yaml';
+import { checkHosted } from '../scripts/check-hosted.mjs';
+import { LIMITS, nextOf, reportOf, resultOf, sendReport, thingsOf, turnsOf } from '../scripts/lib/hosted.mjs';
+import { readSettings } from '../scripts/lib/hosting.mjs';
+import { PLACES } from '../scripts/lib/places.mjs';
+import { ROOT } from '../scripts/lib/spec.mjs';
+import { STORE_LIMITS } from '../scripts/lib/store.mjs';
+import { MAX_THINGS } from '../gateway/src/report.ts';
+
+const scratch = mkdtempSync(join(tmpdir(), 'registry-hosted-'));
+after(() => rmSync(scratch, { recursive: true, force: true }));
+const idOf = (n) => `${String(n).padStart(8, '0')}-0000-4000-8000-000000000000`;
+const [A, B, C, D] = [1, 2, 3, 4].map(idOf);
+const STORE = 'https://store.example/bucket/net';
+
+test('the list is made of the public folders and hosted.json, and a Thing with no entry is in it', () => {
+  const found = thingsOf({ folders: [`thing=${B}`, `thing=${A}`, `thing=${A}`, `thing=${D}`, 'thing=x', `thing=${A.toUpperCase()}x`, '_probe', 'admin'], hosted: { [C]: 1, [D]: 1 }, entries: [A, D] });
+  // D is in hosted.json and has an entry, so the build checks it. A has an entry and may be one of the database.
+  assert.deepEqual(found, { things: [A, B], empty: [C] });
+});
+
+test('those that waited longest come first, so many folders of one person only take their turn', () => {
+  const things = Array.from({ length: 500 }, (_, n) => idOf(n));
+  const mine = idOf(499);
+  let turns = {};
+  const had = [];
+  for (let day = 1; day <= 8; day += 1) {
+    const chosen = nextOf(things, turns, String(day), 150);
+    assert.equal(chosen.length, 150);
+    if (chosen.includes(mine)) had.push(day);
+    turns = { ...turns, ...Object.fromEntries(chosen.map((id) => [id, day])) };
+  }
+  // 500 Things in parts of 150, so each has a turn at least each fourth day.
+  assert.ok(had.length >= 2 && had[0] <= 4 && had[1] - had[0] <= 4, `${had}`);
+  assert.deepEqual(nextOf([A, B, C], { [A]: 30, [B]: 10, [C]: 20 }, 'x', 2), [B, C]);
+  assert.deepEqual(nextOf([A, B], { [A]: 30, constructor: 1 }, 'x', 1), [B]);
+  // Those that waited as long come in another order each time.
+  assert.ok(new Set(Array.from({ length: 30 }, (_, n) => nextOf([A, B, C], {}, String(n), 1)[0])).size > 1);
+});
+
+test('one run has a limit on the Things, on each of them and on its time, and it fits into its job and its report', () => {
+  const { jobs } = YAML.parse(readFileSync(join(ROOT, '.github/workflows/daily.yml'), 'utf8'));
+  const { things, budgetMs, thingMs, graceMs } = LIMITS;
+  assert.ok(things > 0 && things <= MAX_THINGS);
+  assert.ok(thingMs <= STORE_LIMITS.totalMs && thingMs < budgetMs);
+  // The listing and the install need some minutes too.
+  assert.ok(budgetMs + graceMs + 5 * 60_000 <= jobs.hosted['timeout-minutes'] * 60_000);
+});
+
+test('a result needs a file that was read, and a missing Collection is none', () => {
+  const store = { reported: true, read: true, missed: false };
+  assert.equal(resultOf({ status: 'valid', store }), 'good');
+  assert.equal(resultOf({ status: 'valid', store: { ...store, complete: false } }), 'good', 'a full card is more than one check reads');
+  assert.equal(resultOf({ status: 'invalid' }), 'faults');
+  for (const more of [{ reported: false }, { read: false }, { missed: true }]) assert.equal(resultOf({ status: 'valid', store: { ...store, ...more } }), undefined);
+  for (const status of ['unreachable', 'unread']) assert.equal(resultOf({ status, store }), undefined);
+  assert.equal(resultOf({ status: 'valid' }), undefined);
+});
+
+test('the check reports what it found and who had a turn, and one Thing never stops it', { timeout: 60_000 }, async () => {
+  const now = Date.UTC(2027, 0, 2, 3);
+  const at = now / 1000;
+  const asked = [];
+  // No Collection, one that is no Collection, and a store that gives no answer.
+  const answers = { [A]: () => new Response('', { status: 404 }), [B]: () => Response.json({ type: 'Collection' }), [C]: () => { throw new Error('away'); } };
+  const fetcher = async (url) => { const id = /thing=([^/]+)/.exec(url)[1]; asked.push(url); return answers[id](); };
+  const input = { store: STORE, folders: [A, B, C].map((id) => `thing=${id}`), hosted: { [D]: 1 }, entries: [], now, options: { fetcher, fetch: fetcher } };
+  const all = await checkHosted({ ...input, turns: { [A]: 5, [D]: 7 } });
+  assert.deepEqual(all.report, { at, things: [[B, 'faults']] });
+  assert.deepEqual(all.turns, { [A]: at, [B]: at, [C]: at }, 'a Thing with no folder is forgotten');
+  assert.deepEqual([all.empty, all.left, all.results.map(({ status }) => status)], [[D], 0, ['unreachable', 'invalid', 'unreachable']]);
+  // With a limit the others keep their place in the line.
+  asked.length = 0;
+  const some = await checkHosted({ ...input, turns: { [A]: 5, [B]: 6, [C]: 7 }, limits: { ...LIMITS, things: 1 } });
+  assert.deepEqual([some.turns, some.left], [{ [A]: at, [B]: 6, [C]: 7 }, 2]);
+  assert.ok(asked.length > 0 && asked.every((url) => url.startsWith(`${STORE}/thing=${A}/`)), `${asked}`);
+  // With no time at all nobody loses the place.
+  const none = await checkHosted({ ...input, turns: { [A]: 5 }, limits: { ...LIMITS, budgetMs: 0 } });
+  assert.deepEqual([none.turns, none.report.things, none.results.every(({ late }) => late)], [{ [A]: 5 }, [], true]);
+});
+
+test('a file of another job or of an earlier run counts as hostile', () => {
+  assert.deepEqual(turnsOf(JSON.stringify({ turns: { [A]: 5, x: 1, [B]: '5', [C]: -1, [D]: 1.5 } })), { [A]: 5 });
+  for (const text of ['', 'x', 'null', '{}', '{"turns":null}', '[]']) assert.deepEqual(turnsOf(text), {});
+  assert.deepEqual(reportOf(JSON.stringify({ at: 5, things: [[A, 'good']], turns: { [A]: 5 } })), { at: 5, things: [[A, 'good']] }, 'the turns stay here');
+  for (const value of [{}, { at: 5 }, { at: '5', things: [] }, { at: 5, things: [[A]] }, { at: 5, things: [[A, 'ended']] }, { at: 5, things: [['x', 'good']] }, { at: 5, things: Array(MAX_THINGS + 1).fill([A, 'good']) }]) assert.throws(() => reportOf(JSON.stringify(value)));
+});
+
+const HOST = 'upload.example.org';
+const sending = async (answers) => {
+  const calls = [];
+  const waits = [];
+  let n = 0;
+  const env = { ACTIONS_ID_TOKEN_REQUEST_URL: 'https://github.example/token?x=1', ACTIONS_ID_TOKEN_REQUEST_TOKEN: 'canary-request' };
+  const fetcher = async (url, init) => {
+    calls.push([url, init]);
+    if (url.startsWith('https://github.example/')) { n += 1; return Response.json({ value: `canary-token-${n}` }); }
+    const answer = answers.shift();
+    if (answer === undefined) throw new TypeError('canary-token fetch failed');
+    return new Response('{}', { status: answer });
+  };
+  const report = { at: 5, things: [[A, 'good']] };
+  const end = await sendReport(report, HOST, { env, fetcher, wait: async (ms) => { waits.push(ms); } }).catch((e) => e);
+  return { end, calls, waits: waits.filter(Boolean) };
+};
+test('the report goes to the gateway only, with a token made for it, and each new try has a new one', async () => {
+  const { end, calls } = await sending([200]);
+  assert.equal(end, 'taken');
+  assert.equal(calls[0][0], `https://github.example/token?x=1&audience=${encodeURIComponent(`https://${HOST}`)}`);
+  assert.equal(calls[1][0], `https://${HOST}/v1/report`);
+  assert.deepEqual([calls[1][1].method, calls[1][1].redirect, calls[1][1].headers.authorization, calls[1][1].body], ['POST', 'error', 'Bearer canary-token-1', JSON.stringify({ at: 5, things: [[A, 'good']] })]);
+  assert.ok(!JSON.stringify(calls[1]).includes('canary-request'));
+  const again = await sending([503, undefined, 200]);
+  assert.deepEqual([again.end, again.waits], ['taken', [20_000, 60_000]]);
+  assert.deepEqual(again.calls.filter(([url]) => url.startsWith(`https://${HOST}/`)).map(([, { headers }]) => headers.authorization), [1, 2, 3].map((n) => `Bearer canary-token-${n}`));
+  assert.deepEqual([(await sending([405])).end, (await sending([409])).end, (await sending([undefined, 409])).end], ['unknown', 'old', 'old']);
+  for (const [answers, calls2] of [[[401], 2], [[400], 2], [[503, 503, 503], 6], [[], 6]]) {
+    const failed = await sending(answers);
+    assert.match(failed.end.message, /did not take the report/);
+    assert.doesNotMatch(failed.end.message, /canary/);
+    assert.equal(failed.calls.length, calls2);
+  }
+  await assert.rejects(sendReport({ at: 5, things: [] }, HOST, { env: {}, fetcher: () => assert.fail() }), /no job that may ask GitHub/);
+});
+
+test('the jobs of the report keep to themselves, and the one that proves who it is runs one script with no package', () => {
+  const [daily, dev] = ['daily', 'dev'].map((name) => YAML.parse(readFileSync(join(ROOT, `.github/workflows/${name}.yml`), 'utf8')).jobs);
+  for (const jobs of [daily, dev]) {
+    assert.deepEqual([jobs.hosted.environment, jobs.report.environment, jobs.hosted.needs, jobs.report.needs], [undefined, undefined, undefined, 'hosted']);
+    assert.deepEqual(jobs.report.permissions, { contents: 'read', 'id-token': 'write' });
+    assert.equal(jobs.hosted.permissions['id-token'], undefined);
+    // The page and the Catalogs wait for neither.
+    for (const [name, { needs }] of Object.entries(jobs)) if (name !== 'report') assert.ok(![needs].flat().some((one) => ['hosted', 'report'].includes(one)), name);
+    // A file of the check is never in the checkout.
+    for (const { uses, with: input } of [...jobs.hosted.steps, ...jobs.report.steps]) if (uses?.startsWith('actions/download-artifact@')) assert.match(input.path, /^\$\{\{ runner\.temp \}\}\//);
+    for (const { run = '' } of [...jobs.hosted.steps, ...jobs.report.steps]) assert.doesNotMatch(run, /\$\{\{/);
+  }
+  assert.deepEqual(daily.hosted.permissions, { contents: 'read', actions: 'read' });
+  assert.deepEqual(dev.hosted.permissions, { contents: 'read' });
+  assert.match(daily.hosted.if, /github\.ref == 'refs\/heads\/main' && github\.event_name != 'push'$/);
+  assert.ok(dev.hosted.if.endsWith(`inputs.folder == '${PLACES.development.gateway.folder}'`));
+  // A fork can have a branch main and a file of that name too.
+  const [find] = daily.hosted.steps;
+  assert.match(find.run, /head_branch == \\"main\\" and \.workflow_run\.head_repository_id == \$\{REPOSITORY_ID\}/);
+  assert.equal(readSettings().REPORT_FROM, 'daily.yml@refs/heads/main');
+  // With no node_modules, as in the job.
+  const bare = join(scratch, 'bare');
+  for (const path of ['scripts', 'gateway/src', 'gateway/hosted.json', 'gateway/hosted-dev.json', 'gateway/moving.json', 'gateway/moving-dev.json', 'gateway/wrangler.toml', 'places.json', 'spec.json', 'package.json']) cpSync(join(ROOT, path), join(bare, path), { recursive: true });
+  const file = join(scratch, 'hosted-check.json');
+  const env = { PATH: process.env.PATH };
+  const start = (...args) => { const { status, stderr } = spawnSync(process.execPath, [join(bare, 'scripts/report-hosted.mjs'), ...args], { encoding: 'utf8', env }); return [status, stderr]; };
+  writeFileSync(file, JSON.stringify({ at: 5, things: [] }));
+  for (const side of [[], ['--dev']]) assert.deepEqual(start(file, ...side), [1, 'this is no job that may ask GitHub for a token\n']);
+  writeFileSync(file, '{}');
+  assert.deepEqual(start(file), [1, 'the file of the check is not a report\n']);
+  assert.equal(start()[0], 2);
+  assert.equal(start(file, '--production')[0], 2);
+});

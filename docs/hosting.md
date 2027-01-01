@@ -420,7 +420,7 @@ Nothing is deployed then, and each board goes on. Do one of these for each Thing
 
 ### The four states
 
-A Thing in the database has one of them. **A Thing in `hosted.json` has none of these limits and states**, and a state in the database does nothing for it. To stop that one, [end its key](#end-the-key-of-one-thing). A deploy sets `ended` for [what stays ended](#what-stays-ended), and a maintainer sets each one with [a command](#hold-free-and-end-a-thing). The daily workflow comes later.
+A Thing in the database has one of them. **A Thing in `hosted.json` has none of these limits and states**, and a state in the database does nothing for it. To stop that one, [end its key](#end-the-key-of-one-thing). A deploy sets `ended` for [what stays ended](#what-stays-ended), and a maintainer sets each one with [a command](#hold-free-and-end-a-thing). [The daily report](#the-daily-report) makes a new Thing full and does nothing else to a state.
 
 | State | In the line | What it may send | Above that, or else |
 | --- | --- | --- | --- |
@@ -456,9 +456,40 @@ For a Thing of the database, with or without an entry. Run it in `gateway/`, aft
 - **A Thing that is also in the list of the other side** obeys as any other, and a warning says that nothing was done over there. So look at the side when a board goes on.
 - **A state does nothing for a Thing in `hosted.json`**, and the commands of that side refuse one. [End its key](#end-the-key-of-one-thing), which needs a deploy. When its line is out of the file and the Worker is not deployed yet, its key still works, whatever a command says. To make it wait there is only the stop of all hosted uploads, in the same section.
 
+### The daily report
+
+Each day the jobs `hosted` and `report` of the daily workflow look at the files of the Things in the shared store, also of those with no entry, and tell the gateway what they found. They are apart from the jobs for the page and the Catalogs, and none of those waits for them.
+
+1. **The list** is made of the folders in the public store and of `gateway/hosted.json`. The run never asks the gateway which Things it has. A Thing of the database that sent no file has no folder, and there is nothing to look at.
+2. **The check** is the one of the daily build. It gives `good` for a Thing with a valid Collection and at least one data file with its File Item that it read, and `faults` for one that breaks a rule. Everything else is `not checked yet` and is not reported, such as a Thing with no Collection or a store that gave no answer.
+3. **The report** has the time of the check and the result of each Thing. It goes to `POST /v1/report` of the gateway.
+
+| Result | What the gateway changes |
+| --- | --- |
+| `good` | The Thing is full from then on, and its days with faults are 0 again |
+| `faults` | Counts one day with faults, also when there are more reports on that day. **It holds nothing.** The run has a warning with the UUID, and a person looks and uses [`desk:hold`](#hold-free-and-end-a-thing) |
+
+- It changes only a line that is there and has no state. It never touches a hold, an end, a version or a key. A full Thing never becomes new again.
+- **The answer is the same for each UUID**, so nobody learns from it which Things are in the database.
+- A Thing in `hosted.json` has none of this, and one that has an entry too is left to the daily build.
+
+**Who may report.** GitHub signs a token for each run, for the host name of this gateway alone. The gateway checks the signature with [the public keys of GitHub](https://docs.github.com/en/actions/reference/security/oidc), the number of this repository and of its owner, the workflow `daily.yml` on `main`, a start by the clock or by hand, and a runner of GitHub. So there is no secret for it on either side. The numbers and the workflow stand in `gateway/wrangler.toml`. Development takes `dev.yml` of any branch, for its own database only.
+
+- **A token counts once and for 5 minutes.** A new try of the job gets a new one.
+- **A report never comes after a newer one**, by the time when its checks began. One that is more than a day old is refused too.
+- When the keys of GitHub cannot be read, the report is refused with a 503 and tried again. **Uploads go on as before.** They share no limit, no memory and no wait with the report.
+
+**The limits of one run.** 150 Things, 10 minutes in all and 90 seconds for one Thing. **Those that waited longest come first.** So with many folders each Thing gets its turn later, and nobody can take the turn of the others. The file `hosted-check` of the run has the time of each last turn for the next one and is kept for 14 days. When it is gone, all have waited as long.
+
+*Check.* The job `report` says `The gateway took the report`. It says that the gateway takes no report yet when the Worker there is from before this part, and that is no fault. How many days with faults a Thing has is in the database.
+
+```sh
+npx wrangler d1 execute opensensor-gateway --remote --command "SELECT id, valid, faults, datetime(checked, 'unixepoch') FROM things WHERE faults > 0"
+```
+
 ### How a new Thing becomes full
 
-Not built yet. These are the rules for the step that does it.
+By [the daily report](#the-daily-report). Until opensensor-validator can check a folder without a Collection, only a Thing that has one gets a result. A card with more files than [the first allowance](#the-four-states) has sent none, so its Thing stays new until then. These are the rules.
 
 - **It never needs a Collection.** The daily check looks at the data files and their File Items in the folder of the Thing. With at least one of each and no fault in them the Thing is full.
 - **A Collection that is missing is not there yet, and no fault.** It is no reason to wait, and it does not count for a hold after days with faults. When it is there, it must be valid.
@@ -720,9 +751,9 @@ On the same day, from outside against a deployed Worker with a name on its own d
 - The commands of steps 6 and 8 of the list with a made up key. The AWS CLI 2.44.8 put the bucket into the path and signed the body, and the answer was `InvalidAccessKeyId`.
 - The two `shasum` lines of step 5, with a Parquet file of the public store and the hash in its File Item.
 
-On 2027-01-01, on a computer, the list in the database. The steps of a deploy and the Worker ran with the local D1 of wrangler 4.177.0 for both sides, `npm run test:local` in `gateway/`, and the Worker in the local runtime of Cloudflare too. The Worker was also tested with a database that is missing, slow, broken, empty or of the other side.
+On 2027-01-01, on a computer, the list in the database. The steps of a deploy and the Worker ran with the local D1 of wrangler 4.177.0 for both sides, `npm run test:local` in `gateway/`, and the Worker in the local runtime of Cloudflare too. The daily report was tested there with a key made for the tests, and the check with the public store. The Worker was also tested with a database that is missing, slow, broken, empty or of the other side.
 
-**Not tested.** The database at Cloudflare and how long an answer of it takes, a trip of a board that moves, a real board that gets `ObjectNotAccepted`, the browser check with a board, how source.coop answers many sign ins and a session that has ended, a real board, the app, a write to source.coop with a service account key, an answer after the free
+**Not tested.** The daily report with a real token of GitHub and as jobs of a real run, the database at Cloudflare and how long an answer of it takes, a trip of a board that moves, a real board that gets `ObjectNotAccepted`, the browser check with a board, how source.coop answers many sign ins and a session that has ended, a real board, the app, a write to source.coop with a service account key, an answer after the free
 plan is used up, and the commands that delete files. [The first real upload](#the-first-real-upload) has a list for that.
 
 The upload with a wrong MD5 in that list went in with the AWS CLI 2.44.8 against the Worker in the local runtime.

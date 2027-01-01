@@ -180,6 +180,8 @@ first. The time in that list is a day away, and the change must be on `main` bef
 `.github/workflows/dev.yml` does for one folder of development what the daily workflow does for production. It lists the Things in the folder, checks each one, and builds the pages, `index.json` and the Catalog as a
 file to download. Then it writes the root, year and month Catalogs into that folder. It publishes no page, has no schedule and reads no entry. All names come from `places.json`.
 
+For the folder `dev` it also checks the Things there and tells the gateway of development what it found, as [the daily report](hosting.md#the-daily-report) does for production. That gateway takes a report of any branch. The job `Report` fails while there is no gateway of development.
+
 ### Set it up, once
 
 Nothing in production notices these steps. Without them the job `Build` works and the job `Store` fails at its sign in. **Do not start a run before step 1.**

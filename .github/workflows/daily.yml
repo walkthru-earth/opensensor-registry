@@ -9,6 +9,12 @@
 #   store   signs in to the store and uploads the planned files. It installs
 #           nothing and reads no document of a Thing
 #   deploy  publishes the site to GitHub Pages
+#   hosted  checks the Things of the shared place, also those with no entry. It
+#           cannot sign in anywhere, and no other job but report waits for it
+#   report  tells the gateway which of them had good files. It proves who it is
+#           with the token that GitHub signs for this run, so there is no secret.
+#           It installs nothing and reads no document of a Thing, see
+#           docs/hosting.md#the-daily-report
 #
 # A part that is not set up yet is skipped with a notice. The repository
 # variables, see README.md and docs/store-catalogs.md:
@@ -253,3 +259,69 @@ jobs:
     steps:
       - id: deploy
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+
+  # Once a day is enough, so not after each merge. It has a limit on the Things
+  # and on its time, and those that waited longest come first.
+  hosted:
+    name: Hosted
+    if: github.repository == 'walkthru-earth/opensensor-registry' && github.ref == 'refs/heads/main' && github.event_name != 'push'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    permissions:
+      contents: read # To check out the repository
+      actions: read # To see in the last run when each Thing had its turn
+    steps:
+      # By the number of the repository, since a fork can have a branch main too.
+      # Without an earlier file each Thing has waited as long as the others.
+      - name: Find the last check
+        id: last
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY_ID: ${{ github.repository_id }}
+        run: |
+          run="$(gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts?name=hosted-check&per_page=50" \
+            --jq "[.artifacts[] | select((.expired | not) and .workflow_run.head_branch == \"main\" and .workflow_run.head_repository_id == ${REPOSITORY_ID})][0].workflow_run.id // empty")"
+          if [[ "${run}" =~ ^[0-9]+$ ]]; then echo "run=${run}" >> "${GITHUB_OUTPUT}"; fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm run setup
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: steps.last.outputs.run != ''
+        continue-on-error: true
+        with:
+          name: hosted-check
+          path: ${{ runner.temp }}/hosted-last
+          run-id: ${{ steps.last.outputs.run }}
+          github-token: ${{ github.token }}
+      - name: Check the Things of the shared place
+        run: node scripts/check-hosted.mjs --out artifacts/hosted-check --last "${RUNNER_TEMP}/hosted-last/hosted-check.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: hosted-check
+          path: artifacts/hosted-check
+          retention-days: 14
+
+  report:
+    name: Report
+    needs: hosted
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      contents: read # To check out the repository
+      id-token: write # To prove to the gateway which workflow it comes from
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: hosted-check
+          # Not into the checkout, so no file of it can take the place of a script.
+          path: ${{ runner.temp }}/hosted-check
+      - name: Send the report to the gateway
+        run: node scripts/report-hosted.mjs "${RUNNER_TEMP}/hosted-check/hosted-check.json"

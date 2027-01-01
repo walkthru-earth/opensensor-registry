@@ -22,9 +22,9 @@ export const developmentCatalog = (folder, { development: { run } } = PLACES) =>
 
 // The names directly in the folder, read with no sign in. The client is the one of the store plan, loaded only here, since the other
 // scripts that use this file run where nothing is installed.
-export const foldersOf = async (store) => {
+export const foldersOf = async (store, { development = true } = {}) => {
   const [{ addressOf, loadSpec, openS3 }, { checkout }] = await Promise.all([import('../store-catalog.mjs'), import('./spec.mjs')]);
-  return (await (await openS3(await loadSpec(checkout()), addressOf(store, { development: true }))).top()).folders;
+  return (await (await openS3(await loadSpec(checkout()), addressOf(store, { development }))).top()).folders;
 };
 
 // One entry for each Thing, for a build that knows entries only. A name that is no Thing is left out.

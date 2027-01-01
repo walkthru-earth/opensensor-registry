@@ -11,6 +11,9 @@
 #   store   waits for the click of the owner, signs in to the product of
 #           development and uploads the Catalogs. It installs nothing and
 #           reads no document of a Thing
+#   hosted  checks the Things in the folder of the gateway of development, as
+#           the daily workflow does for the shared place
+#   report  tells that gateway what was found, docs/hosting.md#the-daily-report
 #
 # All names come from places.json, and there is no variable.
 name: Development
@@ -144,3 +147,47 @@ jobs:
         run: |
           echo "The plan had a problem, see the step Plan the store Catalogs of the job Build."
           exit 1
+
+  # Only for the folder that the gateway of development writes to.
+  hosted:
+    name: Hosted
+    if: github.repository == 'walkthru-earth/opensensor-registry' && inputs.folder == 'dev'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    permissions:
+      contents: read # To check out the repository
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm run setup
+      - name: Check the Things in the folder
+        run: node scripts/check-hosted.mjs --out artifacts/hosted-check --dev
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: development-check
+          path: artifacts/hosted-check
+          retention-days: 1
+
+  report:
+    name: Report
+    needs: hosted
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      contents: read # To check out the repository
+      id-token: write # To prove to the gateway which workflow it comes from
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: development-check
+          # Not into the checkout, so no file of it can take the place of a script.
+          path: ${{ runner.temp }}/hosted-check
+      - name: Send the report to the gateway of development
+        run: node scripts/report-hosted.mjs "${RUNNER_TEMP}/hosted-check/hosted-check.json" --dev

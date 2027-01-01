@@ -935,7 +935,7 @@ test('no file is more than one day ahead, and no Collection more than the end of
 
 test('the Worker that is deployed uses the real list, the real clock and the real fetch', async () => {
   const read = (name: string) => JSON.parse(readFileSync(new URL(`../${name}.json`, import.meta.url), 'utf8'));
-  assert.deepEqual({ ...OUTSIDE, memory: undefined }, { fetcher: fetch, clock: Date.now, hosted: read('hosted'), moving: read('moving'), random: Math.random, memory: undefined });
+  assert.deepEqual({ ...OUTSIDE, memory: undefined }, { fetcher: fetch, clock: Date.now, hosted: read('hosted'), moving: read('moving'), random: Math.random, memory: undefined, github: {} });
   const source = await start();
   // A Thing of the tests is not in the list, and nothing goes out for it.
   assert.deepEqual(await codeOf(await worker.fetch(await boardPut(OVERWRITE, { date: amzDate(Date.now()) }), source.env)), [403, 'InvalidAccessKeyId']);
@@ -1023,7 +1023,9 @@ test('the Worker can only write one file, runs no package and is apart from the 
   const read = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
   const code = readdirSync(new URL('../src/', import.meta.url)).filter((name) => !/^dev/.test(name)).map((name) => name.replace('.ts', '')).map((name) => read(`src/${name}.ts`)).join('\n');
   assert.deepEqual([...new Set([...code.matchAll(/method: '([A-Z]+)'/g)].map((m) => m[1]))].sort(), ['POST', 'PUT']);
-  assert.equal(code.match(/await fetcher\(/g)?.length, 2);
+  // The sign in, the file, and the public keys of GitHub, which a report alone asks for.
+  assert.equal(code.match(/await fetcher\(/g)?.length, 3);
+  assert.equal(read('src/github.ts').match(/await fetcher\(KEYS, /g)?.length, 1);
   assert.ok([...code.matchAll(/from '([^']+)'/g)].every(([, from]) => from.startsWith('./') || ['../hosted.json', '../moving.json'].includes(from)));
   assert.equal(JSON.parse(read('package.json')).dependencies, undefined);
   const settings = read('wrangler.toml');

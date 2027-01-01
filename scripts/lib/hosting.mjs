@@ -151,6 +151,8 @@ export const lateYeses = (root, path = 'gateway/moving.json', now = Date.now()) 
 
 // How much a Thing of the database may send, docs/hosting.md#the-four-states. Both sides have the same numbers, so a test there says something.
 const ALLOWANCE = ['NEW_FILES', 'NEW_MIB', 'DAY_MIB'];
+// Whose daily report a gateway takes, docs/hosting.md#the-daily-report. The one of development may come from any branch, as its workflow may.
+const REPORTER = ['REPORT_REPOSITORY', 'REPORT_OWNER'];
 
 // The [vars] of the Worker, which are plain texts.
 export const readSettings = (file = SETTINGS_FILE) => {
@@ -159,6 +161,8 @@ export const readSettings = (file = SETTINGS_FILE) => {
   const settings = Object.fromEntries([...vars.matchAll(/^([A-Z_]+) = "([^"\\\n]+)"$/gm)].map(([, name, value]) => [name, value]));
   for (const name of ['HOSTNAME', 'UPSTREAM', 'BUCKET', 'PREFIX', 'REGION', 'ROLE_ARN']) if (!settings[name]) throw new Error(`wrangler.toml has no ${name}`);
   for (const name of ALLOWANCE) if (!/^[1-9]\d{0,8}$/.test(settings[name] ?? '')) throw new Error(`${name} of wrangler.toml is not a whole number above 0 in quotes`);
+  for (const name of REPORTER) if (!/^[1-9]\d{0,18}$/.test(settings[name] ?? '')) throw new Error(`${name} of wrangler.toml is not the number of GitHub in quotes`);
+  if (!/^[a-z-]+\.yml@refs\/heads\/[\w./-]+$/.test(settings.REPORT_FROM ?? '')) throw new Error('REPORT_FROM of wrangler.toml is not a workflow file and its branch');
   if (!/^https:\/\/[a-z0-9.-]+$/.test(settings.UPSTREAM)) throw new Error('UPSTREAM of wrangler.toml is not an https address with nothing after the host');
   // Cloudflare and the Worker compare the bare name, in lower case.
   if (!/^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(settings.HOSTNAME)) throw new Error('HOSTNAME of wrangler.toml is not a host name in lower case with nothing around it');
@@ -213,7 +217,7 @@ export const readDevSettings = (places = PLACES, file = SETTINGS_FILE) => {
   return {
     HOSTNAME: gateway.host, UPSTREAM, BUCKET: account, PREFIX: `${product}/${gateway.folder}`, REGION,
     ROLE_ARN: `arn:aws:iam::${account}--${gateway.worker}:role/FullAccess`, SETTINGS_CHECK: gateway.settings_check,
-    ...Object.fromEntries(ALLOWANCE.map((name) => [name, settings[name]])),
+    ...Object.fromEntries([...ALLOWANCE, ...REPORTER].map((name) => [name, settings[name]])), REPORT_FROM: 'dev.yml',
   };
 };
 
@@ -229,7 +233,7 @@ export const devConfig = (places = PLACES, file = SETTINGS_FILE) => {
     preview_urls: false,
     routes: [{ pattern: vars.HOSTNAME, custom_domain: true }],
     vars,
-    ratelimits: [{ name: 'LIMITER', namespace_id: '1003', simple: { limit: 10, period: 60 } }],
+    ratelimits: [{ name: 'LIMITER', namespace_id: '1003', simple: { limit: 10, period: 60 } }, { name: 'REPORTS', namespace_id: '1007', simple: { limit: 5, period: 60 } }],
     d1_databases: [databaseFor(places.development.gateway.worker, '../migrations')],
     observability: { enabled: false },
   };

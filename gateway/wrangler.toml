@@ -33,6 +33,11 @@ SETTINGS_CHECK = "def5a4f9f952ff59"
 NEW_FILES = "2000"
 NEW_MIB = "64"
 DAY_MIB = "512"
+# Whose daily report counts, docs/hosting.md#the-daily-report. The numbers of the repository and of its owner at GitHub, which stay when a name
+# changes, and the workflow with its branch. None of it is secret.
+REPORT_REPOSITORY = "1511599126"
+REPORT_OWNER = "230347109"
+REPORT_FROM = "daily.yml@refs/heads/main"
 
 # 20 files in 60 seconds for each Thing, counted in each Cloudflare location on its own. A board sends about 5 in 15 minutes,
 # and one after the other when many wait. All Things share the requests of a day. The namespace is any number no other Worker of the account uses.
@@ -40,6 +45,12 @@ DAY_MIB = "512"
 name = "LIMITER"
 namespace_id = "1002"
 simple = { limit = 20, period = 60 }
+
+# For the daily report alone, so it never takes anything from the limit of a board. Counted for each address.
+[[ratelimits]]
+name = "REPORTS"
+namespace_id = "1006"
+simple = { limit = 5, period = 60 }
 
 # The list of hosted Things that are not in hosted.json, docs/hosting.md#the-list-in-the-database. "npm run deploy" makes the database and its
 # tables. It always has the name of the Worker, so that no gateway gets the one of the other. Without this block hosted.json is the whole list.
