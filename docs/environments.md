@@ -166,6 +166,10 @@ account can write to the whole product.
 
 ### A test board
 
+**You want to test with a board of your own?** Ask with [the form for a place](https://github.com/walkthru-earth/opensensor-registry/issues/new?template=hosting.yml), write there that it is for the store for tests, and a maintainer does the steps below and gives you the key in private. The form is public, anyone with the address can read what the board sends, it comes into no public list, and we can delete it at any time.
+
+**For a maintainer.**
+
 ```sh
 node scripts/host-thing.mjs <uuid> --master ~/opensensor-gateway-dev-master.txt --dev
 git add gateway/hosted-dev.json && git commit -m "Host a test board"
