@@ -42,11 +42,11 @@ const fieldsOf = (body: unknown, names: string[]) => {
 const isUuid = (value: unknown): value is string => typeof value === 'string' && UUID.test(value);
 
 // Nobody here knows for which Thing it is, so the answer cannot say anything about one.
-const pass = async (request: Request, env: Env, fetcher: typeof fetch, { to, number } = { to: '/pass', number: NOTICE }) => {
+const pass = async (request: Request, env: Env, fetcher: typeof fetch, { to, number, action } = { to: '/pass', number: NOTICE, action: 'desk' }) => {
   if (request.headers.get('origin') !== `https://${env.HOSTNAME}`) return reply(403, { error: 'origin' });
   const { proof, end, notice, token } = fieldsOf(await bodyOf(request), ['proof', 'end', 'notice', 'token']) ?? {};
   if (typeof proof !== 'string' || !HASH.test(proof) || typeof end !== 'string' || !END.test(end) || notice !== number) return reply(400, { error: 'input' });
-  if (typeof token !== 'string' || token === '' || token.length > MAX_TOKEN || !await isPerson(token, env, fetcher, 'desk')) return reply(403, { error: 'challenge' });
+  if (typeof token !== 'string' || token === '' || token.length > MAX_TOKEN || !await isPerson(token, env, fetcher, action)) return reply(403, { error: 'challenge' });
   const { state } = await askGateway(env, to, { yes: await yesOf(proof, end), notice });
   return state === 'open' ? reply(200, {}) : reply(503, { error: state === 'full' ? 'full' : 'closed' });
 };
@@ -83,7 +83,7 @@ const WAYS: Record<string, (request: Request, env: Env, fetcher: typeof fetch) =
   // A gateway from before has no page for trips.
   'GET /v1/state': async (_, env) => { const { state, moving: trips = 'closed' } = await askGateway(env, '/state'); return reply(200, { state, moving: trips }); },
   'POST /v1/pass': (request, env, fetcher) => pass(request, env, fetcher),
-  'POST /v1/moving-pass': (request, env, fetcher) => pass(request, env, fetcher, { to: '/moving-pass', number: TRIPS_NOTICE }),
+  'POST /v1/moving-pass': (request, env, fetcher) => pass(request, env, fetcher, { to: '/moving-pass', number: TRIPS_NOTICE, action: 'desk-trips' }),
   'POST /v1/key': key,
   'POST /v1/moving': moving,
 };

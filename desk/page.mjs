@@ -14,14 +14,14 @@ const SLOTS = {
   end: '<code dir="ltr" id="end"></code>',
 };
 export const MESSAGE = /^(?:say|error)_/;
-// The page for trips takes each text that it does not have from the group of the other one. api and state are its path and its field in src/index.ts.
+// The page for trips takes each text that it does not have from the group of the other one. api, state and action are its path, its field and its name for Turnstile in src/index.ts.
 const PAGES = {
-  desk: { folder: '', api: '/v1/pass', state: 'state', points: ['data', 'card', 'home', 'end', 'licence', 'list', 'host', 'fixed', 'yes'] },
-  moving: { folder: 'moving/', api: '/v1/moving-pass', state: 'moving', points: ['trips', 'life', 'same', 'late', 'network', 'start', 'names', 'people', 'end', 'licence', 'list', 'host', 'yes'] },
+  desk: { folder: '', api: '/v1/pass', state: 'state', action: 'desk', points: ['data', 'card', 'home', 'end', 'licence', 'list', 'host', 'fixed', 'yes'] },
+  moving: { folder: 'moving/', api: '/v1/moving-pass', state: 'moving', action: 'desk-trips', points: ['trips', 'life', 'same', 'late', 'network', 'start', 'names', 'people', 'end', 'licence', 'list', 'host', 'yes'] },
 };
 
 const renderPage = (group, language, languages, { sitekey, notice }) => {
-  const { folder, api, state, points } = PAGES[group];
+  const { folder, api, state, action, points } = PAGES[group];
   const { tag, dir, missing } = language;
   // English in a page of another language says so.
   const marks = (at) => (missing.includes(at) ? ' lang="en" dir="ltr"' : '');
@@ -50,7 +50,7 @@ ${block('title', own('page_title'))}
 <main>
 ${block('h1', own('title'))}
 <noscript>${block('p', 'desk.no_script', ' class="note"')}</noscript>
-<form id="desk" data-notice="${notice}" data-api="${api}" data-state="${state}" novalidate hidden>
+<form id="desk" data-notice="${notice}" data-api="${api}" data-state="${state}" data-action="${action}" novalidate hidden>
 ${block('p', own('intro'))}
 ${block('p', 'desk.thing_end')}
 <section class="note" aria-labelledby="notice-title">

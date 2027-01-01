@@ -22,6 +22,7 @@ test('no new key and no deploy takes a wait away, and a yes comes back with its 
   const { look, give } = place();
   assert.deepEqual([look(OTHER)?.waits, look('11111111-2222-4333-8444-888888888888')], [waits, undefined]);
   assert.equal(give(OTHER, VERSION, VERSION + 5)?.version, VERSION + 5);
+  // This is also what the desk looks at, so no phone asks for trips after it, by gateway/test/desk.test.ts.
   // It had ended, so its yes ends too, or the trips from the time between would go in. The wait stays.
   const given = { version: VERSION + 6, stopped: null, valid: 1, tried: 1, waits, moves };
   assert.deepEqual([await line(), await list.prepare('SELECT tried_at FROM things WHERE id = ?1').bind(OTHER).first('tried_at')], [{ ...given, version: VERSION + 5, moves: null }, null]);

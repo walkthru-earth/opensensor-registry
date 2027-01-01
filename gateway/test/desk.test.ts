@@ -12,7 +12,7 @@ import type { Database } from '../src/list.ts';
 import { nextVersion } from '../../scripts/lib/hosting.mjs';
 import { PLACES } from '../../scripts/lib/places.mjs';
 import { answering, startDatabase } from './database.ts';
-import { CREATE, FOLDER, HOST, MASTER, NOW, OTHER, OVERWRITE, THING, VERSION, amzDate, boardPut, startSource as startOne, type Change } from './support.ts';
+import { CREATE, FOLDER, HOST, MASTER, NOW, OTHER, OVERWRITE, THING, VERSION, amzDate, boardPut, parquet, startSource as startOne, type Change } from './support.ts';
 
 const hash = (text: string) => createHash('sha256').update(text).digest('hex');
 const [MINE, THEIRS] = [hash('canary-yes-1'), hash('canary-yes-2')];
@@ -244,7 +244,7 @@ test('the guide names each field that is kept of a Thing', () => {
   assert.deepEqual(named.sort(), fields.sort());
 });
 
-test('a place whose first files have to wait is in use, and a yes for moving stays with its phone', async () => {
+test('a place whose first files have to wait is in use, and its wait stays with each new key', async () => {
   const { source, pass, key, later, line, put, sqlite } = await start();
   source.state.minutes = 7 * 24 * 60;
   const time = Math.floor(source.clock.now / 900_000) * 900;
@@ -252,10 +252,10 @@ test('a place whose first files have to wait is in use, and a yes for moving sta
   const given = async (phone = MINE) => { await pass(phone); return (await key(phone))[1].secret; };
   await given();
   sqlite.exec(`UPDATE things SET waits = ${time}, moves = ${time}, moves_notice = 7`);
-  // The same phone asks again after a lost answer, and keeps it.
+  // The same phone asks again by the page for a fixed sensor. The last page counts, so only the wait stays.
   later(2);
   const secret = await given();
-  assert.deepEqual([typeof secret, ...yes()], ['string', time, 7, time]);
+  assert.deepEqual([typeof secret, ...yes()], ['string', null, null, time]);
   // No board came, so another phone gets the place after a day. It said yes to no trip, and its files wait all the same.
   later(UNUSED + 1);
   const other = await given(THEIRS);
@@ -408,7 +408,7 @@ test('a new Thing that moves gets its key and its yes by one page, and the key w
   const time = begin();
   const [, { secret: first, ...more }] = await key();
   assert.deepEqual([typeof first, more, yes(), await move()], ['string', {}, [time, time, 7, null], [200, { moves: time }]]);
-  // The answer got lost. The same phone keeps the time, by either page.
+  // The answer got lost. The same phone keeps the time by the page for trips.
   later(1000);
   await trips(MINE, 8);
   const second = (await key())[1].secret;
@@ -416,7 +416,12 @@ test('a new Thing that moves gets its key and its yes by one page, and the key w
   later(1000);
   await pass();
   const third = (await key())[1].secret;
-  assert.deepEqual([typeof third, yes()], ['string', [time, time, 7, 1]]);
+  // The last page was the one for a fixed sensor, so its key has no yes for trips any more. The wait stays.
+  assert.deepEqual([typeof third, yes(), await move()], ['string', [time, null, null, 1], NOTHING]);
+  // By the page for trips it has one again, which begins later.
+  later(1000);
+  await trips(MINE, 8);
+  assert.deepEqual([typeof (await key())[1].secret, yes(), await move()], ['string', [time, begin(), 8, 1], [200, { moves: begin() }]]);
   const file = fileOfToday(source.clock.now + UNUSED * 1000);
   // Another phone after a day, with a yes of its own. It begins later, and the wait is the first one.
   later(UNUSED + 1);
@@ -425,6 +430,57 @@ test('a new Thing that moves gets its key and its yes by one page, and the key w
   assert.deepEqual([typeof other, yes(), await move(THEIRS), await move()], ['string', [time, begin(), 9, null], [200, { moves: begin() }], NOTHING]);
   assert.equal((await put(file, other, { date: amzDate(source.clock.now) })).status, 429);
   assert.equal(line()?.tried, 1);
+});
+
+// A data file of a trip, signed with this key and sent when its wait is over.
+const tripOf = (ms: number) => ({ name: fileOfToday(ms).replace('data_0000', 'data_1200'), body: parquet('', `{"thing":{"id":"${OTHER}","mobility":"moving"}}`) });
+
+test('a key by a yes for a fixed sensor takes no trip, also after one for trips', async () => {
+  for (const isFixedLast of [false, true]) {
+    const { source, trips, pass, key, later, put, line } = await startTrips();
+    await trips();
+    await key();
+    later(1);
+    if (isFixedLast) await pass(); else await trips();
+    const [, { secret }] = await key();
+    const { name, body } = tripOf(source.clock.now + UNUSED * 1000);
+    later(4 * UNUSED);
+    const answer = await put(name, secret, { date: amzDate(source.clock.now), body });
+    assert.deepEqual([answer.status, /<Code>([^<]*)/.exec(await answer.text())?.[1]], isFixedLast ? [400, 'ObjectNotAccepted'] : [200, undefined]);
+    assert.equal(typeof line()?.waits, 'number');
+  }
+});
+
+test('after a new key from a maintainer no phone gets a yes for trips or hears a time', async () => {
+  const { source, sqlite, trips, pass, key, move, begin, yes, line, later, put, asked } = await startTrips();
+  await pass();
+  const [, { secret: first }] = await key();
+  assert.equal((await put(OVERWRITE, first)).status, 200);
+  // What give of placeIn in database.mjs writes, which gateway/local/moving.test.ts checks with the local D1.
+  const version = Number(line()?.version) + 1;
+  const give = () => sqlite.exec(`UPDATE things SET version = ${version}, tried = 1, tried_at = NULL`);
+  // One that waits from before counts no more either.
+  await trips();
+  give();
+  const before = line();
+  assert.deepEqual([await move(), line()], [NOTHING, before]);
+  await trips();
+  asked.length = 0;
+  assert.deepEqual([await move(), await key(), line()], [NOTHING, NOTHING, before]);
+  // A maintainer writes a yes down. The board can use it, and the phone from before does not hear of it.
+  const time = begin();
+  sqlite.exec(`UPDATE things SET waits = ${time}, moves = ${time}`);
+  assert.deepEqual([await move(), await move(THEIRS), yes()], [NOTHING, NOTHING, [time, time, null, 1]]);
+  const { name, body } = tripOf(source.clock.now + UNUSED * 1000);
+  later(4 * UNUSED);
+  assert.equal((await put(name, await secretOf(MASTER, OTHER, version), { date: amzDate(source.clock.now), body })).status, 200);
+  // A first file that had to wait is no such key, so that phone still gets its yes.
+  const own = await startTrips();
+  await own.pass();
+  await own.key();
+  own.sqlite.exec(`UPDATE things SET tried = 1, tried_at = ${Math.floor(NOW / 1000)}`);
+  await own.trips();
+  assert.deepEqual([await own.move(), await own.move()], [[200, { moves: own.begin() }], [200, { moves: own.begin() }]]);
 });
 
 test('a yes for a fixed sensor is never one for trips', async () => {

@@ -55,7 +55,7 @@ const start = () => {
     if (!window.turnstile) return show('say_no_challenge');
     widget = window.turnstile.render('#challenge', {
       // Turnstile shows English for a language it does not know.
-      sitekey: at('challenge').dataset.sitekey, action: 'desk', size: 'flexible', 'response-field': false, language: document.documentElement.lang.toLowerCase(),
+      sitekey: at('challenge').dataset.sitekey, action: at('desk').dataset.action, size: 'flexible', 'response-field': false, language: document.documentElement.lang.toLowerCase(),
       callback: (value) => { token = value; },
       'expired-callback': () => { token = ''; },
       'error-callback': () => { token = ''; },

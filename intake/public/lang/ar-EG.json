@@ -295,7 +295,7 @@
     },
     "thing_end": {
       "en": "The id of your sensor ends in {end}. The app shows the same.",
-      "text": "كود الحساس بتاعك آخره {end}. التطبيق بيبين نفس الكود."
+      "text": "معرّف الحساس بتاعك آخره {end}. التطبيق بيبين نفس المعرّف."
     },
     "no_script": {
       "en": "This page needs JavaScript.",
@@ -319,7 +319,7 @@
     },
     "notice_end": {
       "en": "Turning the upload off later takes nothing away. For a removal write to {email} and give the id of your sensor. It can take up to 30 days, and old versions can stay for up to 90 days after that. Copies that others made stay with them.",
-      "text": "لو قفلت الرفع بعد كده، مفيش حاجة هتتشال. لو عايز إزالة، ابعت لـ {email} واكتب كود الحساس بتاعك. ده ممكن ياخد لحد 30 يوم، والنسخ القديمة ممكن تفضل لحد 90 يوم بعدها. والنسخ اللي ناس تانية أخدتها هتفضل عندهم."
+      "text": "لو قفلت الرفع بعد كده، مفيش حاجة هتتشال. لو عايز إزالة، ابعت لـ {email} واكتب معرّف الحساس بتاعك. ده ممكن ياخد لحد 30 يوم، والنسخ القديمة ممكن تفضل لحد 90 يوم بعدها. والنسخ اللي ناس تانية أخدتها هتفضل عندهم."
     },
     "notice_licence": {
       "en": "The measurements are published under {licence}. Anyone may use them, also for business, and must name the source.",
@@ -421,7 +421,7 @@
     },
     "notice_same": {
       "en": "All trips have the same id, so everyone can put your days together. If your sensor stood in one place before, its measurements from there have that id too. That place and its map picture stay public, and trips that start or end there show it again. If that is your home, a new id avoids this. It needs a factory reset of the sensor with a cable and a computer.",
-      "text": "كل المشاوير ليها نفس الكود، فأي حد يقدر يجمع أيامك مع بعض. لو الحساس بتاعك كان ثابت في مكان واحد قبل كده، قياساته من هناك ليها نفس الكود كمان. المكان ده وصورة الخريطة بتاعته هيفضلوا علنيين، والمشاوير اللي بتبدأ أو بتخلص هناك هتبينه تاني. لو ده بيتك، كود جديد بيمنع ده. والكود الجديد محتاج إعادة ضبط المصنع للحساس بكابل وكمبيوتر."
+      "text": "كل المشاوير ليها نفس المعرّف، فأي حد يقدر يجمع أيامك مع بعض. لو الحساس بتاعك كان ثابت في مكان واحد قبل كده، قياساته من هناك ليها نفس المعرّف كمان. المكان ده وصورة الخريطة بتاعته هيفضلوا علنيين، والمشاوير اللي بتبدأ أو بتخلص هناك هتبينه تاني. لو ده بيتك، معرّف جديد بيمنع ده. والمعرّف الجديد محتاج إعادة ضبط المصنع للحساس بكابل وكمبيوتر."
     },
     "notice_late": {
       "en": "Each file goes up 24 to 48 hours after it was made, or later. So nobody sees a trip live, as long as the clock of the sensor is right. From now on this counts for all files of the sensor, and it stays so when the sensor stops moving.",
@@ -445,7 +445,7 @@
     },
     "notice_end": {
       "en": "You can stop at any time. Turn the upload off in the app, and nothing more goes up. Setting the sensor to Fixed is not enough, since trips that wait on the card still go up then. What is public stays public. To take your yes back, or for a removal, write to {email} and give the id of your sensor. A removal can take up to 30 days, and old versions can stay for up to 90 days after that. Copies that others made stay with them.",
-      "text": "تقدر توقف في أي وقت. اقفل الرفع في التطبيق، ومفيش حاجة تانية هتترفع. إنك تضبط الحساس على «ثابت» مش كفاية، لأن المشاوير اللي مستنية على الكارت هتترفع برضه ساعتها. اللي بقى علني هيفضل علني. لو عايز تسحب موافقتك، أو عايز إزالة، ابعت لـ {email} واكتب كود الحساس بتاعك. الإزالة ممكن تاخد لحد 30 يوم، والنسخ القديمة ممكن تفضل لحد 90 يوم بعدها. والنسخ اللي ناس تانية أخدتها هتفضل عندهم."
+      "text": "تقدر توقف في أي وقت. اقفل الرفع في التطبيق، ومفيش حاجة تانية هتترفع. إنك تضبط الحساس على «ثابت» مش كفاية، لأن المشاوير اللي مستنية على الكارت هتترفع برضه ساعتها. اللي بقى علني هيفضل علني. لو عايز تسحب موافقتك، أو عايز إزالة، ابعت لـ {email} واكتب معرّف الحساس بتاعك. الإزالة ممكن تاخد لحد 30 يوم، والنسخ القديمة ممكن تفضل لحد 90 يوم بعدها. والنسخ اللي ناس تانية أخدتها هتفضل عندهم."
     },
     "notice_licence": {
       "en": "The trips and the measurements are published under {licence}. Anyone may use them for any purpose, also for business, and must name the source.",

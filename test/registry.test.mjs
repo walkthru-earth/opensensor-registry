@@ -1244,6 +1244,10 @@ test('no backup and no key is in the repository, and git ignores one that is put
   const git = (...args) => spawnSync('git', args, { cwd: ROOT, encoding: 'utf8' });
   const { status, stdout } = git('ls-files', '-z');
   assert.equal(status, 0);
+  // A guide names a file of the tables only by its real name.
+  for (const guide of ['AGENTS.md', 'README.md', ...readdirSync(new URL('../docs/', import.meta.url)).filter((name) => name.endsWith('.md')).map((name) => `docs/${name}`)]) {
+    for (const [name] of readFileSync(new URL(`../${guide}`, import.meta.url), 'utf8').matchAll(/\b\d{4}_[a-z]+\.sql\b/g)) assert.ok(existsSync(new URL(`../gateway/migrations/${name}`, import.meta.url)), `${guide} names ${name}`);
+  }
   const names = ['intake/intake-backup.sql', 'intake/x.sql', 'backup.sqlite', 'key.pem', 'intake/key.pem', 'app.private-key.pem', 'intake/x.key', 'intake/x.p8', 'intake/.dev.vars', 'intake/.dev.vars.production', '.env', 'intake/.env.local', 'gateway/migrations/backup.sql', 'gateway/things.sql'];
   const secret = /(\.(sql|sqlite3?|db|dump|pem|key|p8|p12|pfx)|(^|\/)\.(env|dev\.vars)(\.[^/]*)?)$/;
   for (const name of names) {

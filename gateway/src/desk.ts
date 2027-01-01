@@ -39,21 +39,23 @@ const MAY = `EXISTS (SELECT 1 FROM passes JOIN gateway WHERE passes.yes = ?2 AND
 const NOTICE = '(SELECT notice FROM passes WHERE yes = ?2 AND moves = 0)';
 const TRIPS_NOTICE = '(SELECT notice FROM passes WHERE yes = ?2 AND moves = 1)';
 const START = '(SELECT ?9 FROM passes WHERE yes = ?2 AND moves = 1)';
-// A line is never replaced, so this changes one. Only when no board ever used the key, and either the same phone asks again or a day has passed. A yes for
-// moving is the word of the phone before, so another one does not get it, and one that runs keeps its time. A wait that is there stays.
+// A line is never replaced, so this changes one. Only when no board ever used the key, and either the same phone asks again or a day has passed. The last
+// page counts, so a yes for a fixed sensor ends one for trips. By the page for trips the same phone keeps the time of one that runs, and another phone never gets it.
+// A wait that is there stays.
 const GIVE_AGAIN = `UPDATE things SET version = ?3, yes = ?2, notice = coalesce(${NOTICE}, CASE yes WHEN ?2 THEN notice END), made = ?4, tried = 0, tried_at = NULL,
-  waits = coalesce(waits, ${START}), moves = coalesce(CASE yes WHEN ?2 THEN moves END, max(${START}, coalesce(waits, 0))),
-  moves_notice = CASE WHEN yes = ?2 AND moves IS NOT NULL THEN moves_notice ELSE ${TRIPS_NOTICE} END
+  waits = coalesce(waits, ${START}), moves = CASE WHEN ${START} IS NOT NULL THEN coalesce(CASE yes WHEN ?2 THEN moves END, max(${START}, coalesce(waits, 0))) END,
+  moves_notice = CASE WHEN yes = ?2 AND moves IS NOT NULL AND ${START} IS NOT NULL THEN moves_notice ELSE ${TRIPS_NOTICE} END
   WHERE id = ?1 AND ${MAY} AND yes IS NOT NULL AND bytes = 0 AND (tried = 0 OR tried_at <= ?10) AND valid = 0 AND stopped IS NULL AND version < ?3 AND (yes = ?2 OR made <= ?8) RETURNING version`;
 const GIVE = `INSERT INTO things (id, version, yes, notice, made, waits, moves, moves_notice)
   SELECT ?1, ?3, ?2, ${NOTICE}, ?4, ${START}, ${START}, ${TRIPS_NOTICE} WHERE ${MAY} AND ?8 IS NOT NULL AND ?10 IS NOT NULL AND NOT EXISTS (SELECT 1 FROM things WHERE id = ?1) RETURNING version`;
 
-// A yes for a Thing that has its place, from the phone that got it. The conditions and the change are one question here too.
+// A yes for a Thing that has its place, from the phone that got it. The conditions and the change are one question here too. After a key from a maintainer,
+// which is tried = 1 with no tried_at, the place is no longer the one of that phone. Then only a maintainer writes a yes down.
 const MOVE = `UPDATE things SET waits = coalesce(waits, ?3), moves = max(?3, coalesce(waits, 0)), moves_notice = (SELECT notice FROM passes WHERE yes = ?2)
-  WHERE id = ?1 AND yes = ?2 AND moves IS NULL AND stopped IS NULL AND ?5 = 0
+  WHERE id = ?1 AND yes = ?2 AND (tried = 0 OR tried_at IS NOT NULL) AND moves IS NULL AND stopped IS NULL AND ?5 = 0
   AND EXISTS (SELECT 1 FROM passes JOIN gateway WHERE passes.yes = ?2 AND passes.at > ?4 AND passes.moves = 1 AND gateway.is_open = 1 AND gateway.is_trips_open = 1) RETURNING moves`;
 // The same phone asks again, with a pass or without. It hears the same time.
-const MOVES = 'SELECT moves FROM things WHERE id = ?1 AND yes = ?2 AND moves IS NOT NULL AND stopped IS NULL AND ?3 = 0';
+const MOVES = 'SELECT moves FROM things WHERE id = ?1 AND yes = ?2 AND (tried = 0 OR tried_at IS NOT NULL) AND moves IS NOT NULL AND stopped IS NULL AND ?3 = 0';
 
 // The time as YYYYMMDDHHMMSS, as in hosted.json. No version there is ever later than the time of its deploy, by ready.mjs. So this one is above each
 // version that a Thing had in that file before.
