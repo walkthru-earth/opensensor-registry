@@ -26,6 +26,10 @@ const SHARE = 7;
 export const MAX_FILES = 200_000;
 export const MAX_STORED = 4 * 1024 ** 3;
 
+// The name of a file for a note. In a shared store only one that a board writes, since each other name can be a text of its owner.
+const DATA_FILE = /^year=[0-9]{4}\/month=[0-9]{2}\/day=[0-9]{2}\/data_[0-9]{4}(?:_[0-9]{2})?\.(?:json|parquet)$/;
+export const placeOf = (path, isShared) => (isShared && !DATA_FILE.test(path) ? 'one with a name that is not shown' : path);
+
 // What the spec's validators say about the documents of a plan. A joined root belongs to someone else, so the planner
 // only notes what is wrong with it.
 export const planErrors = (spec, writes, joined) => {
@@ -62,8 +66,8 @@ const checker = (folder) => {
     let failed;
     try {
       return await new Promise((done) => {
-        failed = () => done('its check ended with no answer');
-        timer = setTimeout(() => done(`its check took longer than ${ms / 1000} seconds`), ms);
+        failed = () => done({ why: 'its check ended with no answer' });
+        timer = setTimeout(() => done({ why: `its check took longer than ${ms / 1000} seconds` }), ms);
         now.once('message', (answer) => done(answer.problem)).once('exit', failed);
         now.postMessage(question);
       });
@@ -81,7 +85,8 @@ const checker = (folder) => {
 // minutes is the time for the listings of all Things. A listing that is cut counts as empty, and then the planner keeps each
 // link that is published. listed.cut tells the caller, since such a listing still runs and the process has to be ended.
 // minutes also says that the Things share the store, so each one has a limit on its files and bytes. listed.full tells the caller
-// that one is above it, since the planner has no problem with a folder that has no Collection.
+// that one is above it, since the planner has no problem with a folder that has no Collection. And their owners are people that nobody looked at, and the
+// log of the run is public. So then no text of a document is in a note, and the planner never sees a Collection whose text it would print.
 export const guardedStore = (folder, store, notes, { minutes, ms = GUARD_MS } = {}) => {
   const check = checker(folder);
   const listings = new Map();
@@ -89,6 +94,7 @@ export const guardedStore = (folder, store, notes, { minutes, ms = GUARD_MS } = 
   const full = new Set();
   let left = minutes === undefined ? Infinity : minutes * 60_000;
   const one = left / SHARE;
+  const isShared = minutes !== undefined;
   const guarded = {
     ...store,
     filesOf: async (at) => {
@@ -108,7 +114,7 @@ export const guardedStore = (folder, store, notes, { minutes, ms = GUARD_MS } = 
       }
       // The listing of a store counts all it saw, also when it was cut and before pairedStore leaves files out.
       const { files: number, bytes } = store.totals?.get(at) ?? { files: files?.size ?? 0, bytes: 0 };
-      if (minutes !== undefined && (number > MAX_FILES || bytes > MAX_STORED)) {
+      if (isShared && (number > MAX_FILES || bytes > MAX_STORED)) {
         full.add(at);
         listed.full = true;
         notes.push(`${at} has ${number} files with ${(bytes / 1024 ** 3).toFixed(1)} GiB, and ${MAX_FILES} files or ${MAX_STORED / 1024 ** 3} GiB are the limit. `
@@ -116,7 +122,7 @@ export const guardedStore = (folder, store, notes, { minutes, ms = GUARD_MS } = 
       }
       const later = [...(files ?? new Map()).keys()].filter(isAhead);
       for (const path of later) files.delete(path);
-      if (later.length > 0) notes.push(`${at} has ${later.length} files more than one day ahead, first ${later[0].slice(at.length + 1)}. They are not linked`);
+      if (later.length > 0) notes.push(`${at} has ${later.length} files more than one day ahead, first ${placeOf(later[0].slice(at.length + 1), isShared)}. They are not linked`);
       listings.set(at, files ?? new Map());
       return listings.get(at);
     },
@@ -126,9 +132,10 @@ export const guardedStore = (folder, store, notes, { minutes, ms = GUARD_MS } = 
       if (!page || path !== `${at}/collection.json` || !at.startsWith('thing=')) return page;
       if (full.has(at)) return { ...page, body: Buffer.from('{}') };
       const problem = await check.ask({ at, body: page.body, paths: [...(listings.get(at) ?? new Map()).keys()] }, ms);
-      if (!problem) return page;
-      await check.stop();
-      notes.push(`${at} would stop the plan for all, ${problem}`);
+      if (!problem || (problem.isRefused && !isShared)) return page;
+      const { why, detail, isRefused } = problem;
+      if (!isRefused) await check.stop();
+      notes.push(`${at} ${isRefused ? 'has a collection.json that is not valid' : 'would stop the plan for all'}, ${why}${detail && !isShared ? `, ${detail}` : ''}`);
       return { ...page, body: Buffer.from('{}') };
     },
   };
