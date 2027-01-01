@@ -26,7 +26,8 @@ test('the step of a deploy makes the tables of production, and the Worker finds 
   assert.deepEqual(await send(OTHER), [200, undefined]);
   assert.deepEqual(await send(OTHER, { secret: await secretOf(MASTER, OTHER, VERSION + 1) }), [403, 'SignatureDoesNotMatch']);
   await assert.rejects(list.prepare('UPDATE things SET version = version - 1').run(), /rises/);
-  await assert.rejects(list.prepare('REPLACE INTO things (id, version) VALUES (?1, 1)').bind(OTHER).run(), /rises/);
+  await assert.rejects(list.prepare('REPLACE INTO things (id, version) VALUES (?1, 1)').bind(OTHER).run(), /never replaced/);
+  await assert.rejects(list.prepare('REPLACE INTO things (id, version) VALUES (?1, ?2)').bind(OTHER, VERSION + 1).run(), /never replaced/);
   await assert.rejects(list.prepare('DELETE FROM things').run(), /stays/);
   await list.prepare('DROP TABLE things').run();
   assert.deepEqual([await send(OTHER), await send(THING)], [[503, 'ServiceUnavailable'], [200, undefined]]);
