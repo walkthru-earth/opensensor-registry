@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 import { LEAST } from '../../gateway/src/list.ts';
 import { MAX_THINGS, REPORT_PATH } from '../../gateway/src/report.ts';
 import { UUID } from './hosting.mjs';
+import { plainLine } from './neutral.mjs';
 
 // What one run looks at, and how long. A Thing that was left out waits longest the next time. The time of one Thing keeps a slow or a large folder
 // from using up that of the others.
@@ -42,11 +43,12 @@ export const resultOf = ({ status, store }) => {
   return status === 'valid' && store?.reported === true && store.read === true && store.complete === true && store.missed !== true ? 'good' : undefined;
 };
 
-// What the log says about a Thing. One that is not decided says why, and its reason can be a warning.
+// What the log says about a Thing. One that is not decided says why, and its reason can be a warning. The log is public and these have
+// no entry, so no message of a finding is in it, see neutral.mjs.
 export const linesOf = ({ id, status, errors, warnings, result, late, isWaiting }) => [
   `${result ?? (late ? 'no time' : 'not checked yet')} thing=${id}${isWaiting ? ', with no Collection yet' : ''}`,
-  ...(result === 'good' ? [] : errors.map((error) => `  ${status}, ${error}`)),
-  ...(result ? [] : warnings.map((warning) => `  ${warning}`)),
+  ...(result === 'good' ? [] : errors.map((error) => `  ${status}, ${plainLine(error)}`)),
+  ...(result ? [] : warnings.map((warning) => `  ${plainLine(warning)}`)),
 ];
 
 // Whether a folder is about as full as the first allowance of a new Thing lets it be, docs/hosting.md#the-four-states. The run does not ask the gateway

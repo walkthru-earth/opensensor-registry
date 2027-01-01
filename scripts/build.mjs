@@ -25,11 +25,11 @@ import { entryNames, readEntry } from './lib/entry.mjs';
 import { lastRead, loadHistory, siteOf } from './lib/history.mjs';
 import { listsOf, readSettings } from './lib/hosting.mjs';
 import { LANGUAGES, readLanguages } from './lib/languages.mjs';
-import { deskEntries, foldersOfIndex, readUnlisted } from './lib/listed.mjs';
+import { deskEntries, foldersOfIndex, isListing, readUnlisted } from './lib/listed.mjs';
 import { buildCatalog, buildIndex, indexText, isCarried, renderAgents, renderPages, renderReadme } from './lib/network.mjs';
 import { PLACES } from './lib/places.mjs';
 import { ROOT, loadSpec } from './lib/spec.mjs';
-import { selfTest } from './lib/store.mjs';
+import { checkStore, selfTest } from './lib/store.mjs';
 import { complain, printable, say } from './lib/text.mjs';
 import { usedThings } from './lib/used.mjs';
 
@@ -50,8 +50,16 @@ export const build = async ({ things, out, admin, brand = BRAND, languages = LAN
   const end = Date.now() + (options?.budgetMs ?? BUDGET_MS);
   const checked = await checkThings(entries, spec, given);
   // After the entries and with the time that they left, so many new Things take none from those. Without time each one stays as the last index has it.
-  const { entries: own, lists } = await desk(history);
-  if (own.length > 0) checked.push(...await checkThings(own, spec, { ...given, lists, budgetMs: Math.max(0, end - Date.now()) }));
+  // Those in the last index come before those that are in no list yet, so many that never get good keep no listed one from its turn. Their rows are read
+  // too, as in the daily check of the shared store, so none comes in that this one finds at fault.
+  const { entries: own, lists } = await desk(history, entries);
+  const store = options?.store ?? checkStore;
+  if (own.length > 0) {
+    checked.push(...await checkThings(own, spec, {
+      ...given, lists, budgetMs: Math.max(0, end - Date.now()), store: (url, pins, more) => store(url, pins, { ...more, mode: 'deep' }),
+      lastRead: (entry) => (history.things.has(entry.id) ? given.lastRead(entry) : Number.MAX_SAFE_INTEGER),
+    }));
+  }
   // A test never shows in the public list, not even as a Thing that fails and not for the 30 days of one that did pass.
   const results = checked.filter(({ misplaced }) => !misplaced);
   for (const { name, id, errors: [why] } of checked.filter(({ misplaced }) => misplaced)) {
@@ -90,7 +98,7 @@ const sharedStore = () => {
 };
 // The Things of the desk in the shared store, docs/hosting.md#the-public-list. No fault here stops the build. Without a listing those of the last index are
 // looked at, and when it is not known whom a person took out, none is shown.
-export const deskThings = async (history, { place = sharedStore, listing = (store) => foldersOf(store, { development: false }), used = usedThings, unlisted = readUnlisted, ms = 60_000 } = {}) => {
+export const deskThings = async (history, own, { place = sharedStore, listing = (store) => foldersOf(store, { development: false }), used = usedThings, unlisted = readUnlisted, lists = listsOf, ms = 60_000 } = {}) => {
   const warn = (text) => {
     say(`warning, ${text}`);
     if (process.env.GITHUB_ACTIONS) console.log(`::warning title=Things with no entry::${printable(text).replaceAll('%', '%25')}`);
@@ -98,15 +106,20 @@ export const deskThings = async (history, { place = sharedStore, listing = (stor
   try {
     const store = place();
     const known = { store, used: used(), unlisted: unlisted() };
+    const { hosted, moving } = lists();
     let timer;
-    const folders = await Promise.race([listing(store), new Promise((_, fail) => { timer = setTimeout(() => fail(new Error('it took too long')), ms); })])
+    const listed = async () => {
+      const folders = await listing(store);
+      if (!isListing({ folders, store, hosted, entries: own, history })) throw new Error('it has none of our Things in it');
+      return folders;
+    };
+    const folders = await Promise.race([listed(), new Promise((_, fail) => { timer = setTimeout(() => fail(new Error('it took too long')), ms); })])
       .catch((e) => {
-        warn(`the shared store gave no listing, ${e.message}. Those of the last index are looked at`);
+        warn(`the shared store gave no usable listing, ${e.message}. Those of the last index are looked at`);
         return foldersOfIndex(history, store);
       }).finally(() => clearTimeout(timer));
     const entries = deskEntries({ folders, ...known });
     // The desk gives a place to a Thing that does not move only, so each of these is one with no yes for that.
-    const { hosted, moving } = listsOf();
     return { entries, lists: { hosted: { ...hosted, ...Object.fromEntries(entries.map(({ id }) => [id, 1])) }, moving } };
   } catch (e) {
     warn(`no Thing without an entry is shown in this run, ${e.message}`);

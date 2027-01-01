@@ -169,7 +169,7 @@ second look does the work and not the time.
 The validator recommends its deep mode for a daily check, and it also reads every row. On 2026-12-31 it
 cost the same requests and time as the header mode for the newest 200 files of the two Things, 25 and
 54 percent more bytes, and found nothing more. [The daily check of the shared store](hosting.md#the-daily-report)
-uses it, and a fault there only counts a day. The checks of an entry do not use it yet. They need these first.
+uses it, and a fault there only counts a day. The build uses it for [the Things with no entry](hosting.md#the-public-list), in the same time limits, and there a fault marks the Thing. The checks of an entry do not use it yet. They need these first.
 
 - Test stores with right rows. `test/store-months.mjs` changes the footers and not the rows.
 - A look at the memory. Up to eight files are unpacked at a time for each of eight Things, and the memory

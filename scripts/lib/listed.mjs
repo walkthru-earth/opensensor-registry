@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pastTime } from './history.mjs';
 import { UUID } from './hosting.mjs';
+import { ruleOf } from './neutral.mjs';
 import { ROOT } from './spec.mjs';
 
 export const UNLISTED_FILE = join(ROOT, 'gateway/unlisted.json');
@@ -33,19 +34,24 @@ export const deskEntries = ({ folders, store, used, unlisted }) => {
 export const foldersOfIndex = (history, store) => [...history.things.values()]
   .filter((t) => t.entry === null && t.collection === `${store}/thing=${t.id}/collection.json`).map((t) => `thing=${t.id}`);
 
+// A store can answer with a listing that lacks everything, and then no Thing was taken down. So one that has none of our own Things, which are those in
+// hosted.json and those with an entry in this store, is no listing. Neither is one with no Thing at all while the last index has some of the desk.
+export const isListing = ({ folders, store, hosted, entries, history }) => {
+  const there = new Set(folders.map((name) => THING.exec(name)?.[1]).filter(Boolean));
+  const ours = [...Object.keys(hosted), ...entries.filter(({ id, entry }) => entry?.collection === `${store}/thing=${id}/collection.json`).map(({ id }) => id)];
+  return there.size > 0 ? ours.length === 0 || ours.some((id) => there.has(id)) : ours.length === 0 && foldersOfIndex(history, store).length === 0;
+};
+
 // The name in every file of the network, in English as all of them. The page has it in its own language.
 export const startOf = (id) => id.slice(0, 8);
 export const neutralTitle = (id) => `New sensor ${startOf(id)}`;
 
-// A line about a fault can repeat a text of the owner, so only the number of the rule stays.
-const RULE = /^OST-[A-Z]{3}-[0-9]{3}(?= )/;
-const neutralLine = (line) => RULE.exec(line)?.[0] ?? 'see the log of the build';
-
+// A line about a fault can repeat a text of the owner, so only the number of the rule stays. The log of the build is made from this and has no more.
 // What the list shows of such a Thing, or undefined when it is not in it. It comes in with its first check that was good and complete, and leaves when it
 // was wrong for 30 days. Before that it is in no file, so an owner sees no fault of a sensor that is only being set up.
 export const shownOf = (thing) => {
   if (thing.entry !== null) return thing;
   if (!(thing.status === 'valid' || thing.stale) || !pastTime(thing.store_checked, '9999-12-31T00:00:00Z')) return undefined;
-  const lines = (texts) => [...new Set(texts.map(neutralLine))];
+  const lines = (texts) => [...new Set(texts.map(ruleOf))];
   return { ...thing, title: neutralTitle(thing.id), errors: lines(thing.errors), warnings: lines(thing.warnings), store_mark: thing.store_mark && { ...thing.store_mark, errors: lines(thing.store_mark.errors) } };
 };

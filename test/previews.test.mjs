@@ -185,7 +185,7 @@ test('a document of the plan comes before the published one, and a missing one i
   assert.deepEqual(asked, []);
   assert.deepEqual(await read(`${THING}/collection.json`), { from: 'store' });
   assert.equal(await read('none.json'), undefined);
-  await assert.rejects(read('bad.json'), SyntaxError);
+  await assert.rejects(read('bad.json'), /^Error: a document is no JSON$/);
   await assert.rejects(read('down.json'), /HTTP 503/);
 });
 
