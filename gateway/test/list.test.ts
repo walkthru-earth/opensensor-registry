@@ -5,7 +5,7 @@ import { after, test } from 'node:test';
 import { handleDevelopment } from '../src/development.ts';
 import { handle, type Env } from '../src/index.ts';
 import { checkOf, secretOf } from '../src/keys.ts';
-import { LOOK_UP_MS, type Database } from '../src/list.ts';
+import { ANSWER_MS, type Database } from '../src/list.ts';
 import { PLACES } from '../../scripts/lib/places.mjs';
 import { answering, startDatabase } from './database.ts';
 import { COLLECTION, CREATE, HOST, ITEM, MASTER, OTHER, OVERWRITE, PARQUET, THING, VERSION, boardPut, collection, item, parquet, startSource, type Change } from './support.ts';
@@ -37,7 +37,7 @@ const BROKEN: [string, () => Database | undefined][] = [
   ['of another gateway', () => startDatabase('upload-dev.example.org').database],
   ['an answer with nothing', () => answering(async () => null)],
   ['an answer with other fields', () => answering(async () => ({ host: HOST }))],
-  ...[0, -1, 1.5, '1', true, Number.NaN].map((version): [string, () => Database] => [`the version ${version}`, () => answering(async () => ({ host: HOST, version }))]),
+  ...[0, -1, 1.5, '1', true, Number.NaN].map((version): [string, () => Database] => [`the version ${version}`, () => answering(async () => ({ host: HOST, version, stopped: null, valid: 1, day: 0, day_bytes: 0 }))]),
 ];
 
 // A round with each kind of file, and each kind of request that is refused.
@@ -57,7 +57,7 @@ test('a board in hosted.json gets each answer as with no database, whatever the 
     const answers = [];
     const began = performance.now();
     for (const [name, change] of ROUND('https://data.example.org')) answers.push(await whole(await sendTo(source, database(), name, change)));
-    if (state === 'slow') assert.ok(performance.now() - began < LOOK_UP_MS, 'nothing waits');
+    if (state === 'slow') assert.ok(performance.now() - began < ANSWER_MS, 'nothing waits');
     rounds.push([...answers, ...source.got.map(({ method, path }) => `${method} ${path}`)]);
     assert.deepEqual(rounds.at(-1), rounds[0], state);
   }
@@ -106,9 +106,10 @@ test('a Thing in the database can do what one in hosted.json can, and nothing el
     [asOther(COLLECTION)]: { body: asOther(JSON.stringify(collection(source.env.UPSTREAM))) },
   };
   for (const [name, change] of Object.entries(own)) assert.equal((await sendTo(source, database, name, { ...change, ...other })).status, 200, name);
-  assert.equal(asked.length, Object.keys(own).length);
-  assert.equal(source.files.size, asked.length);
-  assert.deepEqual(source.limit.keys, asked.map(() => OTHER));
+  // A look up and a count for each.
+  assert.equal(asked.length, 2 * Object.keys(own).length);
+  assert.equal(source.files.size, Object.keys(own).length);
+  assert.deepEqual(source.limit.keys, Object.keys(own).map(() => OTHER));
   const refused: [string, Change, number, string][] = [
     [PARQUET, other, 403, 'AccessDenied'], [asOther(PARQUET), { ...other, secret: await secretOf(MASTER, OTHER, VERSION + 1) }, 403, 'SignatureDoesNotMatch'],
     [asOther(PARQUET), { ...other, secret: await secretOf(MASTER, THING, VERSION) }, 403, 'SignatureDoesNotMatch'],
@@ -124,7 +125,9 @@ test('a Thing in the database can do what one in hosted.json can, and nothing el
 
 test('when the database does not say, a board that is in no other list waits and never stops', async () => {
   const source = await start();
-  for (const [state, database] of BROKEN) {
+  const good = { host: HOST, version: VERSION, stopped: null, valid: 1, day: 0, day_bytes: 0 };
+  const lines = [{ stopped: 'other' }, { stopped: undefined }, { stopped: 0 }, { valid: 2 }, { valid: null }, { valid: '1' }, { day: null }, { day_bytes: 1.5 }].map((more): [string, () => Database] => [JSON.stringify(more), () => answering(async () => ({ ...good, ...more }))]);
+  for (const [state, database] of [...BROKEN, ...lines]) {
     log.length = 0;
     const answer = await whole(await sendTo(source, database(), asOther(OVERWRITE), other));
     assert.match(answer, /^\[503,.*ServiceUnavailable/, state);
@@ -145,12 +148,13 @@ test('a slow database has two seconds, which leaves source.coop its 25', async (
     const database = answering(() => new Promise((done) => { answer = done; asked(); }));
     const got = handle(request.clone(), { ...source.env, THINGS: database }, source.outside);
     await isAsked;
-    t.mock.timers.tick(LOOK_UP_MS - 1);
+    t.mock.timers.tick(ANSWER_MS - 1);
     if (late) t.mock.timers.tick(1);
-    answer({ host: HOST, version: VERSION });
+    answer({ host: HOST, version: VERSION, stopped: null, valid: 1, day: 0, day_bytes: 0 });
     assert.equal((await got).status, late ? 503 : 200);
   }
-  assert.ok(LOOK_UP_MS + 25_000 < 30_000);
+  // The look up and the count, and then the upload.
+  assert.ok(2 * ANSWER_MS + 25_000 < 30_000);
 });
 
 test('no gateway takes anything from the database of the other', async () => {
@@ -184,11 +188,13 @@ test('the tables keep a version that only rises, and each line for good', () => 
   assert.throws(() => sqlite.exec(`INSERT INTO gateway (one, host) VALUES (2, 'x')`));
 });
 
-test('the Worker only reads the list, and only one file asks for it', () => {
+test('only one file asks the database, and the Worker writes nothing but counts', () => {
   const folder = new URL('../src/', import.meta.url);
   const code = Object.fromEntries(readdirSync(folder).map((name) => [name, readFileSync(new URL(name, folder), 'utf8')]));
   assert.deepEqual(Object.keys(code).filter((name) => /\.prepare\(|\bSELECT\b/.test(code[name])), ['list.ts']);
-  assert.doesNotMatch(code['list.ts'], /\b(?:INSERT|UPDATE|DELETE|REPLACE|DROP|ALTER)\b|\.(?:exec|batch|run)\(/);
+  assert.doesNotMatch(code['list.ts'], /\b(?:INSERT|DELETE|REPLACE|DROP|ALTER)\b|\.(?:exec|batch|run)\(/);
+  const changes = [...code['list.ts'].matchAll(/UPDATE things SET ([^]*?)\bWHERE id = \?1/g)].map(([, set]) => [...set.matchAll(/(\w+) = /g)].map(([, field]) => field));
+  assert.deepEqual([changes, code['list.ts'].match(/\bUPDATE\b/g)?.length], [[['files', 'bytes'], ['day_bytes', 'day']], 2]);
   // A value is never put into the text of a question.
   assert.doesNotMatch(code['list.ts'], /(?:SELECT|WHERE|JOIN)[^'`]*\$\{/);
 });

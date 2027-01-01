@@ -7,6 +7,9 @@ import { open } from './support.ts';
 
 const { host, prepare, database } = open('production');
 const source = await startSource();
+const { error } = console;
+console.error = () => {};
+after(() => { console.error = error; });
 after(() => source.close());
 
 test('the step of a deploy makes the tables of production, and the Worker finds a Thing in them', async () => {
@@ -28,6 +31,21 @@ test('the step of a deploy makes the tables of production, and the Worker finds 
   await assert.rejects(list.prepare('UPDATE things SET version = version - 1').run(), /rises/);
   await assert.rejects(list.prepare('REPLACE INTO things (id, version) VALUES (?1, 1)').bind(OTHER).run(), /rises/);
   await assert.rejects(list.prepare('DELETE FROM things').run(), /stays/);
+  // The counts and the states, with the numbers of this database.
+  const set = (text: string) => list.prepare(`UPDATE things SET ${text}`).run();
+  const counts = () => list.prepare('SELECT files, bytes, day > 0 AS counted FROM things').first();
+  assert.deepEqual(await counts(), { files: 0, bytes: 1, counted: 0 }, 'one byte was sent above');
+  await set(`bytes = ${64 * 1024 * 1024 - 1}`);
+  assert.deepEqual([await send(OTHER), await send(OTHER)], [[200, undefined], [429, 'SlowDown']]);
+  await set("stopped = 'hold'");
+  assert.deepEqual(await send(OTHER), [503, 'ServiceUnavailable']);
+  await set('stopped = NULL, valid = 1');
+  source.outside.random = () => 0;
+  assert.deepEqual(await send(OTHER), [200, undefined]);
+  assert.deepEqual(await counts(), { files: 0, bytes: 64 * 1024 * 1024, counted: 1 });
+  await set("stopped = 'ended'");
+  assert.deepEqual(await send(OTHER), [403, 'InvalidAccessKeyId']);
+  await assert.rejects(set('stopped = NULL'), /needs a new version/);
   await list.prepare('DROP TABLE things').run();
   assert.deepEqual([await send(OTHER), await send(THING)], [[503, 'ServiceUnavailable'], [200, undefined]]);
 });

@@ -6,5 +6,5 @@ import type { Moving } from './files.ts';
 import type { Hosted } from './keys.ts';
 import type { Memory } from './source.ts';
 
-export type Outside = { fetcher: typeof fetch; clock: () => number; memory: Memory; hosted: Hosted; moving: Moving };
-export const OUTSIDE: Outside = { fetcher: fetch, clock: Date.now, memory: {}, hosted, moving };
+export type Outside = { fetcher: typeof fetch; clock: () => number; memory: Memory; hosted: Hosted; moving: Moving; random: () => number };
+export const OUTSIDE: Outside = { fetcher: fetch, clock: Date.now, memory: {}, hosted, moving, random: Math.random };

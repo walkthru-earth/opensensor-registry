@@ -28,6 +28,11 @@ ROLE_ARN = "arn:aws:iam::walkthru-earth--opensensor-gateway:role/FullAccess"
 # Fits the master secret and the settings above, all but ROLE_ARN. "node scripts/host-thing.mjs --check --master <file>" prints it. Without it,
 # or when one of them changes, the Worker answers 503 to all.
 SETTINGS_CHECK = "def5a4f9f952ff59"
+# What a Thing of the database may send, docs/hosting.md#the-four-states. All in all until its first valid day, and after it in one day.
+# A Thing in hosted.json has none of these limits. MIB is 1024 * 1024 bytes.
+NEW_FILES = "2000"
+NEW_MIB = "64"
+DAY_MIB = "512"
 
 # 20 files in 60 seconds for each Thing, counted in each Cloudflare location on its own. A board sends about 5 in 15 minutes,
 # and one after the other when many wait. All Things share the requests of a day. The namespace is any number no other Worker of the account uses.

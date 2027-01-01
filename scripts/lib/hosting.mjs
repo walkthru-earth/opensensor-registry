@@ -126,12 +126,16 @@ export const lateYeses = (root, path = 'gateway/moving.json', now = Date.now()) 
   return [...late].filter((id) => main.last[id] !== last[id] || main.late.has(id)).sort();
 };
 
+// How much a Thing of the database may send, docs/hosting.md#the-four-states. Both sides have the same numbers, so a test there says something.
+const ALLOWANCE = ['NEW_FILES', 'NEW_MIB', 'DAY_MIB'];
+
 // The [vars] of the Worker, which are plain texts.
 export const readSettings = (file = SETTINGS_FILE) => {
   const text = readFileSync(file, 'utf8');
   const [, vars = ''] = /^\[vars\]\n([^]*?)(?=^\[)/m.exec(text) ?? [];
   const settings = Object.fromEntries([...vars.matchAll(/^([A-Z_]+) = "([^"\\\n]+)"$/gm)].map(([, name, value]) => [name, value]));
   for (const name of ['HOSTNAME', 'UPSTREAM', 'BUCKET', 'PREFIX', 'REGION', 'ROLE_ARN']) if (!settings[name]) throw new Error(`wrangler.toml has no ${name}`);
+  for (const name of ALLOWANCE) if (!/^[1-9]\d{0,8}$/.test(settings[name] ?? '')) throw new Error(`${name} of wrangler.toml is not a whole number above 0 in quotes`);
   if (!/^https:\/\/[a-z0-9.-]+$/.test(settings.UPSTREAM)) throw new Error('UPSTREAM of wrangler.toml is not an https address with nothing after the host');
   // Cloudflare and the Worker compare the bare name, in lower case.
   if (!/^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(settings.HOSTNAME)) throw new Error('HOSTNAME of wrangler.toml is not a host name in lower case with nothing around it');
@@ -179,12 +183,14 @@ const checkGateway = ({ development: { folders, gateway } }, { name, host }) => 
 
 // The settings of the gateway of development. The service and its region are the ones of production.
 export const readDevSettings = (places = PLACES, file = SETTINGS_FILE) => {
-  const { UPSTREAM, REGION, HOSTNAME } = readSettings(file);
+  const settings = readSettings(file);
+  const { UPSTREAM, REGION, HOSTNAME } = settings;
   checkGateway(places, { name: workerOf(readFileSync(file, 'utf8')), host: HOSTNAME });
   const { account, development: { product, gateway } } = places;
   return {
     HOSTNAME: gateway.host, UPSTREAM, BUCKET: account, PREFIX: `${product}/${gateway.folder}`, REGION,
     ROLE_ARN: `arn:aws:iam::${account}--${gateway.worker}:role/FullAccess`, SETTINGS_CHECK: gateway.settings_check,
+    ...Object.fromEntries(ALLOWANCE.map((name) => [name, settings[name]])),
   };
 };
 
