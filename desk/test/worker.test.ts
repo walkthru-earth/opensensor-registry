@@ -7,7 +7,7 @@ import { OVERWRITE, THING as HOSTED, boardPut } from '../../gateway/test/support
 import { SIDES, deskConfig } from '../../scripts/lib/desk.mjs';
 import { readLanguages } from '../../scripts/lib/languages.mjs';
 import { NOTICE } from '../src/notice.ts';
-import { HOST, KEY, RECEIPT, THING, TURNSTILE, hashOf, start } from './support.ts';
+import { EMPTY, HOST, KEY, RECEIPT, THING, TURNSTILE, hashOf, start } from './support.ts';
 
 const log: string[] = [];
 for (const name of ['error', 'log', 'warn', 'info', 'debug'] as const) console[name] = (...parts) => { log.push(parts.join(' ')); };
@@ -43,7 +43,7 @@ test('the desk is closed by its switch, and the page and the app hear it', async
 test('nobody hears from the page or the app if a UUID is known', async () => {
   const world = {
     'not known': {}, 'in hosted.json': { thing: HOSTED }, 'an entry on main': { entry: () => new Response('collection: x') }, 'in the list on main': { hosted: () => new Response(`{"${THING}":1}`) }, 'in the registry': { index: () => new Response(`{"things":[{"id":"${THING}"}]}`) },
-    'in the store': { store: (url: URL) => new Response(`<ListBucketResult>${url.searchParams.get('prefix')?.startsWith('product/things/') ? '<Key>x</Key>' : ''}</ListBucketResult>`) },
+    'in the store': { store: (url: URL) => new Response(url.searchParams.get('prefix')?.startsWith('product/things/') ? '<ListBucketResult><Key>x</Key></ListBucketResult>' : EMPTY) },
     'in the database': { line: true },
   } as Record<string, { thing?: string; index?: () => Response; entry?: () => Response; hosted?: () => Response; store?: (url: URL) => Response; line?: boolean }>;
   const answers: Record<string, string> = {};
@@ -73,6 +73,10 @@ test('when a list does not say, nobody gets a key and the pass stays', async () 
   const faults: Partial<typeof desk.state>[] = [
     { index: () => new Response('', { status: 404 }) }, { index: () => new Response('<html>') }, { index: () => new Response('{"things":[') }, { index: () => new Response('', { status: 302, headers: { location: 'https://x.example' } }) },
     { index: () => { throw new Error('canary-fault'); } }, { hosted: () => new Response('', { status: 429 }) }, { hosted: () => new Response('404: Not Found') }, { entry: () => new Response('', { status: 429 }) }, { entry: () => new Response('', { status: 302 }) }, { store: () => new Response('', { status: 503 }) }, { store: () => new Response('<Error/>') }, { store: () => new Response('<ListBucketResult>') }, { store: () => new Response('x'.repeat(70_000)) },
+    // Whole to the eye and still no answer. A list that is cut after a bracket, another text with the status 200, and a listing that says there is more.
+    { index: () => new Response('{"things":[{"id":"8d5b4f8e-0f6b-4b3e-9c55-2b8d0e7c1a10"}') }, { index: () => new Response('{"message":"busy"}') }, { index: () => new Response('{}') }, { index: () => new Response('[]') }, { index: () => new Response('null') },
+    { hosted: () => new Response('{"message":"busy"}') }, { hosted: () => new Response('{"things":[]}') }, { hosted: () => new Response('{"8d5b4f8e-0f6b-4b3e-9c55-2b8d0e7c1a10":"1"}') },
+    { store: () => new Response(EMPTY.replace('>0<', '>1<')) }, { store: () => new Response(EMPTY.replace('false', 'true')) }, { store: () => new Response('<ListBucketResult></ListBucketResult>') },
   ];
   for (const fault of faults) {
     Object.assign(desk.state, good, fault);
@@ -83,7 +87,6 @@ test('when a list does not say, nobody gets a key and the pass stays', async () 
 });
 
 test('no Thing gets a place on both sides, and one address of either side that does not say is enough for no key', async () => {
-  const listing = (inside = '') => `<ListBucketResult>${inside}</ListBucketResult>`;
   for (const side of SIDES) {
     const { LISTS, ENTRIES, STORES } = deskConfig(side).vars;
     const places = [...LISTS, `${ENTRIES}${THING}.yaml`, ...STORES] as string[];
@@ -93,8 +96,8 @@ test('no Thing gets a place on both sides, and one address of either side that d
       const [, account, ...folder] = new URL(place).pathname.split('/');
       return url.startsWith(`https://data.source.coop/${account}?`) && new URL(url).searchParams.get('prefix') === `${folder.join('/')}/thing=${THING}/`;
     });
-    const nothing = (place: string) => (STORES.includes(place) ? new Response(listing()) : LISTS.includes(place) ? new Response('{}') : new Response('', { status: 404 }));
-    const found = (place: string) => new Response(STORES.includes(place) ? listing('<Key>x</Key>') : `{"${THING}":1}`);
+    const nothing = (place: string) => (STORES.includes(place) ? new Response(EMPTY) : LISTS.includes(place) ? new Response(place.endsWith('/index.json') ? '{"things":[]}' : '{}') : new Response('', { status: 404 }));
+    const found = (place: string) => new Response(STORES.includes(place) ? '<ListBucketResult><Key>x</Key></ListBucketResult>' : place.endsWith('/index.json') ? `{"things":[{"id":"${THING}"}]}` : `{"${THING}":1}`);
     const faults = [() => new Response('', { status: 500 }), () => new Response('', { status: 403 }), () => new Response(''), () => new Response('', { status: 302, headers: { location: 'https://x.example' } }), () => { throw new Error('no answer'); }];
     const desk = await start({ LISTS, ENTRIES, STORES });
     const seen = new Set<string>();

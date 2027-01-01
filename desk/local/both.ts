@@ -16,7 +16,7 @@ import { devConfig, readDatabase, readSettings } from '../../scripts/lib/hosting
 import { usedThings } from '../../scripts/lib/used.mjs';
 import { prepareDesk } from '../desk.mjs';
 import { proofOf } from '../src/index.ts';
-import { RECEIPT, THING } from '../test/support.ts';
+import { EMPTY, RECEIPT, THING } from '../test/support.ts';
 
 // The one that wrangler brings.
 const require = createRequire(createRequire(import.meta.url).resolve('wrangler/package.json'));
@@ -53,9 +53,9 @@ export const check = async (side: 'production' | 'development') => {
     asked.push(request.url);
     if (request.url === KEYS_URL) return new Answer(await (await github.fetcher(request.url)).text());
     if (request.url.startsWith('https://challenges.cloudflare.com/')) return Answer.json({ success: true, hostname: settings.vars.HOSTNAME, action: 'desk' });
-    if (settings.vars.LISTS.includes(request.url)) return new Answer('{"things":[]}');
+    if (settings.vars.LISTS.includes(request.url)) return new Answer(request.url.endsWith('/index.json') ? '{"things":[]}' : '{}');
     if (request.url.startsWith(settings.vars.ENTRIES)) return new Answer('', { status: 404 });
-    return new Answer('<ListBucketResult></ListBucketResult>');
+    return new Answer(EMPTY);
   };
   const shared = { modules: true, compatibilityDate: settings.compatibility_date, outboundService };
   const both = new Miniflare(convertV4MiniflareOptions({

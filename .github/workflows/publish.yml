@@ -13,6 +13,10 @@ name: Publish
 
 on:
   workflow_call:
+    inputs:
+      without_last_index:
+        type: boolean
+        default: false
 
 permissions: {}
 
@@ -94,6 +98,7 @@ jobs:
           SITE_URL: ${{ vars.SITE_URL }}
           FORM_SIGN_IN: ${{ vars.FORM_SIGN_IN }}
           FORM_GUEST: ${{ vars.FORM_GUEST }}
+          WITHOUT_LAST_INDEX: ${{ inputs.without_last_index }}
         run: node scripts/build.mjs
       - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:

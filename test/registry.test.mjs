@@ -287,6 +287,7 @@ test('a last index that cannot be read stops the build before a Thing is read, a
   const things = folder({ [`${FIXED}.yaml`]: yamlOf(FIXED) });
   const out = join(scratch, 'lost');
   // Each answer of the site in its order, and the last one again after that.
+  let mayLose = false;
   const make = async (...answers) => {
     const asked = [];
     const { fetcher, ...options } = fast({ [urlOf(FIXED)]: 'null' });
@@ -297,7 +298,7 @@ test('a last index that cannot be read stops the build before a Thing is read, a
       if (answer instanceof Error) throw answer;
       return typeof answer === 'number' ? new Response('no', { status: answer }) : new Response(answer);
     };
-    const index = await build({ things, out, admin: join(scratch, 'none'), now: day(1), site: SITE, options: { ...options, fetcher: site } }).catch((e) => e);
+    const index = await build({ things, out, admin: join(scratch, 'none'), now: day(1), site: SITE, mayLose, options: { ...options, fetcher: site } }).catch((e) => e);
     return { index, tries: asked.filter((url) => url === `${SITE}/index.json`).length, others: asked.filter((url) => url !== `${SITE}/index.json`).length };
   };
   const last = JSON.stringify({ things: [{ id: FIXED, collection: urlOf(FIXED), status: 'invalid', stale: true, title: 'Kept', invalid_since: day(0), last_checked: day(0) }] });
@@ -329,6 +330,17 @@ test('a last index that cannot be read stops the build before a Thing is read, a
   const first = await make(404);
   assert.deepEqual([first.index.history.status, first.tries, first.index.things[0].invalid_since, first.index.things[0].stale], ['missing', 3, day(1), false]);
   assert.match(first.index.history.message, /has no index\.json/);
+  // A person let this run go on. It still tries as often, says what happened, and uses an index that can be read.
+  mayLose = true;
+  for (const answer of [503, '<html>', '{}']) {
+    const { index, tries } = await make(answer);
+    assert.deepEqual([index.history.status, tries, index.things[0].invalid_since, index.things[0].stale], ['unavailable', 3, day(1), false]);
+    assert.match(index.history.message, /^the last index\.json could not be read in 3 tries, .*what only that file knew is lost$/);
+    assert.equal(JSON.parse(readFileSync(join(out, 'index.json'), 'utf8')).history.status, 'unavailable');
+  }
+  const kept = await make(503, last);
+  assert.deepEqual([kept.index.history.status, kept.index.things[0].invalid_since, kept.index.things[0].title], ['loaded', day(0), good.index.things[0].title]);
+  assert.equal((await make(404)).index.history.status, 'missing');
   assert.equal((await loadHistory(undefined)).status, 'off');
   assert.equal(siteOf('https://a.example/x/'), 'https://a.example/x');
   assert.throws(() => siteOf('http://a.example'), /not an https address/);
@@ -1140,8 +1152,16 @@ test('the jobs that can sign in run no package and no check, and the settings th
   assert.deepEqual(publish, {
     name: 'Publish', concurrency: { group: 'daily', 'cancel-in-progress': false }, uses: './.github/workflows/publish.yml',
     permissions: { contents: 'read', pages: 'write', 'id-token': 'write' },
+    // Off by default, and only a start by hand can set it. The event is asked too, so nothing else ever does.
+    with: { without_last_index: "${{ github.event_name == 'workflow_dispatch' && inputs.without_last_index }}" },
   });
-  assert.deepEqual([daily.concurrency, called.concurrency, called.on], [undefined, undefined, { workflow_call: null }]);
+  const { description, ...input } = daily.on.workflow_dispatch.inputs.without_last_index;
+  assert.match(description, /lost for good, see docs\/output\.md/);
+  assert.deepEqual([input, Object.keys(daily.on.workflow_dispatch.inputs)], [{ type: 'boolean', default: false }, ['without_last_index']]);
+  assert.deepEqual([daily.concurrency, called.concurrency, called.on], [undefined, undefined, { workflow_call: { inputs: { without_last_index: { type: 'boolean', default: false } } } }]);
+  // It reaches the build as a value of the environment and no other step.
+  assert.deepEqual(called.jobs.build.steps.filter((step) => JSON.stringify(step).includes('without_last_index')).map(({ run, env }) => [run, env.WITHOUT_LAST_INDEX]), [['node scripts/build.mjs', '${{ inputs.without_last_index }}']]);
+  for (const name of ['store', 'deploy']) assert.doesNotMatch(JSON.stringify(called.jobs[name]), /without_last_index/);
   assert.deepEqual(Object.entries(jobs).filter(([, { concurrency }]) => concurrency !== undefined).map(([name, { concurrency }]) => [name, concurrency]),
     ['hosted', 'report'].map((group) => [group, { group, 'cancel-in-progress': false }]));
   assert.equal(jobs.build.permissions['id-token'], undefined);
