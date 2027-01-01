@@ -61,7 +61,9 @@ The page uses `GET /v1/state` and `POST /v1/pass`, and the app `POST /v1/key` an
 
 Not built yet. This is the contract for `opensensor-space-mobile`. Names such as `up.on` and the pages are those of the [protocol of the board](https://github.com/walkthru-earth/opensensor-space-firmware/blob/main/docs/shared/ble-sync-protocol.md#upload-target).
 
-**The places.** A release knows production only, and a build for tests development only. All of it is in the code and comes from no server.
+**The places.** Each build of the app, a release too, knows both sides, and the person picks one from a list. **Production is the public network and is picked at the start in each build.** Development is for tests, its data can go at any time and it comes into no public list, so the list says that. All of it is in the code and comes from no server.
+
+The choice comes before step 1 and decides every address and setting below, which are all from one column and never mixed. The app keeps the side together with the receipt, and the steps go on with that side also when the choice changes in between. `https://place.opensensor.space` below stands for the desk of the chosen side.
 
 | | Production | Development |
 | --- | --- | --- |
@@ -85,7 +87,7 @@ Not built yet. This is the contract for `opensensor-space-mobile`. Names such as
 
 **Is there a place now.** When a person opens the upload card, the app may ask `GET https://place.opensensor.space/v1/state`, with nothing in the request, so no UUID, no receipt and nothing else that tells one phone from another. For `{ "state": "open" }` it shows the button. For `full` it says that all places of today are given and that new ones come after midnight in UTC. For a sensor that has not started yet it shows nothing new for `closed`, for any other answer and for none, and the card stays as it is without the desk. It asks once each time the card opens and never by itself, and the limit of 20 requests in 10 seconds from one address counts here too. A person who said yes already goes on with step 3, whatever this answer is.
 
-1. **Make a receipt.** 32 bytes from the secure random source of the phone, as base64url with no `=`, which are 43 characters. **One for each UUID, kept until step 5 and used again for each new try.** With another one the desk gives no key until a day has passed. Keep it with the UUID in the encrypted store of the phone, marked as never in a backup and never on another phone.
+1. **Make a receipt.** 32 bytes from the secure random source of the phone, as base64url with no `=`, which are 43 characters. **One for each UUID and side, kept until step 5 and used again for each new try.** With another one the desk gives no key until a day has passed. Keep it with the UUID and the side in the encrypted store of the phone, marked as never in a backup and never on another phone.
 2. **Open the link in the browser of the phone**, and never in a web view, since the app must not see that page. Write the UUID in small letters. Open `/ar-EG/` for Arabic and `/` for English, both with `lang`, so the page does not load twice. Show the same four characters in the app.
 
    | | For a test |
@@ -184,6 +186,8 @@ The number of places in one day is in the database and counts from the next requ
 
 ## Owner setup
 
+**The gateway of the same side comes first.** For development that is [its own setup](environments.md#set-it-up-once), steps 1 to 3, with both secrets. Without its `settings_check` nothing is deployed, and without its secrets the desk answers 503.
+
 Do development first, all four steps, and production later. **Nothing opens by a deploy.** The button needs the app, and production stays closed until the app and the daily check of these Things are there.
 
 1. **Make a Turnstile widget** in the dashboard of Cloudflare, mode Managed, with the one host name of this side. Each side has its own.
@@ -203,14 +207,26 @@ Do development first, all four steps, and production later. **Nothing opens by a
    (cd desk && npm ci --ignore-scripts && npm run deploy:dev)
    ```
 
-   For production it is `deploy` in both. *Check.* The page opens at the host name and says that no new Things can come in. *Way back.* `npm run delete:dev` in `desk/`. For production delete the Worker `opensensor-desk` in the dashboard. Keys that were given go on.
+   For production it is `deploy` in both. *Check.* This prints `{"state":"closed"}`. A new host name can need some minutes until it answers.
+
+   ```sh
+   curl -sS https://place-dev.opensensor.space/v1/state
+   ```
+
+   The page alone says only that it has to be opened from the app. This makes a link that shows all of it, and no key can ever come of it, since nobody has a receipt for it. While the desk is closed it says that new sensors cannot come in right now.
+
+   ```sh
+   echo "https://place-dev.opensensor.space/#proof=$(openssl rand -hex 32)&end=0000&lang=en"
+   ```
+
+   *Way back.* `npm run delete:dev` in `desk/`. For production delete the Worker `opensensor-desk` in the dashboard. Keys that were given go on.
 3. **Set the secret key**, in `desk/`. The command asks for it and does not show it.
 
    ```sh
    npm run secret:dev
    ```
 
-   For production it is `npm run secret`. *Check.* It says that the secret was uploaded.
+   For production it is `npm run secret`. *Check.* It says that the secret was uploaded. That it is the right one shows after step 4, when the link of step 2 takes a yes. That yes goes away by itself and uses no place.
 4. **Open or close**, in `gateway/`. It counts from the next request on, with no deploy.
 
    **Before production opens the first time**, take the field for the UUID out of the two forms `hosting.yml` and `hosting-moving.yml` in `.github/ISSUE_TEMPLATE/`, or take the forms away, in a pull request. An issue is public, and with the desk nobody needs to write a UUID there. Whoever still asks by a form gives the UUID to the maintainer in private. The command looks at both forms and does not open while one has a field with the id `thing` or `uuid`, or with `UUID` in its label. A point to agree to may name the UUID.
@@ -226,7 +242,7 @@ Do development first, all four steps, and production later. **Nothing opens by a
 
 **After the database went back in time**, close the desk at once and follow [its steps](hosting.md#when-the-database-goes-back-in-time) before you open it again.
 
-The rate rule of the domain counts each address over all its hosts, [hosting.md](hosting.md#the-rules-of-the-domain). The page has few files, so it fits into that.
+The rate rule of the domain counts each address over all its hosts, [hosting.md](hosting.md#the-rules-of-the-domain). The page has few files, so it fits into that. The app asks the desk by itself and is no browser, so take the host name of the desk into the rule with [Browser Integrity Check off](hosting.md#the-rules-of-the-domain) before the app uses it. To open the page that is not needed.
 
 ## What was tested
 
