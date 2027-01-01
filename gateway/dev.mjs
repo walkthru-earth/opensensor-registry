@@ -4,7 +4,7 @@
 //   node dev.mjs open                  npm run desk:open:dev, the switch of the desk of development, docs/desk.md
 //   node dev.mjs close                 npm run desk:close:dev
 //   node dev.mjs places <n>            npm run desk:places:dev -- <n>
-//   node dev.mjs hold <uuid>           npm run desk:hold:dev -- <uuid>, and free and end the same way
+//   node dev.mjs hold <uuid>           npm run desk:hold:dev -- <uuid>, and free, end, full, moving and moving-end the same way
 //   node dev.mjs delete                npm run delete:dev, which asks first
 //   node dev.mjs secret <NAME> < file  npm run secret:dev -- <NAME> < file
 // Its settings come from places.json each time, and each command names their file, so none of them can reach the Worker of production.
@@ -29,6 +29,8 @@ const tasks = {
   free: [],
   end: [],
   full: [],
+  moving: [],
+  'moving-end': [],
   delete: name === undefined && ['delete'],
   secret: ['MASTER_SECRET', 'SOURCE_KEY'].includes(name) && ['secret', 'put', name],
 };

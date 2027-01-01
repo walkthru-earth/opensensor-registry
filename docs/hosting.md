@@ -249,7 +249,7 @@ carried around is not noticed here.
 
 ## Files that come too early
 
-**The gateway of development does this. Production does not yet**, and no firmware knows the code yet. It is a setting, `MOVING_WAIT`, which development always has. Production gets it by the line `MOVING_WAIT = "on"` under `[vars]` in `gateway/wrangler.toml` and a deploy, and that waits for the word of the owner. Without the line a file of a Thing with a yes goes in at once. `npm run deploy` says which of the two it is.
+**For a Thing with [its yes in the database](#the-yes-of-a-thing-in-the-database) this is always so, on both sides.** For one in `gateway/moving.json` the gateway of development does it and production does not yet, and no firmware knows the code yet. That is a setting, `MOVING_WAIT`, which development always has. Production gets it by the line `MOVING_WAIT = "on"` under `[vars]` in `gateway/wrangler.toml` and a deploy, and that waits for the word of the owner. Without the line a file of a Thing in `gateway/moving.json` goes in at once. `npm run deploy` says which of the two it is.
 
 The files of a Thing with a yes for moving wait. **The files of a day in UTC may come 24 hours after that day has ended**, so each one is 24 to 48 hours old. That holds for all files of the Thing from the time of its yes on, also the fixed ones. The day is the one in the name of the file, and the clock is the one of the gateway.
 
@@ -502,6 +502,32 @@ For a Thing of the database, with or without an entry. Run it in `gateway/`, aft
 - **A Thing that is also in the list of the other side** obeys as any other, and a warning says that nothing was done over there. So look at the side when a board goes on.
 - **A state does nothing for a Thing in `hosted.json`**, and the commands of that side refuse one. [End its key](#end-the-key-of-one-thing), which needs a deploy. When its line is out of the file and the Worker is not deployed yet, its key still works, whatever a command says. To make it wait there is only the stop of all hosted uploads, in the same section.
 
+### The yes of a Thing in the database
+
+A Thing in the database has its yes for [moving](#a-sensor-that-moves) in its line there. One in `gateway/hosted.json` has it in `gateway/moving.json`, [as before](#the-yes-of-a-thing-that-moves), and never the other way round. **The page for it is not built yet**, so only a maintainer writes one down. Run it in `gateway/`, with the sign in of a deploy. It needs no deploy.
+
+| | Production | Development |
+| --- | --- | --- |
+| Write the yes down | `npm run desk:moving -- <uuid>` | `npm run desk:moving:dev -- <uuid>` |
+| End it | `npm run desk:moving-end -- <uuid>` | `npm run desk:moving-end:dev -- <uuid>` |
+| Stop all files for now, trips too | `npm run desk:hold -- <uuid>` | `npm run desk:hold:dev -- <uuid>` |
+
+- **It begins with the next quarter of an hour**, by the clock of the database, and the command says when. Tell the owner that time. A moving file from before it is refused for good, so the sensor is set to Moving only after it. Running the command again says the same time and changes nothing.
+- **From then on [all files of the Thing wait](#files-that-come-too-early)**, whatever `MOVING_WAIT` says.
+- **The end leaves the wait.** Its fixed files go on waiting for a day, so nobody sees at once that the sensor is back. Files of a trip that are not public yet are refused when their time comes. What is public stays. The owner sets the sensor to Fixed, as in [Stop](#stop).
+- After an end the Collection may still say moving, since the last file that is public can be from a trip.
+- **A new yes after an end begins later again**, so nothing from the time between goes in.
+- **The first file that waits counts as the use of the key**, by `tried` in the line. So the desk does not give the place to another phone while the first files wait.
+- The checks of these commands are the ones of [hold, free and end](#hold-free-and-end-a-thing), with the same words when there is no such place or when an answer was lost.
+
+**When the phone with the receipt is lost**, the yes needs another proof that the person has the board. Before you run the command
+
+1. send the person [the notice](#a-sensor-that-moves) and ask if each point is clear,
+2. choose a random word and ask them to type it into the description of the sensor in the app, which needs the PIN of the board,
+3. wait until the word is in `description` of the Collection in the public store.
+
+They can take the word out again after that. Without the word there is no yes, and a sensor with a new UUID is the other way.
+
 ### The public list
 
 A Thing that got its place from [the desk](desk.md) has no entry. The daily build finds it by its folder in the public store and puts it into the network page, `index.json`, the Catalog and its copy by itself.
@@ -625,6 +651,12 @@ It needs the same sign in as a deploy. With more than one account at Cloudflare,
 
 *Check.* The output of the deploy has the line `The database opensensor-gateway is ready for` with the host name.
 *Way back.* Take the block `[[d1_databases]]` out of `gateway/wrangler.toml` in a pull request and deploy. Then `hosted.json` is the whole list, and each Thing that is only in the database gets a 403 and stops. The database stays as it is. Some tests want the block and fail without it. They are `each side has a database of its own` and `a deploy makes its database once` in `npm test`, and the one of production in `npm run test:local`. So the check of that pull request is red, and that is expected.
+**What `0006_moving.sql` changes in the database.** It adds four empty fields to each line, `waits`, `moves`, `moves_notice` and `tried`, and two triggers. It changes no value that is there. A Thing in `hosted.json` is never looked up, so its board notices nothing. `npm run deploy` adds them before it deploys the Worker, and the Worker of before works with them, since it asks for its fields by name.
+Deploy development first with `npm run deploy:dev`, write a yes down for a test there, and look for `ObjectTooEarly` from its board. Then deploy production.
+
+- *Way back.* [Go back to the version before](#go-back-to-the-version-before). The new fields stay and do nothing there. They are not taken out again, and the next deploy finds them.
+- Only while no Thing in the database has a yes, see the same section.
+
 *Way back to the version without states.* Only while no Thing in the database has a state. That version reads none, so a Thing on hold or ended could upload again.
 
 **Limits.** The free plan has 100,000 rows written a day [15]. A new Thing writes one for each file and a full one for one file in 32. It also has 5 million rows read a day [15]. By the numbers of the local D1 one file reads four at most, which was not measured at Cloudflare. **When one of the two is used up, no question gets an answer until midnight UTC** [15], so each Thing in the database waits with a 503, also a full one. One in `hosted.json` notices nothing. Both limits are for the whole account, so the database of development uses them too. The database can go back to any minute of the last 7 days [16]. That brings
@@ -646,6 +678,7 @@ For a deploy after which the boards get no file in. It needs no build and no cha
 
 - **Never go back over the end of a key.** A version from before it has the old line in its list, so the ended key works again. Then correct `main` and deploy. To hold the uploads until then, [stop all of them](#end-the-key-of-one-thing).
 - **Never go back to a version without states** once a Thing in the database has one, since it reads none.
+- **Put each Thing with a yes in the database on hold before you go back to a version from before `0006_moving.sql`**, since that one knows no yes and no wait. Free it when the new version runs again.
 - Do not delete the database and change no secret between the deploy and the way back.
 
 **What the board does after it.**
@@ -657,15 +690,16 @@ For a deploy after which the boards get no file in. It needs no build and no cha
 
 ### When the database goes back in time
 
-Before it goes back, write down which Things are on hold or ended. This shows all of them, in `gateway/`.
+Before it goes back, write down which Things are on hold or ended and which have a yes for moving or had one. This shows all of them, in `gateway/`.
 
 ```sh
-npx wrangler d1 execute opensensor-gateway --remote --command "SELECT id, version, stopped FROM things WHERE stopped IS NOT NULL"
+npx wrangler d1 execute opensensor-gateway --remote --command "SELECT id, version, stopped, waits, moves FROM things WHERE stopped IS NOT NULL OR waits IS NOT NULL"
 ```
 
 1. Close [the desk](desk.md#owner-setup) at once with `npm run desk:close` in `gateway/`. The switch goes back too, so it can be open.
 2. Run `npm run deploy`. It writes the lines of [what stays ended](#what-stays-ended) again. It can stop and name places that had ended and are in use again. End each of them as it says, and run it again.
 3. Look at the Things that changed since that minute. Set each hold and each end that you wrote down again, with [the commands](#hold-free-and-end-a-thing). A Thing whose key was changed needs another new one, and one that came after that minute is gone and stops with a 403 until a maintainer gives it a key.
+   A yes that is gone needs a hold of its Thing first. Then write [the yes](#the-yes-of-a-thing-in-the-database) down again, tell its owner the new time, and free it. One that had ended and is there again needs its end.
 4. Set the places of a day again when you had changed them, and open the desk.
 
 ## Owner setup

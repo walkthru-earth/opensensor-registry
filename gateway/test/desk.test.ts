@@ -17,6 +17,8 @@ import { CREATE, FOLDER, HOST, MASTER, NOW, OTHER, OVERWRITE, THING, VERSION, am
 const hash = (text: string) => createHash('sha256').update(text).digest('hex');
 const [MINE, THEIRS] = [hash('canary-yes-1'), hash('canary-yes-2')];
 const NOTHING = [200, {}];
+// A data file of this moment.
+const fileOfToday = (ms: number) => { const [year, month, day] = new Date(ms).toISOString().slice(0, 10).split('-'); return `thing=${THING}/year=${year}/month=${month}/day=${day}/data_0000.parquet`; };
 const all: { close: () => Promise<void> }[] = [];
 after(() => Promise.all(all.map(({ close }) => close())));
 const startSource = async () => { const source = await startOne(); all.push(source); return source; };
@@ -69,7 +71,7 @@ test('the key comes once, and the board can use it', async () => {
   const [status, { secret, ...more }] = await key();
   const version = Number(new Date(NOW).toISOString().replace(/\D/g, '').slice(0, 14));
   assert.deepEqual([status, secret, more], [200, await secretOf(MASTER, OTHER, version), {}]);
-  assert.deepEqual(line(), { id: OTHER, version, stopped: null, valid: 0, pair: null, files: 0, bytes: 0, day: 0, day_bytes: 0, yes: MINE, notice: 1, made: Math.floor(NOW / 1000), checked: 0, faults: 0 });
+  assert.deepEqual(line(), { id: OTHER, version, stopped: null, valid: 0, pair: null, files: 0, bytes: 0, day: 0, day_bytes: 0, yes: MINE, notice: 1, made: Math.floor(NOW / 1000), checked: 0, faults: 0, waits: null, moves: null, moves_notice: null, tried: 0 });
   for (const yes of [MINE, MINE, THEIRS]) assert.deepEqual(await key(yes), NOTHING);
   // The key is in no line of the database.
   for (const table of ['things', 'passes', 'gateway']) assert.ok(!JSON.stringify(sqlite.prepare(`SELECT * FROM ${table}`).all()).includes(secret));
@@ -232,6 +234,31 @@ test('a place that no board used can be given to another phone after a day', asy
     later(UNUSED + 1);
     for (const receipt of [MINE, THEIRS]) { await pass(receipt); assert.deepEqual(await key(receipt), NOTHING, state); }
   }
+});
+
+test('a place whose first files have to wait is in use, and a yes for moving stays with its phone', async () => {
+  const { source, pass, key, later, line, put, sqlite } = await start();
+  source.state.minutes = 7 * 24 * 60;
+  const time = Math.floor(source.clock.now / 900_000) * 900;
+  const yes = () => [line()?.moves, line()?.moves_notice, line()?.waits];
+  const given = async (phone = MINE) => { await pass(phone); return (await key(phone))[1].secret; };
+  await given();
+  sqlite.exec(`UPDATE things SET waits = ${time}, moves = ${time}, moves_notice = 7`);
+  // The same phone asks again after a lost answer, and keeps it.
+  later(2);
+  const secret = await given();
+  assert.deepEqual([typeof secret, ...yes()], ['string', time, 7, time]);
+  // No board came, so another phone gets the place after a day. It said yes to no trip, and its files wait all the same.
+  later(UNUSED + 1);
+  const other = await given(THEIRS);
+  assert.deepEqual([typeof other, ...yes()], ['string', null, null, time]);
+  // A board with the key sends a file that has to wait. Nothing went in, and the place stays with this phone.
+  const file = fileOfToday(source.clock.now);
+  assert.equal((await put(file, secret)).status, 403);
+  assert.equal((await put(file, other, { date: amzDate(source.clock.now) })).status, 429);
+  assert.deepEqual([line()?.bytes, line()?.tried], [0, 1]);
+  later(3 * UNUSED);
+  for (const phone of [MINE, THEIRS]) { await pass(phone); assert.deepEqual(await key(phone), NOTHING); }
 });
 
 test('a Thing that has a place gets no key, with the same answer and the same questions', async () => {

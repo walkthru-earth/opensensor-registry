@@ -5,6 +5,8 @@
 //   node database.mjs close       npm run desk:close
 //   node database.mjs places <n>  npm run desk:places -- <n>, how many Things the desk lets in on one day
 //   node database.mjs hold <uuid> npm run desk:hold -- <uuid>, and free, end and full the same way, docs/hosting.md#hold-free-and-end-a-thing
+//   node database.mjs moving <uuid>      npm run desk:moving -- <uuid>, writes the yes of a Thing that moves down
+//   node database.mjs moving-end <uuid>  npm run desk:moving-end -- <uuid>, docs/hosting.md#the-yes-of-a-thing-in-the-database
 // dev.mjs does the same for development, with the settings of that side.
 import { spawnSync } from 'node:child_process';
 import { realpathSync } from 'node:fs';
@@ -40,14 +42,14 @@ const startWrangler = ({ name, host, config, env = process.env }) => {
 };
 // One change with a question at its end, and maybe one at its start. An answer that is lost or cut says nothing about the change, and each of these
 // commands can run twice.
-const change = (side, where, command) => {
+const change = (side, where, command, hint = '') => {
   let answers;
   try {
     answers = startWrangler(side)(['execute', side.name, ...where, '--json', '--command', command], true);
     if (![answers.at(0), answers.at(-1)].every((answer) => Array.isArray(answer?.results))) throw new Error('no answer');
   } catch (e) {
     if (e.isUnsent) throw e;
-    throw new Error(`the database ${side.name} gave no right answer, so it is not known if the change was made. Run the same command again, that is safe. When wrangler asks for a sign in, run npx wrangler login first`);
+    throw new Error(`the database ${side.name} gave no right answer, so it is not known if the change was made. Run the same command again, that is safe. When wrangler asks for a sign in, run npx wrangler login first${hint}`);
   }
   const line = answers.at(-1).results[0];
   if (!line) throw new Error(`nothing was changed, since the database ${side.name} is not ready. Deploy the gateway first`);
@@ -59,13 +61,18 @@ const change = (side, where, command) => {
 const TASKS = { open: { field: 'is_open', value: 1 }, close: { field: 'is_open', value: 0 } };
 // What each one writes, for which lines, and whether a line is so. full is what the daily report does after a good check.
 const isState = (state) => ({ stopped }) => stopped === state;
+// The next quarter of an hour, by the clock of the database. So no window of a file is partly before the yes, and nobody can name an earlier time.
+const QUARTER = '(unixepoch() / 900 + 1) * 900';
 const STATES = {
   hold: { set: "stopped = 'hold'", from: 'stopped IS NULL', isDone: isState('hold') },
   free: { set: 'stopped = NULL', from: "stopped = 'hold'", isDone: isState(null) },
   end: { set: "stopped = 'ended'", from: "stopped IS NOT 'ended'", isDone: isState('ended') },
   full: { set: 'valid = 1', from: "valid = 0 AND stopped IS NOT 'ended'", isDone: ({ stopped, valid }) => valid === 1 && stopped !== 'ended' },
+  // field is one more that these ask for. The others do not, so they work with a database from before it.
+  moving: { set: `waits = coalesce(waits, ${QUARTER}), moves = ${QUARTER}, moves_notice = NULL`, from: "moves IS NULL AND stopped IS NOT 'ended'", field: 'moves', isDone: ({ stopped, moves }) => Number.isSafeInteger(moves) && stopped !== 'ended' },
+  'moving-end': { set: 'moves = NULL, moves_notice = NULL', from: 'moves IS NOT NULL', field: 'moves', isDone: ({ moves }) => moves === null },
 };
-export const USAGE = 'open, close, places <0 to 1000>, hold <uuid>, free <uuid>, end <uuid> or full <uuid>';
+export const USAGE = 'open, close, places <0 to 1000>, hold <uuid>, free <uuid>, end <uuid>, full <uuid>, moving <uuid> or moving-end <uuid>';
 export const taskOf = (task, value) => {
   if (Object.hasOwn(TASKS, task ?? '') && value === undefined) return TASKS[task];
   if (Object.hasOwn(STATES, task ?? '') && UUID.test(value ?? '')) return { task, id: value };
@@ -74,7 +81,8 @@ export const taskOf = (task, value) => {
 
 const SUFFIX = { production: '', development: ':dev' };
 const OTHER = { production: 'development', development: 'production' };
-const WORDS = { hold: ['is on hold now and waits', 'was on hold already'], free: ['may send files again', 'was not on hold'], end: ['has ended and stays so', 'had ended already'], full: ['is full now', 'was full already'] };
+const WORDS = { hold: ['is on hold now and waits', 'was on hold already'], free: ['may send files again', 'was not on hold'], end: ['has ended and stays so', 'had ended already'], full: ['is full now', 'was full already'], moving: ['has a yes for moving now', 'had a yes for moving already'], 'moving-end': ['has no yes for moving any more', 'had no yes for moving'] };
+const timeOf = (seconds) => new Date(seconds * 1000).toISOString().replace('.000Z', 'Z');
 // A change of one place that is there. The list of the other side never refuses it, since a place that is there has to end at once, and it only adds to the
 // words. It never makes a line, so a UUID that is wrong or of the other side is not taken for done. Only a deploy writes a
 // line for a Thing with no place. Each text in the questions is a UUID, a host name of our settings or a word from here.
@@ -82,16 +90,19 @@ const setState = ({ task, id }, { where = ['--remote'], kind = 'production', hos
   const at = `${side.host}, which is ${kind}`;
   const nothing = 'nothing was changed and no board was stopped';
   const also = Object.hasOwn(others, id) ? `${id} is in the list of ${OTHER[kind]}, and this command did nothing there` : '';
-  if (Object.hasOwn(hosted, id)) throw new Error(`${nothing}, since ${id} is in the list of the repository for ${at}, and a state does nothing for it. End its key as in docs/hosting.md#end-the-key-of-one-thing`);
-  const look = `SELECT gateway.host, things.id, things.stopped, things.valid FROM gateway LEFT JOIN things ON things.id = '${id}'`;
-  const { set, from, isDone } = STATES[task];
-  const { before, line } = change(side, where, `${look}; UPDATE things SET ${set} WHERE id = '${id}' AND ${from} AND EXISTS (SELECT 1 FROM gateway WHERE host = '${side.host}'); ${look}`);
+  if (Object.hasOwn(hosted, id)) throw new Error(`${nothing}, since ${id} is in the list of the repository for ${at}, and a state does nothing for it. ${STATES[task].field ? 'Its yes stands there too, docs/hosting.md#the-yes-of-a-thing-that-moves' : 'End its key as in docs/hosting.md#end-the-key-of-one-thing'}`);
+  const { set, from, field, isDone } = STATES[task];
+  const look = `SELECT gateway.host, things.id, things.stopped, things.valid${field ? `, things.${field}` : ''} FROM gateway LEFT JOIN things ON things.id = '${id}'`;
+  const { before, line } = change(side, where, `${look}; UPDATE things SET ${set} WHERE id = '${id}' AND ${from} AND EXISTS (SELECT 1 FROM gateway WHERE host = '${side.host}'); ${look}`, field && '. When it still says this, the gateway on this side is from before this command. Then deploy it first');
   if (line.id !== id) throw new Error(`${nothing}. There is no such place on this side. The database of ${at}, does not have ${id}. Look at each digit, and at the side${also && `. ${also}`}`);
   if (!isDone(line)) throw new Error(`nothing was changed, since ${id} has ended at ${at}, and that stays so. Only a new key goes on, docs/hosting.md#a-new-key${also && `. ${also}`}`);
-  say(isDone(before) ? `Nothing was changed. ${id} ${WORDS[task][1]} at ${at}` : `${id} ${WORDS[task][0]} at ${at}, from the next file on`);
+  const when = task === 'moving' ? `for files from ${timeOf(line.moves)} on` : 'from the next file on';
+  say(isDone(before) ? `Nothing was changed. ${id} ${WORDS[task][1]} at ${at}${task === 'moving' ? `, ${when}` : ''}` : `${id} ${WORDS[task][0]} at ${at}, ${when}`);
+  if (task === 'moving') say('Tell its owner this time, and to set the sensor to Moving only after it. All its files wait for a day from then on');
+  if (task === 'moving-end') say('Files of a trip that are not public yet are refused when their time comes. Its fixed files go on waiting for a day');
   // The list is made from the folders in the store and never asks here.
   if (kind === 'production' && ['hold', 'end'].includes(task)) say('Its files stay, and so does its place in the public list when it has one. To take it out of the list, docs/hosting.md#the-public-list');
-  if (task === 'full' && line.stopped === 'hold') complain(`warning, ${id} is still on hold, so its board waits until it is free`);
+  if (['full', 'moving'].includes(task) && line.stopped === 'hold') complain(`warning, ${id} is still on hold, so its board waits until it is free`);
   if (also) complain(`warning, ${also}`);
 };
 

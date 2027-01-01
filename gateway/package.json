@@ -16,6 +16,8 @@
     "desk:free": "node database.mjs free",
     "desk:end": "node database.mjs end",
     "desk:full": "node database.mjs full",
+    "desk:moving": "node database.mjs moving",
+    "desk:moving-end": "node database.mjs moving-end",
     "desk:open:dev": "node dev.mjs open",
     "desk:close:dev": "node dev.mjs close",
     "desk:places:dev": "node dev.mjs places",
@@ -23,6 +25,8 @@
     "desk:free:dev": "node dev.mjs free",
     "desk:end:dev": "node dev.mjs end",
     "desk:full:dev": "node dev.mjs full",
+    "desk:moving:dev": "node dev.mjs moving",
+    "desk:moving-end:dev": "node dev.mjs moving-end",
     "delete:dev": "node dev.mjs delete",
     "secret:dev": "node dev.mjs secret"
   },

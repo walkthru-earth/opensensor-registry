@@ -153,7 +153,17 @@ if (args[0] === 'd1') {
     const [, thing] = /LEFT JOIN things ON things\\.id = '([^']+)'$/.exec(command) ?? [];
     if (thing) {
       const before = cloud.states?.[args[2]]?.[thing];
-      const look = (state) => ({ results: [{ host: cloud.databases[args[2]], id: state === undefined ? null : thing, stopped: state === 'full' ? null : state ?? null, valid: state === 'full' ? 1 : 0 }] });
+      const yes = () => (command.includes('things.moves') ? { moves: cloud.yes ?? null } : {});
+      const look = (state) => ({ results: [{ host: cloud.databases[args[2]], id: state === undefined ? null : thing, stopped: state === 'full' ? null : state ?? null, valid: state === 'full' ? 1 : 0, ...yes() }] });
+      if (command.includes('moves = ')) {
+        const first = look(before);
+        if (cloud.answer === 'old') process.exit(1);
+        if (before !== undefined && command.includes('moves = NULL, moves_notice = NULL')) cloud.yes = null;
+        else if (before !== undefined && before !== 'ended') cloud.yes ??= 1767225600;
+        keep();
+        console.log(JSON.stringify([first, { results: [] }, look(before)]));
+        process.exit(0);
+      }
       const state = command.includes('SET valid = 1') ? 'full' : /SET stopped = (?:'(\\w+)'|NULL)/.exec(command)[1] ?? null;
       const after = before === undefined || before === 'ended' ? before : state;
       if (before !== undefined) { cloud.states[args[2]][thing] = after; keep(); }
@@ -227,7 +237,7 @@ test('the switch of the desk moves for its own side alone, with one question and
   // The number of a day, for each side alone.
   for (const [script, task] of [['dev.mjs', '40'], ['database.mjs', '0']]) assert.equal(startWith(development.gateway, ['places', task], script).status, 0);
   assert.deepEqual(JSON.parse(readFileSync(cloud, 'utf8')).places, { [MINE]: 40, [THEIRS]: 0 });
-  for (const args of [['places'], ['places', '1001'], ['places', '-1'], ['places', '1; DROP'], ['places', '01'], ['open', '1'], ['close', 'x'], ['places', '1', '2'], ['hold'], ['free', 'x'], ['full'], ['full', `${ENTRY}'`], ['end', `${ENTRY}'`], ['end', 'C89980F8-6bf1-4f99-b7ac-3ba7d46b85b0'], ['end', ENTRY, 'x'], ['toString', ENTRY]]) for (const script of ['dev.mjs', 'database.mjs']) {
+  for (const args of [['places'], ['places', '1001'], ['places', '-1'], ['places', '1; DROP'], ['places', '01'], ['open', '1'], ['close', 'x'], ['places', '1', '2'], ['hold'], ['free', 'x'], ['full'], ['full', `${ENTRY}'`], ['end', `${ENTRY}'`], ['end', 'C89980F8-6bf1-4f99-b7ac-3ba7d46b85b0'], ['end', ENTRY, 'x'], ['toString', ENTRY], ['moving'], ['moving', `${ENTRY}'`], ['moving', ENTRY, '2026-01-01T00:00:00Z'], ['moving-end', 'x']]) for (const script of ['dev.mjs', 'database.mjs']) {
     const { status, stderr, calls: asked } = startWith(development.gateway, args, script);
     assert.deepEqual([status === 0, /usage/.test(stderr), asked], [false, true, []], `${script} ${args.join(' ')}`);
   }
@@ -269,9 +279,24 @@ test('the switch of the desk moves for its own side alone, with one question and
       // Only production has a public list.
       assert.equal(/public list .* docs\/hosting\.md#the-public-list/.test(stdout), name === SIDES[1][1] && ['hold', 'end'].includes(task), `${name} ${task}`);
     }
-    for (const task of ['hold', 'free', 'full']) assert.match(quiet(run(script, task, ENTRY).stderr), /^nothing was changed, since .* has ended at /);
+    // The yes for moving, by the same way. The time is the one that the database says.
+    at({ states: { [name]: { [ENTRY]: null } } });
+    const TIME = 'for files from 2026-01-01T00:00:00Z on';
+    for (const [task, said, more] of [['moving', 'has a yes for moving now', TIME], ['moving', 'had a yes for moving already', TIME], ['moving-end', 'has no yes for moving any more', 'from the next file on'], ['moving-end', 'had no yes for moving', '']] as const) {
+      const { status, stdout, calls: asked } = run(script, task, ENTRY);
+      assert.deepEqual([status, asked.length, states()], [0, 1, { [name]: { [ENTRY]: null } }]);
+      assert.ok(stdout.includes(`${ENTRY} ${said} at ${side}${more && `, ${more}`}\n`), stdout);
+    }
+    at({ states: { [name]: { [ENTRY]: 'hold' } } });
+    assert.match(run(script, 'moving', ENTRY).stderr, /is still on hold/);
+    at({ states: { [name]: { [ENTRY]: null } }, answer: 'old' });
+    assert.match(run(script, 'moving', ENTRY).stderr, /Run the same command again, that is safe\. .* the gateway on this side is from before this command\. Then deploy it first$/m);
+    // The others ask for nothing that a database from before does not have.
+    at({ states: { [name]: { [ENTRY]: null } } });
+    for (const task of ['hold', 'free', 'full', 'end']) assert.doesNotMatch(run(script, task, ENTRY).calls.join(), /moves|waits|tried/);
+    for (const task of ['hold', 'free', 'full', 'moving']) assert.match(quiet(run(script, task, ENTRY).stderr), /^nothing was changed, since .* has ended at /);
     // One with no place, as after a wrong digit, gets no line and no word that sounds like done.
-    for (const task of ['hold', 'free', 'end', 'full']) {
+    for (const task of ['hold', 'free', 'end', 'full', 'moving', 'moving-end']) {
       const { status, stdout, stderr } = run(script, task, AWAY);
       assert.deepEqual([status, stdout, states()], [1, '', { [name]: { [ENTRY]: 'ended' } }]);
       assert.ok(quiet(stderr).startsWith(`nothing was changed and no board was stopped. There is no such place on this side. The database of ${side}, does not have ${AWAY}.`), stderr);
@@ -286,6 +311,7 @@ test('the switch of the desk moves for its own side alone, with one question and
       const broken = run(script, 'end', ENTRY);
       assert.deepEqual([broken.status, broken.stdout], [1, '']);
       assert.match(broken.stderr, /not known if the change was made\. Run the same command again, that is safe/, answer);
+      assert.doesNotMatch(broken.stderr, /from before this command/);
       at({ states: states() });
       assert.match(run(script, 'end', ENTRY).stdout, /had ended already/);
     }
@@ -390,7 +416,7 @@ test('a deploy makes its database once, and stops at one of the other side befor
   assert.equal(scripts.deploy, 'node ready.mjs && node database.mjs && wrangler deploy');
   // Production opens only from main as it is on GitHub, since the public forms and the entries are the ones there.
   assert.equal(scripts['desk:open'], 'node ready.mjs && node database.mjs open');
-  for (const task of ['close', 'places', 'hold', 'free', 'end', 'full']) assert.deepEqual([scripts[`desk:${task}`], scripts[`desk:${task}:dev`]], [`node database.mjs ${task}`, `node dev.mjs ${task}`]);
+  for (const task of ['close', 'places', 'hold', 'free', 'end', 'full', 'moving', 'moving-end']) assert.deepEqual([scripts[`desk:${task}`], scripts[`desk:${task}:dev`]], [`node database.mjs ${task}`, `node dev.mjs ${task}`]);
 });
 
 test('each command names the Worker of development, whatever the environment says', () => {
