@@ -150,7 +150,7 @@ each rule id. This table says what a rule does here.
 | --- | --- | --- |
 | `OST-FIL-001` | No thumbnail in the store. The host draws it for a Thing in one place, [docs/store-catalogs.md](docs/store-catalogs.md#the-map-preview), and it is optional | A warning |
 | `OST-LNK-001` | A Catalog links a document that is gone or not written yet, and the stale document is the one of the host. Or `collection.json` was gone when the check read it | A warning |
-| `OST-LNK-002` | A month Catalog does not link a File Item yet. The host writes it | A warning |
+| `OST-LNK-002` | A month Catalog does not link a File Item yet. The host writes it, so in the shared place it is said only when it is still so in the next run | A warning |
 | `OST-LNK-004` | The root Catalog does not link the Thing. The host writes it | A warning |
 | `OST-CRL-001` | A read failed, such as by an HTTP 403, 429 or 500 | `unreachable` for a document of the board when no File Item was read with its Parquet file, otherwise a warning |
 | `OST-CRL-002` | A limit of ours stopped the check. A good store that answers slowly can meet it | A warning |

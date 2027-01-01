@@ -14,7 +14,7 @@ import { carry, lastRead, loadHistory } from '../scripts/lib/history.mjs';
 import { readLanguages } from '../scripts/lib/languages.mjs';
 import { buildCatalog, buildIndex, indexText, renderPages } from '../scripts/lib/network.mjs';
 import { ROOT, loadSpec } from '../scripts/lib/spec.mjs';
-import { NOT_READ, POLICY, STORE_LIMITS, checkStore, notChecked, placeOf, selfTest, summaryOf, verdictOf, writerOf } from '../scripts/lib/store.mjs';
+import { NOT_READ, POLICY, STORE_LIMITS, checkStore, isLateCatalog, notChecked, placeOf, selfTest, summaryOf, verdictOf, writerOf } from '../scripts/lib/store.mjs';
 import { checkOnce, inTurns } from './quick.mjs';
 import { fileOf, monthsBack, writeMonths } from './store-months.mjs';
 import { BASE, webFetcher } from './store-web.mjs';
@@ -165,6 +165,66 @@ for (const [what, change] of Object.entries(HOSTS)) {
     }
   });
 }
+
+test('what the Catalogs of the shared store lack is a warning only when it is still so after the run that writes them', async () => {
+  const pop = (n) => (at) => edit(join(at, MONTH, 'catalog.json'), (d) => { d.links = d.links.filter((l) => l.rel !== 'item' || !l.href.includes(`/${n}.json`)); });
+  const SITE = 'https://net.example.org';
+  const day = (n) => new Date(Date.parse(NOW) + n * 86_400_000).toISOString();
+  const [good, one, two, month, year] = await Promise.all([undefined, pop('data_0315'), (at) => { pop('data_0315')(at); pop('data_0300')(at); }, HOSTS['a month the host has not written'], HOSTS['a year the host has not written']]
+    .map((change) => readsOf({ root: storeWith(change) })));
+  const LAST = `OST-LNK-002 ${ITEM}.json`;
+  const root = storeWith();
+  const world = (isOurs = true, site = SITE) => {
+    let last;
+    return async (n, store) => {
+      const history = await loadHistory(site, { waitMs: 0, fetcher: async () => (last ? new Response(last) : new Response('', { status: 404 })) });
+      const [result] = await checkThings([entry], spec, { waitMs: 0, checkCollection: checkOnce, fetcher: webFetcher({ root }), store: async () => store, ...(store ? {} : { budgetMs: 0 }) });
+      last = indexText(buildIndex([{ ...result, isOurs }], spec, day(n), history));
+      const [thing] = JSON.parse(last).things;
+      return [ids(thing.warnings), thing.catalogs_late];
+    };
+  };
+  const ours = world();
+  // The first run has no last index, so it says all it sees.
+  assert.deepEqual(await ours(0, good), [[], []]);
+  // A day of new files, and the run writes the Catalog after this. So the next day has other ones.
+  assert.deepEqual(await ours(1, one), [[], [LAST]]);
+  assert.deepEqual(await ours(2, good), [[], []]);
+  // The Catalog stays behind, and newer files do not hide that.
+  assert.deepEqual(await ours(3, one), [[], [LAST]]);
+  assert.deepEqual(await ours(4, one), [['OST-LNK-002'], [LAST]]);
+  assert.deepEqual(await ours(5, one), [['OST-LNK-002'], [LAST]]);
+  // A run with no time for the Thing, or with no report on its store, knows nothing new and forgets nothing.
+  assert.deepEqual(await ours(6), [['OST-LNK-002'], [LAST]]);
+  assert.deepEqual((await ours(7, notChecked('x', true)))[1], [LAST]);
+  assert.deepEqual(await ours(8, one), [['OST-LNK-002'], [LAST]]);
+  assert.deepEqual(await ours(9, good), [[], []]);
+  assert.deepEqual((await ours(10, two))[1], [`OST-LNK-002 ${MONTH}/day=23/data_0300.json`]);
+  // A new month and a new year have no Catalog before the run that writes them.
+  for (const store of [month, year]) {
+    const fresh = world();
+    await fresh(0, good);
+    const [said, late] = await fresh(1, store);
+    assert.deepEqual([said, late.length], [[], ids(store.warnings).length]);
+    assert.ok(late.every(isLateCatalog), late.join());
+    assert.deepEqual(await fresh(2, store), [ids(store.warnings), late]);
+  }
+  // The store of another owner, and a run that has no last index.
+  const theirs = world(false);
+  await theirs(0, good);
+  assert.deepEqual(await theirs(1, one), [['OST-LNK-002'], null]);
+  const alone = world(true, undefined);
+  for (const n of [0, 1]) assert.deepEqual(await alone(n, one), [['OST-LNK-002'], [LAST]]);
+});
+
+test('only what a Catalog of a year or month lacks can wait for the next run', async () => {
+  const at = 'year=2026/month=12';
+  for (const text of [`OST-LNK-002 ${at}/day=23/data_0315_02.json`, `OST-LNK-003 ${at}/catalog.json`, 'OST-LNK-001 year=2026/catalog.json']) assert.ok(isLateCatalog(text), text);
+  for (const text of [`OST-LNK-001 ${at}/day=23/data_0315.json`, `OST-LNK-003 ${at}/README.md`, 'OST-FIL-001 thumbnail.png', 'OST-LNK-001 collection.json', `OST-LNK-002 ${at}/day=23/data_0315.json x`, `OST-DOC-001 ${at}/catalog.json`, 5, null]) assert.ok(!isLateCatalog(text), String(text));
+  // An error of the board stands beside it and stays.
+  const both = await readsOf({ root: storeWith((root) => { HOSTS['a month Catalog that lacks an Item'](root); without(`${MONTH}/day=23/data_0300.json`)(root); }) });
+  assert.deepEqual([both.status, ids(both.errors), both.late.length], ['invalid', ['OST-PAR-002'], 1]);
+});
 
 for (const [what, change, status, rule] of [
   ['a data file whose File Item is gone', without(`${ITEM}.json`), 'invalid', 'OST-PAR-002'],

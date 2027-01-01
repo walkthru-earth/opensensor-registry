@@ -247,6 +247,21 @@ describe('the public list', { concurrency: 3 }, () => {
     assert.equal(reads.length, 5);
   });
 
+  test('a Catalog that this run writes after the check is no warning, and it is one when it is still behind in the next run', async () => {
+    const file = (n) => `year=2026/month=12/day=0${n}/data_0315.json`;
+    const behind = (n) => ({ ...good, reported: true, late: [{ what: `OST-LNK-002 ${file(n)}`, line: `OST-LNK-002 A title, 1 found, first ${file(n)}, x` }], warnings: [`OST-LNK-002 A title, 1 found, first ${file(n)}, x`, 'OST-FIL-001 x'] });
+    const other = 'https://store.example/net';
+    const net = network('late', { things: { [MOVING]: `collection: ${urlOf(MOVING, other)}\ncontact: octocat\n` } });
+    const pages = { [urlOf(ID)]: typed(), [urlOf(MOVING, other)]: example(MOVING) };
+    for (const [n, day_, said] of [[0, 1, []], [1, 2, []], [2, 3, []], [3, 3, ['OST-LNK-002']]]) {
+      const { thing, index } = await net.run(n, { pages, store: behind(day_) });
+      // The run with no last index says all that it sees.
+      assert.deepEqual([thing.warnings, thing.catalogs_late], [[...(n === 0 ? ['OST-LNK-002'] : said), 'OST-FIL-001'], [`OST-LNK-002 ${file(day_)}`]], String(n));
+      const theirs = index.things.find((t) => t.id === MOVING);
+      assert.deepEqual([theirs.warnings.length, theirs.catalogs_late], [2, null]);
+    }
+  });
+
   test('one whose data files are gone leaves also when something else is still in its folder', async () => {
     const pages = { [urlOf(ID)]: typed() };
     for (const [what, given] of [

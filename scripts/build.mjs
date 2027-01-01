@@ -52,7 +52,7 @@ export const build = async ({ things, out, admin, brand = BRAND, languages = LAN
   // After the entries and with the time that they left, so many new Things take none from those. Without time each one stays as the last index has it.
   // Those in the last index come before those that are in no list yet, so many that never get good keep no listed one from its turn. Their rows are read
   // too, as in the daily check of the shared store, so none comes in that this one finds at fault.
-  const { entries: own, lists, gone = new Set(), stays = () => false } = await desk(history, entries, now);
+  const { entries: own, lists, gone = new Set(), stays = () => false, isOurs = () => false } = await desk(history, entries, now);
   const store = options?.store ?? checkStore;
   if (own.length > 0) {
     checked.push(...await checkThings(own, spec, {
@@ -67,7 +67,7 @@ export const build = async ({ things, out, admin, brand = BRAND, languages = LAN
     say(`left out ${name ?? `thing=${id}`}, ${why}`);
     if (name !== null && process.env.GITHUB_ACTIONS) console.log(`::error title=Entry left out::${printable(name).replaceAll('%', '%25')} is not in the right place, see the log of the build step`);
   }
-  const index = buildIndex(results.map((result) => ({ ...result, stays: stays(result) })), spec, now, history);
+  const index = buildIndex(results.map((result) => ({ ...result, stays: stays(result), isOurs: isOurs(result) })), spec, now, history);
   const catalog = buildCatalog(index, spec, site);
   const errors = await stacErrors(catalog, spec);
   if (errors.length > 0) throw new Error(`the network Catalog is not valid, ${errors.join(', ')}`);
@@ -134,7 +134,8 @@ const lookAt = async (things, folders, open, { history, now, warn, ms }) => {
 
 // The Things of the desk in the shared store, docs/hosting.md#the-public-list. No fault here stops the build. Without a listing those of the last index are
 // looked at, and when it is not known whom a person took out, none is shown. One of the last index that a listing lacks is looked at too, and it leaves only
-// when its data is surely deleted. gone has those with an entry for which this holds. stays says for which Things the 30 days do not end, docs/output.md#the-30-days.
+// when its data is surely deleted. gone has those with an entry for which this holds. stays says for which Things the 30 days do not end, docs/output.md#the-30-days,
+// and isOurs those whose Catalogs the same run of the workflow writes after this build.
 export const deskThings = async (history, own, now, { place = sharedStore, listing = (store) => foldersOf(store, { development: false }), open = openShared, used = usedThings, unlisted = readUnlisted, lists = listsOf, ms = 60_000 } = {}) => {
   const warn = (text, title = 'Things with no entry') => {
     say(`warning, ${text}`);
@@ -143,7 +144,8 @@ export const deskThings = async (history, own, now, { place = sharedStore, listi
   let store;
   let ending = new Set();
   const addressIn = (id) => `${store}/thing=${id}/collection.json`;
-  const stays = ({ id, url }) => url === addressIn(id) && !ending.has(id);
+  const isOurs = ({ id, url }) => url === addressIn(id);
+  const stays = (result) => isOurs(result) && !ending.has(result.id);
   try {
     store = place();
     const known = { store, used: used(), unlisted: unlisted() };
@@ -172,10 +174,10 @@ export const deskThings = async (history, own, now, { place = sharedStore, listi
       entries = entries.filter(({ id }) => !gone.has(id));
     }
     // The desk gives a place to a Thing that does not move only, so each of these is one with no yes for that.
-    return { entries, gone, stays, lists: { hosted: { ...hosted, ...Object.fromEntries(entries.map(({ id }) => [id, 1])) }, moving } };
+    return { entries, gone, stays, isOurs, lists: { hosted: { ...hosted, ...Object.fromEntries(entries.map(({ id }) => [id, 1])) }, moving } };
   } catch (e) {
     warn(`no Thing without an entry is shown in this run, ${e.message}`);
-    return { entries: [], stays };
+    return { entries: [], stays, isOurs };
   }
 };
 
