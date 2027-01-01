@@ -197,13 +197,14 @@ const onItsWayOf = (levels) => {
   if (broken.length === 1 && only.rule === 'OST-PAR-002' && only.count === 1) return only.path;
   return broken.length === 0 && levels.some(({ rule, path }) => rule === 'OST-CRL-008' && path === 'collection.json') ? 'collection.json' : null;
 };
-// The time in which a board tries again by itself, from the end of the window of a file. The validator gives a Collection the same time.
+// The time in which a board tries again by itself, from the end of the window of a file. The validator gives a Collection the same time. It holds in both
+// directions, since a file whose name lies hours ahead is no new one either.
 const YOUNG_MS = 30 * 60_000;
 const WINDOW_MS = 15 * 60_000;
 const isYoung = (path, now) => {
   const [, ...parts] = /^year=(\d{4})\/month=(\d{2})\/day=(\d{2})\/data_(\d{2})(\d{2})/.exec(path) ?? [];
   const [year, month, day, hour, minute] = parts.map(Number);
-  return parts.length > 0 && Date.UTC(year, month - 1, day, hour, minute) + WINDOW_MS + YOUNG_MS > now;
+  return parts.length > 0 && Math.abs(now - Date.UTC(year, month - 1, day, hour, minute) - WINDOW_MS) < YOUNG_MS;
 };
 // A data file with no File Item marks its Thing only when the look before, in seen, found the same one and the board had its time. A board that
 // catches up sends one pair after the other, so another file in the second look is none that was left alone. Until then it is a warning. It sets no

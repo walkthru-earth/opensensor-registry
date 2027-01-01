@@ -31,8 +31,8 @@ name: Daily
 
 on:
   schedule:
-    # 02:50 UTC, away from the top of the hour when scheduled runs queue. Boards send their files at each quarter of an hour, so the checks start
-    # some minutes after one and mostly end before the next. GitHub can start a run later, and then the second look of checkThings helps.
+    # 02:50 UTC, away from the top of the hour when scheduled runs queue, and some minutes after the boards sent their files. GitHub often starts it
+    # hours later and at any minute, so a run can meet an upload. The second look of checkThings is for that, and not this time.
     - cron: "50 2 * * *"
   # So that a merged Thing shows up within minutes.
   push:
