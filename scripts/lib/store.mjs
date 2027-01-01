@@ -139,7 +139,7 @@ const FOLDER_RESULTS = ['good', 'faults', 'open'];
 export const folderOf = ({ collection, files }) => {
   const isFault = files === 'fault' || (collection === 'fail' && ['good', 'none'].includes(files));
   const isGood = files === 'good' && ['missing', 'pass'].includes(collection);
-  return { isMissing: collection === 'missing', result: isFault ? 'faults' : isGood ? 'good' : 'open' };
+  return { isMissing: collection === 'missing', files: FOLDER_WORDS.files.includes(files) ? files : undefined, result: isFault ? 'faults' : isGood ? 'good' : 'open' };
 };
 
 // A report of the validator in a few entries, one for each rule and writer, with how often and the first place.

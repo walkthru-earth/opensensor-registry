@@ -69,7 +69,7 @@ test('the key comes once, and the board can use it', async () => {
   const [status, { secret, ...more }] = await key();
   const version = Number(new Date(NOW).toISOString().replace(/\D/g, '').slice(0, 14));
   assert.deepEqual([status, secret, more], [200, await secretOf(MASTER, OTHER, version), {}]);
-  assert.deepEqual(line(), { id: OTHER, version, stopped: null, valid: 0, files: 0, bytes: 0, day: 0, day_bytes: 0, yes: MINE, notice: 1, made: Math.floor(NOW / 1000), checked: 0, faults: 0 });
+  assert.deepEqual(line(), { id: OTHER, version, stopped: null, valid: 0, pair: null, files: 0, bytes: 0, day: 0, day_bytes: 0, yes: MINE, notice: 1, made: Math.floor(NOW / 1000), checked: 0, faults: 0 });
   for (const yes of [MINE, MINE, THEIRS]) assert.deepEqual(await key(yes), NOTHING);
   // The key is in no line of the database.
   for (const table of ['things', 'passes', 'gateway']) assert.ok(!JSON.stringify(sqlite.prepare(`SELECT * FROM ${table}`).all()).includes(secret));

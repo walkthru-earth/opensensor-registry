@@ -1,12 +1,13 @@
 // The daily check of the Things that have their place from us, docs/hosting.md#the-daily-report. It has no package, since the job that sends the
 // report installs nothing.
 import { createHash } from 'node:crypto';
+import { LEAST } from '../../gateway/src/list.ts';
 import { MAX_THINGS, REPORT_PATH } from '../../gateway/src/report.ts';
 import { UUID } from './hosting.mjs';
 
 // What one run looks at, and how long. A Thing that was left out waits longest the next time. The time of one Thing keeps a slow or a large folder
 // from using up that of the others.
-export const LIMITS = { things: 150, budgetMs: 10 * 60_000, thingMs: 90_000, graceMs: 10_000 };
+export const LIMITS = { things: 150, budgetMs: 10 * 60_000, thingMs: 90_000, graceMs: 10_000, sizesMs: 60_000 };
 const THING = /^thing=(.{36})$/;
 
 // The Things of this place. The names of the folders are public, and a Thing of the database with no file has no folder and nothing to look at. What
@@ -33,6 +34,35 @@ export const resultOf = ({ status, store }) => {
   if (store?.folder) return store.folder.result === 'open' ? undefined : store.folder.result;
   if (status === 'invalid') return 'faults';
   return status === 'valid' && store?.reported === true && store.read === true && store.complete === true && store.missed !== true ? 'good' : undefined;
+};
+
+// Whether a folder is about as full as the first allowance of a new Thing lets it be, docs/hosting.md#the-four-states. The run does not ask the gateway
+// which Things are new. But a new one never has more files than that, and its last File Item, its Collection and its two guides. sizes has the bytes of
+// each file, and one is counted as the gateway does.
+const NEAR = 0.9;
+const MORE = 4;
+export const isAtFirstLimit = (sizes, { NEW_FILES, NEW_MIB }) => sizes.length <= Number(NEW_FILES) + MORE && (sizes.length >= NEAR * Number(NEW_FILES)
+  || sizes.reduce((sum, size) => sum + Math.max(size, LEAST), 0) >= NEAR * Number(NEW_MIB) * 1024 * 1024);
+// The Things of the database that may wait there for good, since their newest files never change and were not good. Only a person gets such a one out.
+// Each name that this cannot tell in its time is in unknown. It never throws.
+export const waitingOf = async (results, hosted, { sizesOf, settings, ms = LIMITS.sizesMs, parallel = 4 }) => {
+  const asked = results.filter(({ id, result, late }) => result !== 'good' && !late && !Object.hasOwn(hosted, id));
+  const found = new Map();
+  let timer;
+  const end = new Promise((done) => { timer = setTimeout(done, ms, 'end'); });
+  const queue = asked.values();
+  await Promise.all(Array.from({ length: parallel }, async () => {
+    for (const { id } of queue) {
+      const sizes = await Promise.race([end, sizesOf(`thing=${id}`, Number(settings.NEW_FILES) + MORE).catch(() => undefined)]);
+      if (sizes === 'end') return;
+      if (sizes) found.set(id, sizes);
+    }
+  }));
+  clearTimeout(timer);
+  return {
+    waiting: asked.filter(({ id }) => found.has(id) && isAtFirstLimit(found.get(id), settings)).map(({ id, files, status }) => ({ id, count: found.get(id).length, word: files ?? status })),
+    unknown: asked.filter(({ id }) => !found.has(id)).map(({ id }) => id),
+  };
 };
 
 // A file of another job or of an earlier run, so nothing in it is taken as it is. The turns of one that cannot be read are lost, and then each Thing

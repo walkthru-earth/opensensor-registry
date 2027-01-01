@@ -9,9 +9,9 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { checkThing, checkThings } from './lib/collection.mjs';
-import { entriesIn, foldersOf } from './lib/development.mjs';
+import { entriesIn, readStore } from './lib/development.mjs';
 import { entryNames, readEntry } from './lib/entry.mjs';
-import { LIMITS, nextOf, resultOf, thingsOf, turnsOf } from './lib/hosted.mjs';
+import { LIMITS, nextOf, resultOf, thingsOf, turnsOf, waitingOf } from './lib/hosted.mjs';
 import { HOSTED_DEV_FILE, HOSTED_FILE, readDevSettings, readHosted, readSettings } from './lib/hosting.mjs';
 import { ROOT, loadSpec } from './lib/spec.mjs';
 import { checkStore, selfTest } from './lib/store.mjs';
@@ -48,7 +48,7 @@ export const checkHosted = async ({ store, bucket, folders, hosted, entries, tur
       budgetMs: limits.budgetMs, shuffle: String(now), lastRead: turnOf, side, check: checkFolder,
       look: (url, pins, given) => checkStore(url, pins, { ...given, bucket, mode: 'deep', limits: { totalMs: limits.thingMs, graceMs: limits.graceMs } }), ...options,
     });
-    const results = checked.map((one) => ({ id: one.id, status: one.status, errors: one.errors, result: resultOf(one), late: one.status === 'unread' || one.store?.missed === true, isWaiting: one.store?.folder?.isMissing === true }));
+    const results = checked.map((one) => ({ id: one.id, status: one.status, errors: one.errors, result: resultOf(one), late: one.status === 'unread' || one.store?.missed === true, isWaiting: one.store?.folder?.isMissing === true, files: one.store?.folder?.files }));
     // One that had no time keeps its place in the line. Each other one goes to its end, also when the check said nothing, or it would take a place each day.
     const had = Object.fromEntries(results.filter(({ late }) => !late).map(({ id }) => [id, at]));
     const before = Object.fromEntries(things.filter((id) => Object.hasOwn(turns, id)).map((id) => [id, turns[id]]));
@@ -64,12 +64,15 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     complain('usage: node scripts/check-hosted.mjs --out <folder> [--last <file>] [--dev]');
     process.exit(2);
   }
-  const { UPSTREAM, BUCKET, PREFIX } = values.dev ? readDevSettings() : readSettings();
+  const settings = values.dev ? readDevSettings() : readSettings();
+  const { UPSTREAM, BUCKET, PREFIX } = settings;
   const store = `${UPSTREAM}/${BUCKET}/${PREFIX}`;
   const isFile = values.last && existsSync(values.last) && lstatSync(values.last).isFile() && lstatSync(values.last).size <= MAX_LAST;
   const turns = isFile ? turnsOf(readFileSync(values.last, 'utf8')) : {};
+  const shared = await readStore(store, { development: values.dev });
+  const list = readHosted(values.dev ? HOSTED_DEV_FILE : HOSTED_FILE);
   const { report, turns: next, results, empty, left } = await checkHosted({
-    store, bucket: `${UPSTREAM}/${BUCKET}`, folders: await foldersOf(store, { development: values.dev }), hosted: readHosted(values.dev ? HOSTED_DEV_FILE : HOSTED_FILE),
+    store, bucket: `${UPSTREAM}/${BUCKET}`, folders: (await shared.top()).folders, hosted: list,
     entries: values.dev ? [] : entryNames(join(ROOT, 'things')).map((name) => name.slice(0, -5)), turns, side: values.dev ? 'development' : 'production',
   });
   for (const { id, status, errors, result, late, isWaiting } of results) {
@@ -80,7 +83,16 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   for (const id of empty) say(`no files yet thing=${id}`);
   const late = results.filter((one) => one.late).length;
   say(`${results.length - late} Things had their turn, ${left + late} wait for the next run`);
+  // The files of these may never change again, so no later run finds them good.
+  const { waiting, unknown } = await waitingOf(results, list, { sizesOf: shared.sizesOf, settings });
+  for (const { id, count, word } of waiting) {
+    say(`may wait at its first allowance thing=${id}, ${count} files, the check says ${word}. Look at it, and then npm run desk:full${values.dev ? ':dev' : ''} -- ${id}`);
+    if (process.env.GITHUB_ACTIONS) console.log(`::warning title=May wait at its first allowance::thing=${printable(id)}, ${count} files, docs/hosting.md#a-thing-that-waits-at-its-first-allowance`);
+  }
+  if (unknown.length > 0) say(`${unknown.length} Things were not good, and the store did not say in time how many files they have`);
   const out = resolve(values.out);
   mkdirSync(out, { recursive: true });
   writeFileSync(join(out, 'hosted-check.json'), `${JSON.stringify({ ...report, turns: next })}\n`);
+  // A listing that got no answer still runs, and would keep the process alive.
+  process.exit();
 }

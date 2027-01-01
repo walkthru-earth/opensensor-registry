@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { after, test } from 'node:test';
 import YAML from 'yaml';
 import { checkFolder, checkHosted } from '../scripts/check-hosted.mjs';
-import { LIMITS, nextOf, reportOf, resultOf, sendReport, thingsOf, turnsOf } from '../scripts/lib/hosted.mjs';
+import { LIMITS, nextOf, reportOf, resultOf, sendReport, thingsOf, turnsOf, waitingOf } from '../scripts/lib/hosted.mjs';
 import { readSettings } from '../scripts/lib/hosting.mjs';
 import { PLACES } from '../scripts/lib/places.mjs';
 import { ROOT, validatorCheckout } from '../scripts/lib/spec.mjs';
@@ -104,7 +104,7 @@ test('the store is asked about a folder with no Collection only when the pinned 
   const target = `${STORE}/thing=${A}/collection.json`;
   const said = { collection: 'missing', files: 'good', items: {} };
   const ask = async (pins, more) => checkStore(target, pins, { limits: { totalMs: 20_000 }, ...more });
-  assert.deepEqual((await ask(validatorWith(said), { bucket })).folder, { isMissing: true, result: 'good' });
+  assert.deepEqual((await ask(validatorWith(said), { bucket })).folder, { isMissing: true, files: 'good', result: 'good' });
   assert.equal((await ask(validatorWith({}), { bucket })).folder.result, 'open');
   // The daily check asks for both, since the header of a file does not say if its rows are good.
   assert.match(readFileSync(join(ROOT, 'scripts/check-hosted.mjs'), 'utf8'), /checkStore\(url, pins, \{ \.\.\.given, bucket, mode: 'deep', /);
@@ -155,6 +155,29 @@ test('the check reports what it found and who had a turn, and one Thing never st
   // With no time at all nobody loses the place.
   const none = await checkHosted({ ...input, turns: { [A]: 5 }, limits: { ...LIMITS, budgetMs: 0 } });
   assert.deepEqual([none.turns, none.report.things, none.results.every(({ late }) => late)], [{ [A]: 5 }, [], true]);
+});
+
+test('the log names a Thing that stands at its first allowance and is not good', { timeout: 20_000 }, async () => {
+  const settings = readSettings();
+  const [files, mib] = [Number(settings.NEW_FILES), Number(settings.NEW_MIB)];
+  const some = (count, size = 5000) => Array(count).fill(size);
+  const sizes = { 1: some(files - 1), 2: some(files), 3: some(files + 500), 4: some(files), 5: some(100), 6: some(300, (mib * 1024 * 1024) / 300), 7: some(files), 8: some(files + 1), 9: some(files * 0.9 - 1, 1) };
+  const asked = [];
+  const sizesOf = async (folder, most) => {
+    const n = Number(/^thing=0*(\d+)-/.exec(folder)[1]);
+    asked.push([n, most]);
+    if (!sizes[n]) throw new Error('away');
+    return sizes[n];
+  };
+  const one = (n, more) => ({ id: idOf(n), status: 'valid', late: false, ...more });
+  const results = [one(1, { files: 'none' }), one(2, { result: 'good' }), one(3, { files: 'fault', result: 'faults' }), one(4, { files: 'none' }), one(5, { files: 'fault', result: 'faults' }), one(6, { files: 'gap' }), one(7, { late: true }), one(8, { status: 'invalid', result: 'faults' }), one(9, { files: 'none' }), one(10, { files: 'gap' })];
+  const { waiting, unknown } = await waitingOf(results, { [idOf(4)]: 1 }, { sizesOf, settings });
+  assert.deepEqual(waiting, [{ id: idOf(1), count: files - 1, word: 'none' }, { id: idOf(6), count: 300, word: 'gap' }, { id: idOf(8), count: files + 1, word: 'invalid' }]);
+  assert.deepEqual([unknown, asked.map(([n]) => n).sort((a, b) => a - b)], [[idOf(10)], [1, 3, 5, 6, 8, 9, 10]], 'not the good one, the one of hosted.json and the one that had no time');
+  assert.ok(asked.every(([, most]) => most < files + 100));
+  // A store that never answers ends with the time.
+  const never = await waitingOf(results, {}, { sizesOf: () => new Promise(() => {}), settings, ms: 30 });
+  assert.deepEqual([never.waiting, never.unknown.length], [[], 8]);
 });
 
 test('a file of another job or of an earlier run counts as hostile', () => {

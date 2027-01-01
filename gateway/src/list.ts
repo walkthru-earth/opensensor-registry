@@ -22,8 +22,12 @@ export const LEAST = 4096;
 const LOOK_UP = `SELECT gateway.host, things.version, things.stopped, things.valid, things.day, things.day_bytes
   FROM gateway LEFT JOIN things ON things.id = ?1`;
 // The count and the limit are one question, so many files at once cannot pass it together. A Thing that is no longer new has no line here.
-const COUNT_NEW = `UPDATE things SET files = files + ?3, bytes = bytes + ?4
-  WHERE id = ?1 AND version = ?2 AND valid = 0 AND stopped IS NULL AND files + ?3 <= ?5 AND bytes + ?4 <= ?6 RETURNING files`;
+// The limit never ends between a data file and its File Item, or the check would find a fault each day and the Thing would never be full. So the two
+// files of the last name that counted always go in, also again after an answer that was lost. Each is written once, so that is one file more at most.
+// As many bytes again are the end of it, so that nobody can send the same file for ever.
+const COUNT_NEW = `UPDATE things SET files = files + ?3, bytes = bytes + ?4, pair = coalesce(?7, pair)
+  WHERE id = ?1 AND version = ?2 AND valid = 0 AND stopped IS NULL
+  AND ((files + ?3 <= ?5 AND bytes + ?4 <= ?6) OR (pair = ?7 AND bytes + ?4 <= 2 * ?6)) RETURNING files`;
 const COUNT_DAY = 'UPDATE things SET day_bytes = CASE day WHEN ?2 THEN day_bytes ELSE 0 END + ?3, day = ?2 WHERE id = ?1 RETURNING day';
 
 export const ask = async (database: Database, query: string, ...values: unknown[]) => {
@@ -52,10 +56,10 @@ const numberOf = (text: string | undefined) => {
 };
 
 // Whether a file that is good may go in now. It is asked last, so that only such a file counts. It throws as placeOf does.
-export const mayStore = async (database: Database, { version, state, day, dayBytes }: Place, thing: string, { bytes, isNew }: { bytes: number; isNew: boolean }, allowance: Allowance, now: number, random: () => number) => {
+export const mayStore = async (database: Database, { version, state, day, dayBytes }: Place, thing: string, { bytes, isNew, pair }: { bytes: number; isNew: boolean; pair: string | null }, allowance: Allowance, now: number, random: () => number) => {
   const [files, all, most] = [numberOf(allowance.NEW_FILES), numberOf(allowance.NEW_MIB) * MIB, numberOf(allowance.DAY_MIB) * MIB];
   const size = Math.max(bytes, LEAST);
-  if (state === 'new') return await ask(database, COUNT_NEW, thing, version, isNew ? 1 : 0, size, files, all) !== null;
+  if (state === 'new') return await ask(database, COUNT_NEW, thing, version, isNew ? 1 : 0, size, files, all, pair) !== null;
   const today = Math.floor(now / DAY_MS);
   if (day === today && dayBytes >= most) return false;
   // A count that fails is no reason to refuse a file of a Thing that was valid before.
