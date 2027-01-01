@@ -55,7 +55,7 @@ https://place.opensensor.space/#proof=<64 hex digits>&end=<4 characters>&lang=<e
 
 What stands behind `#` goes to no server. The page takes it out of the address before Turnstile starts.
 
-The page uses `GET /v1/state` and `POST /v1/pass`, and the app `POST /v1/key`. Each answer has `cache-control: no-store`. For a yes the desk keeps one value, **the SHA-256 of `proof`, a dot and `end`**. The app sends the UUID and the receipt, and the desk makes the same value from them. So a yes fits only the Thing whose four characters were on the page, and only who has the receipt can use it.
+The page uses `GET /v1/state` and `POST /v1/pass`, and the app `POST /v1/key` and, [when it wants](#what-the-app-does), `GET /v1/state`. Each answer has `cache-control: no-store`. For a yes the desk keeps one value, **the SHA-256 of `proof`, a dot and `end`**. The app sends the UUID and the receipt, and the desk makes the same value from them. So a yes fits only the Thing whose four characters were on the page, and only who has the receipt can use it.
 
 ## What the app does
 
@@ -82,6 +82,8 @@ Not built yet. This is the contract for `opensensor-space-mobile`. Names such as
 `up.create_only` stays `auto`. A test compares this table with the settings of both gateways.
 
 **When the button is there.** Page 1 of the board says `thing.mobility` `fixed` and has a `location.cell`, and page 9 has `public_endpoint`, which an old firmware does not. For a sensor that moves there is no button, since it needs [a yes of another kind](hosting.md#a-sensor-that-moves).
+
+**Is there a place now.** When a person opens the upload card, the app may ask `GET https://place.opensensor.space/v1/state`, with nothing in the request, so no UUID, no receipt and nothing else that tells one phone from another. For `{ "state": "open" }` it shows the button. For `full` it says that all places of today are given and that new ones come after midnight in UTC. For `closed` it says that no new sensors can come in now. With any other answer, or none, it says that it cannot tell now and offers to ask again. It asks once each time the card opens and never by itself, and the limit of 20 requests in 10 seconds from one address counts here too. A person who said yes already goes on with step 3, whatever this answer is.
 
 1. **Make a receipt.** 32 bytes from the secure random source of the phone, as base64url with no `=`, which are 43 characters. **One for each UUID, kept until step 5 and used again for each new try.** With another one the desk gives no key until a day has passed. Keep it with the UUID in the encrypted store of the phone, marked as never in a backup and never on another phone.
 2. **Open the link in the browser of the phone**, and never in a web view, since the app must not see that page. Write the UUID in small letters. Open `/ar-EG/` for Arabic and `/` for English, both with `lang`, so the page does not load twice. Show the same four characters in the app.

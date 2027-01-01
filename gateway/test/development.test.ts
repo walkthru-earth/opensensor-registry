@@ -233,7 +233,8 @@ test('the switch of the desk moves for its own side alone, with one question and
   const forms = join(copy, '.github/ISSUE_TEMPLATE');
   mkdirSync(forms, { recursive: true });
   writeFileSync(join(forms, 'hosting.yml'), 'body:\n  - type: input\n    id: thing\n');
-  for (const field of ['    id: thing', '  - id: thing', '    id: "thing"', "    id: 'thing'  # the sensor", '    id: uuid', '    id: sensor\n    attributes:\n      label: The UUID of your sensor']) {
+  for (const field of ['    id: thing', '  - id: thing', '    id: "thing"', "    id: 'thing'  # the sensor", '    id: uuid', '    id: sensor\n    attributes:\n      label: The UUID of your sensor',
+    '  - {type: input, id: thing}', '  - {type: input, "id": "uuid", attributes: {label: x}}', '  - {attributes: {label: "UUID"}}', '  - id: &a thing', 'not: [a form']) {
     writeFileSync(join(forms, 'hosting.yml'), `body:\n  - type: input\n${field}\n`);
     const asks = startWith(development.gateway, ['open'], 'database.mjs');
     assert.deepEqual([asks.status, /hosting\.yml in .* ask for a UUID/.test(asks.stderr), asks.calls], [1, true, []], field);

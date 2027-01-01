@@ -264,8 +264,8 @@ Then, in this order
 
 1. Open a pull request with `gateway/hosted.json` and merge it.
 2. Deploy the Worker, `git switch main && git pull && npm ci --ignore-scripts`, then `npm ci --ignore-scripts` and `npm run deploy` in `gateway/`. It needs the packages of both folders, and refuses anything that is not main as it is on GitHub.
-   **Always deploy main. Never roll back in the Cloudflare dashboard and never change a setting there.** An older version of the Worker has an older
-   list and older settings.
+   **Always deploy main, and never change a setting in the Cloudflare dashboard.** An older version of the Worker has an older
+   list and older settings, so go back only by [the way back](#go-back-to-the-version-before) right after a deploy.
 3. Hand the key over in private, never in the issue. Delete the file.
 
 **The key.** Its id is the UUID. Its secret comes from the master secret, the UUID and the version in `gateway/hosted.json`, so
@@ -481,6 +481,31 @@ It needs the same sign in as a deploy. With more than one account at Cloudflare,
 
 **Limits.** The free plan has 100,000 rows written a day [15]. A new Thing writes one for each file and a full one for one file in 32. It also has 5 million rows read a day [15]. By the numbers of the local D1 one file reads four at most, which was not measured at Cloudflare. **When one of the two is used up, no question gets an answer until midnight UTC** [15], so each Thing in the database waits with a 503, also a full one. One in `hosted.json` notices nothing. Both limits are for the whole account, so the database of development uses them too. The database can go back to any minute of the last 7 days [16]. That brings
 an older version back too, so follow the steps below.
+
+### Go back to the version before
+
+For a deploy after which the boards get no file in. It needs no build and no change in git, and it puts the code, the lists and the settings of that version back.
+
+1. **Before each deploy** write down the id of the version that runs. `npx wrangler deployments status` in `gateway/` shows it with `(100%)`.
+2. After the deploy look if the next file of a board arrives. A board sends one each 15 minutes.
+3. When none came 10 minutes after the quarter of an hour, go back with that id.
+
+   ```sh
+   npx wrangler rollback <version id> --name opensensor-gateway --message "the board does not upload" --yes
+   ```
+
+   *Check.* `npx wrangler deployments status` shows that id with `(100%)`, and `curl -s -w ' %{http_code}\n' https://<host name>/` with the host name of the gateway gives `MethodNotAllowed` and 405. *Way back.* `npm run deploy` from `main`.
+
+- **Never go back over the end of a key.** A version from before it has the old line in its list, so the ended key works again. Then correct `main` and deploy. To hold the uploads until then, [stop all of them](#end-the-key-of-one-thing).
+- **Never go back to a version without states** once a Thing in the database has one, since it reads none.
+- Do not delete the database and change no secret between the deploy and the way back.
+
+**What the board does after it.**
+
+| It got | What it does | What you do |
+| --- | --- | --- |
+| 503, another 5xx, 429 or no answer | Waits and tries again by itself, at first after 30 seconds and at most after an hour | Nothing. It can be up to an hour late, and no file is lost |
+| 401 or 403 | Stops until a person acts, and going back does not wake it | Look at `err` and `http` of page 11 in the app first, since they say why. Then send `up.retry=1`, near the board. A saved change of the upload settings does the same |
 
 ### When the database goes back in time
 

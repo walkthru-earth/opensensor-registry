@@ -7,23 +7,24 @@
 //   node database.mjs hold <uuid> npm run desk:hold -- <uuid>, and free and end the same way, docs/hosting.md#hold-free-and-end-a-thing
 // dev.mjs does the same for development, with the settings of that side.
 import { spawnSync } from 'node:child_process';
-import { existsSync, readFileSync, readdirSync, realpathSync } from 'node:fs';
+import { realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { HOSTED_DEV_FILE, HOSTED_FILE, UUID, isOnMain, readDatabase, readHosted, readSettings } from '../scripts/lib/hosting.mjs';
-import { ROOT } from '../scripts/lib/spec.mjs';
 import { complain, say } from '../scripts/lib/text.mjs';
 
 const here = fileURLToPath(new URL('.', import.meta.url));
-// What docs/hosting.md#what-stays-ended needs of this repository. It reads the entries as the check of a pull request does, so it needs the same packages.
-export const readUsed = async (side) => {
+// It reads the entries as the check of a pull request does, and the public forms, so it needs the same packages.
+const loadUsed = async () => {
   try {
-    return (await import('../scripts/lib/used.mjs')).usedThings(side);
+    return await import('../scripts/lib/used.mjs');
   } catch (e) {
     if (e.code !== 'ERR_MODULE_NOT_FOUND') throw e;
     throw new Error('the packages that read the entries are missing. Run npm ci --ignore-scripts in the top folder of this repository, and then this again');
   }
 };
+// What docs/hosting.md#what-stays-ended needs of this repository.
+export const readUsed = async (side) => (await loadUsed()).usedThings(side);
 
 // where is --remote, or --local with its folder for the tests. wrangler asks no question when it has no keyboard, and its answer as JSON has nothing around it.
 const startWrangler = ({ name, host, config, env = process.env }) => {
@@ -135,12 +136,6 @@ export const setDesk = ({ field, value, ...one }, { used, hosted, others, ...giv
   say(`The desk of ${host} is ${line.is_open ? 'open' : 'closed'}, for ${line.places} Things a day`);
 };
 
-// The public forms that ask for a UUID, by the id of a field or by its label. A point to agree to may name the UUID. The desk of production opens only
-// when there is none, docs/desk.md#owner-setup.
-const ASKS_UUID = /^\s*(?:(?:-\s+)?id:\s*(["']?)(?:thing|uuid)\1\s*(?:#.*)?|label:.*\buuid\b.*)$/im;
-export const formsWithUuid = (folder = join(ROOT, '.github/ISSUE_TEMPLATE')) => (existsSync(folder) ? readdirSync(folder) : [])
-  .filter((name) => name.startsWith('hosting') && ASKS_UUID.test(readFileSync(join(folder, name), 'utf8'))).sort();
-
 // The lines of the Things that had a key or an entry, as questions to the database. One that had a key ends, and one that had none gets an ended line
 // only when it has no line. Each text in them is a UUID or a number. They change only what is not right yet.
 const partsOf = ({ ended, taken }) => {
@@ -177,7 +172,7 @@ if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.me
     const [name, value, ...more] = process.argv.slice(2);
     const task = taskOf(name, value);
     if (more.length > 0 || (name !== undefined && !task)) throw new Error(`usage: node database.mjs, or with ${USAGE}`);
-    const forms = name === 'open' ? formsWithUuid() : [];
+    const forms = name === 'open' ? (await loadUsed()).formsWithUuid() : [];
     if (forms.length > 0) throw new Error(`the desk stays as it is, since ${forms.join(' and ')} in .github/ISSUE_TEMPLATE still ask for a UUID in public, see docs/desk.md#owner-setup`);
     // npm run desk:open looks at it too. This is for a start without npm.
     if (name === 'open' && isOnMain() !== true) throw new Error('the desk stays as it is, since this checkout is not main as it is on GitHub, or GitHub did not say so. Run git switch main and git pull');

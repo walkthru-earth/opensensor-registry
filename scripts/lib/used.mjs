@@ -1,6 +1,9 @@
 // The Things that had a place or an entry, for the database of one side, docs/hosting.md#what-stays-ended. It reads an entry with the packages of the
 // top folder, so only gateway/database.mjs loads it, and no job that signs in.
 import { execFileSync } from 'node:child_process';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { join } from 'node:path';
+import YAML from 'yaml';
 import { parseEntry } from './entry.mjs';
 import { UUID, pastOf } from './hosting.mjs';
 import { isPlaceOf } from './places.mjs';
@@ -37,3 +40,13 @@ export const usedThings = (side = 'production', root = ROOT) => {
   }
   return { ended: [...highest].sort(), taken: [...new Set([...now, ...gone])].sort(), doubts };
 };
+
+// The public forms that ask for a UUID, by the id of a field or by its label. A point to agree to may name the UUID, since its text is no label of a
+// field. The desk of production opens only when there is none, docs/desk.md#owner-setup. A form that cannot be read counts as one that asks.
+const asksUuid = (text) => {
+  try {
+    return YAML.parse(text).body.some(({ id, attributes }) => /^(thing|uuid)$/i.test(id) || /\buuid\b/i.test(attributes?.label));
+  } catch { return true; }
+};
+export const formsWithUuid = (folder = join(ROOT, '.github/ISSUE_TEMPLATE')) => (existsSync(folder) ? readdirSync(folder) : [])
+  .filter((name) => name.startsWith('hosting') && asksUuid(readFileSync(join(folder, name), 'utf8'))).sort();

@@ -1,6 +1,6 @@
 // The Worker where a Thing without a store gets its place, docs/desk.md. The files of the page are served first, and only a path that is not
 // one of them comes here.
-//   GET  /v1/state                           is the desk open, for the page
+//   GET  /v1/state                           is the desk open, for the page and the app
 //   POST /v1/pass  { proof, end, notice, token }  from the page, a person said yes. proof is the SHA-256 of the UUID and the receipt
 //   POST /v1/key   { thing, receipt }        from the app, with both themselves. The key comes once
 // It has no key, no master secret and no database. It asks the gateway for each, by a binding that has no public address. It keeps nothing and logs
