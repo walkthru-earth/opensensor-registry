@@ -11,7 +11,7 @@ import { parseArgs } from 'node:util';
 import { checkThing, checkThings } from './lib/collection.mjs';
 import { entriesIn, readStore } from './lib/development.mjs';
 import { entryNames, readEntry } from './lib/entry.mjs';
-import { LIMITS, nextOf, resultOf, thingsOf, turnsAfter, turnsOf, waitingOf } from './lib/hosted.mjs';
+import { LIMITS, linesOf, nextOf, resultOf, thingsOf, turnsAfter, turnsOf, waitingOf } from './lib/hosted.mjs';
 import { HOSTED_DEV_FILE, HOSTED_FILE, readDevSettings, readHosted, readSettings } from './lib/hosting.mjs';
 import { ROOT, loadSpec } from './lib/spec.mjs';
 import { checkStore, selfTest, unlessOnItsWay } from './lib/store.mjs';
@@ -30,7 +30,7 @@ export const checkFolder = async (entry, spec, { look, ...options }) => {
   const checked = await checkThing(entry, spec, { ...options, store: once });
   if (how !== undefined || checked.status !== 'unreachable') return checked;
   await once(entry.entry.collection, spec, { deadline: options.deadline });
-  return how.folder?.isMissing ? { ...checked, status: how.status, errors: how.errors, store: how } : checked;
+  return how.folder?.isMissing ? { ...checked, status: how.status, errors: how.errors, warnings: how.warnings, store: how } : checked;
 };
 
 export const checkHosted = async ({ store, bucket, folders, hosted, entries, turns = {}, now = Date.now(), side = 'production', limits = LIMITS, options = {} }) => {
@@ -47,7 +47,7 @@ export const checkHosted = async ({ store, bucket, folders, hosted, entries, tur
       budgetMs: limits.budgetMs, lastRead: ({ id }) => place.get(id), side, check: checkFolder,
       look: (url, pins, given) => checkStore(url, pins, { ...given, bucket, mode: 'deep', limits: { totalMs: limits.thingMs, graceMs: limits.graceMs } }), ...options,
     });
-    const results = checked.map((one) => ({ id: one.id, status: one.status, errors: one.errors, result: resultOf(one), late: one.status === 'unread' || one.store?.missed === true, isWaiting: one.store?.folder?.isMissing === true, files: one.store?.folder?.files }));
+    const results = checked.map((one) => ({ id: one.id, status: one.status, errors: one.errors, warnings: one.warnings ?? [], result: resultOf(one), late: one.status === 'unread' || one.store?.missed === true, isWaiting: one.store?.folder?.isMissing === true, files: one.store?.folder?.files }));
     const had = results.filter(({ late }) => !late).map(({ id }) => id);
     return { report: { at, things: results.filter(({ result }) => result).map(({ id, result }) => [id, result]) }, turns: turnsAfter(things, turns, had, at), results, empty, left: things.length - chosen.length };
   } finally {
@@ -72,9 +72,9 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     store, bucket: `${UPSTREAM}/${BUCKET}`, folders: (await shared.top()).folders, hosted: list,
     entries: values.dev ? [] : entryNames(join(ROOT, 'things')).map((name) => name.slice(0, -5)), turns, side: values.dev ? 'development' : 'production',
   });
-  for (const { id, status, errors, result, late, isWaiting } of results) {
-    say(`${result ?? (late ? 'no time' : 'not checked yet')} thing=${id}${isWaiting ? ', with no Collection yet' : ''}`);
-    if (result !== 'good') for (const error of errors) say(`  ${status}, ${error}`);
+  for (const one of results) {
+    const { id, result } = one;
+    for (const line of linesOf(one)) say(line);
     if (result === 'faults' && process.env.GITHUB_ACTIONS) console.log(`::warning title=Files with a fault::thing=${printable(id)}, see the log of this step. Nothing was stopped, docs/hosting.md`);
   }
   for (const id of empty) say(`no files yet thing=${id}`);

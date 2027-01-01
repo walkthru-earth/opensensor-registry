@@ -8,10 +8,10 @@ import { after, test } from 'node:test';
 import { checkHosted } from '../scripts/check-hosted.mjs';
 import { AGAIN_MS, BUDGET_MS, checkThings } from '../scripts/lib/collection.mjs';
 import { loadHistory } from '../scripts/lib/history.mjs';
-import { LIMITS, resultOf } from '../scripts/lib/hosted.mjs';
+import { LIMITS, linesOf, resultOf } from '../scripts/lib/hosted.mjs';
 import { buildIndex, indexText } from '../scripts/lib/network.mjs';
 import { loadSpec } from '../scripts/lib/spec.mjs';
-import { STORE_LIMITS, summaryOf, unlessOnItsWay, verdictOf } from '../scripts/lib/store.mjs';
+import { STORE_LIMITS, notChecked, summaryOf, unlessOnItsWay, verdictOf } from '../scripts/lib/store.mjs';
 import { checkOnce } from './quick.mjs';
 import { BASE, webFetcher } from './store-web.mjs';
 
@@ -95,6 +95,8 @@ test('a young file has the time in which a board tries again', () => {
   // The window of data_0315 ends at 03:30, and the board has until 04:00.
   const said = (now) => unlessOnItsWay(ALONE, { seen: ALONE.onItsWay, now: at(now) }).status;
   assert.deepEqual(['23T03:30:20', '23T03:59:59', '23T04:00:00', '24T02:50:00'].map(said), ['valid', 'valid', 'invalid', 'invalid']);
+  // A name that lies ahead is young only when it is as near.
+  assert.deepEqual(['22T07:30:00', '23T03:00:00', '23T03:00:01'].map(said), ['invalid', 'invalid', 'valid']);
   // A name with no time is never young.
   assert.equal(unlessOnItsWay({ ...ALONE, onItsWay: 'x.parquet' }, { seen: 'x.parquet', now: 0 }).status, 'invalid');
   assert.equal(unlessOnItsWay(TWO, { now: at('23T03:30:20') }).status, 'invalid');
@@ -108,6 +110,15 @@ test('with no time for a second look nothing is decided', async () => {
   // A second look that did not come to an end does not count either.
   const missed = await runOf([ALONE, { ...WHOLE, missed: true, warnings: ['late'] }]);
   assert.deepEqual([missed.asked, missed.store.missed], [2, false]);
+  // The store is away in the second look, or the check of it ended by a fault of ours. The first answer stays.
+  for (const second of [{ ...WHOLE, status: 'unreachable', errors: ['OST-CRL-001 no answer'] }, notChecked('the validator stopped with SIGKILL')]) {
+    const first = await runOf([ALONE, second]);
+    assert.deepEqual([first.asked, first.status, first.errors], [2, 'valid', []]);
+    assert.match(first.warnings.join(), /the board was sending its newest file/);
+  }
+  let reads = 0;
+  const away = await runOf([ALONE], { tries: 1, fetcher: (...args) => { reads += 1; return reads === 1 ? web(...args) : new Response('busy', { status: 503 }); } });
+  assert.deepEqual([away.status, away.asked, reads], ['valid', 1, 2]);
   assert.ok(AGAIN_MS * 4 < Math.min(BUDGET_MS, LIMITS.budgetMs));
 });
 
@@ -147,7 +158,8 @@ test('many Things that were sending wait together and only they are read again',
 const hostedRun = async (answers, { folder = THING, fetcher = web, ...options } = {}) => {
   let asked = 0;
   const look = async () => { asked += 1; return structuredClone(answers[Math.min(asked, answers.length) - 1]); };
-  const { report } = await checkHosted({ store: BASE.slice(0, -1), folders: [folder], hosted: {}, entries: [], now: LATER, options: { waitMs: 0, againMs: 1, checkCollection: checkOnce, fetcher, look, ...options } });
+  const { report, results } = await checkHosted({ store: BASE.slice(0, -1), folders: [folder], hosted: {}, entries: [], now: LATER, options: { waitMs: 0, againMs: 1, checkCollection: checkOnce, fetcher, look, ...options } });
+  if (report.things.length === 0) assert.match(linesOf(results[0]).join('\n'), /^not checked yet thing=\S+(, with no Collection yet)?\n {2}\S/);
   return { things: report.things, asked };
 };
 
@@ -165,6 +177,14 @@ test('the report has the second answer too, also for a Collection that is behind
   const open = { ...behind, folder: { ...whole.folder, result: 'open' } };
   assert.deepEqual(await hostedRun([open, whole]), { things: [[ID, 'good']], asked: 2 });
   assert.deepEqual(await hostedRun([open, open]), { things: [], asked: 2 }, 'one that stays behind is no fault');
+});
+
+test('the log says why a Thing is not decided, and nothing about a good one', () => {
+  const one = { id: ID, status: 'valid', errors: [], warnings: ['the board was sending its newest file'], late: false, isWaiting: false };
+  assert.deepEqual(linesOf(one), [`not checked yet ${THING}`, '  the board was sending its newest file']);
+  assert.deepEqual(linesOf({ ...one, result: 'good', isWaiting: true }), [`good ${THING}, with no Collection yet`]);
+  assert.deepEqual(linesOf({ ...one, result: 'faults', status: 'invalid', errors: ['x'] }), [`faults ${THING}`, '  invalid, x']);
+  assert.deepEqual(linesOf({ ...one, late: true, warnings: [] }), [`no time ${THING}`]);
 });
 
 test('a folder with no Collection yet gets the second look too', async () => {

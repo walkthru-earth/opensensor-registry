@@ -173,8 +173,8 @@ const PARALLEL = 8;
 // in time is a warning.
 // lastRead gives for an entry when it last had its turn, in ms, and the one that waits longest comes first. shuffle is a text
 // that is another one in each run. It sets the order of those that were last read at the same time.
-// A Thing that was just sending, see onItsWay in store.mjs, gets a second look after all had their first, and that one counts. When there is no time
-// for it the first one stays, which sets no mark.
+// A Thing that was just sending, see onItsWay in store.mjs, gets a second look after all had their first, and that one counts. The first one stays
+// when there is no time for another or when that one got no answer. It sets no mark.
 // check is checkThing, or one that looks at a Thing in another way and never throws either.
 export const checkThings = async (entries, spec, { budgetMs = BUDGET_MS, shuffle, lastRead = () => 0, check = checkThing, againMs = AGAIN_MS, ...options } = {}) => {
   const deadline = Date.now() + budgetMs;
@@ -195,7 +195,8 @@ export const checkThings = async (entries, spec, { budgetMs = BUDGET_MS, shuffle
     await new Promise((done) => { setTimeout(done, againMs); });
     await round(sending, async ({ at, entry }) => {
       const second = await look(entry, results[at].store.onItsWay);
-      if (second.status !== 'unread' && second.store?.missed !== true) results[at] = second;
+      const isAnswer = !['unread', 'unreachable'].includes(second.status) && second.store?.missed !== true && second.store?.reported !== false;
+      if (isAnswer) results[at] = second;
     });
   }
   return results;
