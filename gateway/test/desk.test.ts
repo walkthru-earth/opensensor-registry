@@ -139,6 +139,13 @@ test('a Thing of the desk that gets an entry goes on, and ends when that one is 
   assert.deepEqual([line(), (await put(OVERWRITE, secret)).status], [before, 200]);
   deploy({ ended: [[OTHER, 1]], taken: [] });
   assert.equal((await put(OVERWRITE, secret)).status, 403);
+  // One on hold ends the same way.
+  const hold = await start();
+  await hold.pass();
+  await hold.key();
+  hold.sqlite.exec("UPDATE things SET stopped = 'hold'");
+  for (const command of linesOf({ ended: [[OTHER, 1]], taken: [] })) hold.sqlite.exec(command);
+  assert.equal(hold.line()?.stopped, 'ended');
   // Many Things go in some commands, and a second deploy changes nothing.
   const many = Array.from({ length: 1001 }, (_, n): [string, number] => [`00000000-0000-4000-8000-${String(n).padStart(12, '0')}`, n + 1]);
   assert.equal(linesOf({ ended: many, taken: [] }).length, 3);

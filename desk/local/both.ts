@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { prepareDatabase, setDesk, taskOf } from '../../gateway/database.mjs';
+import { needsOf, prepareDatabase, setDesk, taskOf } from '../../gateway/database.mjs';
 import { checkOf } from '../../gateway/src/keys.ts';
 import { deskConfig } from '../../scripts/lib/desk.mjs';
 import { devConfig, readDatabase, readSettings, usedThings } from '../../scripts/lib/hosting.mjs';
@@ -70,7 +70,7 @@ export const check = async (side: 'production' | 'development') => {
   const yes = () => send('/v1/pass', { proof, end: THING.slice(-4), notice: 1, token: 'x' });
   assert.deepEqual([await send('/v1/state'), await yes()], [[200, { state: 'closed' }, 'no-store'], [503, { error: 'closed' }, 'no-store']]);
   assert.throws(() => setDesk(taskOf('open')!, { ...data, host: 'upload.example.org' }), /belongs to .* Nothing was changed/);
-  setDesk(taskOf('open')!, data);
+  setDesk(taskOf('open')!, { ...data, ...needsOf(taskOf('open')!, side) });
   assert.deepEqual([await send('/v1/state'), await yes()], [[200, { state: 'open' }, 'no-store'], [200, {}, 'no-store']]);
   const answers = await Promise.all(Array.from({ length: 6 }, () => send('/v1/key', { thing: THING, receipt: RECEIPT })));
   const good = answers.filter(([status]) => status === 200);

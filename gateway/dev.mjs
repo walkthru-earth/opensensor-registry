@@ -4,6 +4,7 @@
 //   node dev.mjs open                  npm run desk:open:dev, the switch of the desk of development, docs/desk.md
 //   node dev.mjs close                 npm run desk:close:dev
 //   node dev.mjs places <n>            npm run desk:places:dev -- <n>
+//   node dev.mjs hold <uuid>           npm run desk:hold:dev -- <uuid>, and free and end the same way
 //   node dev.mjs delete                npm run delete:dev, which asks first
 //   node dev.mjs secret <NAME> < file  npm run secret:dev -- <NAME> < file
 // Its settings come from places.json each time, and each command names their file, so none of them can reach the Worker of production.
@@ -13,7 +14,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { devConfig, usedThings } from '../scripts/lib/hosting.mjs';
-import { prepareDatabase, setDesk, taskOf } from './database.mjs';
+import { USAGE, needsOf, prepareDatabase, setDesk, taskOf } from './database.mjs';
 import { complain } from '../scripts/lib/text.mjs';
 
 const here = fileURLToPath(new URL('.', import.meta.url));
@@ -24,13 +25,16 @@ const tasks = {
   open: [],
   close: [],
   places: [],
+  hold: [],
+  free: [],
+  end: [],
   delete: name === undefined && ['delete'],
   secret: ['MASTER_SECRET', 'SOURCE_KEY'].includes(name) && ['secret', 'put', name],
 };
 const args = Object.hasOwn(tasks, task ?? '') && tasks[task];
 const change = taskOf(task, name);
 if (!args || rest.length > 0 || (args.length === 0 && !change)) {
-  complain('usage: node dev.mjs check, node dev.mjs deploy, node dev.mjs open, node dev.mjs close, node dev.mjs places <0 to 1000>, node dev.mjs delete, or node dev.mjs secret <MASTER_SECRET or SOURCE_KEY> < file');
+  complain(`usage: node dev.mjs with check, deploy, delete, secret <MASTER_SECRET or SOURCE_KEY> < file, ${USAGE}`);
   process.exit(2);
 }
 const config = join(here, '.dev/wrangler.json');
@@ -49,7 +53,7 @@ const env = { ...process.env, CLOUDFLARE_ENV: '', WRANGLER_CI_OVERRIDE_NAME: set
 if (task === 'deploy' || change) {
   const side = { name: settings.d1_databases[0].database_name, host: settings.vars.HOSTNAME, config, env };
   try {
-    if (change) setDesk(change, side);
+    if (change) setDesk(change, { ...side, ...needsOf(change, 'development') });
     else prepareDatabase({ ...side, used: usedThings('development') });
   } catch (e) {
     complain(e.message);

@@ -49,8 +49,8 @@ Both gateways have a master secret of their own, and each desk is bound to the g
 https://place.opensensor.space/#proof=<64 hex digits>&end=<4 characters>&lang=<en or ar-EG>
 ```
 
-- `proof` is the SHA-256 of the UUID, a dot and [the receipt](#what-the-app-does), as text. **The link has no UUID**, so what a browser keeps of it names no Thing.
-- `end` has the last four characters of the UUID. The page shows them, so a person can compare them with the app.
+- `proof` is the SHA-256 of the UUID, a dot and [the receipt](#what-the-app-does), as text. **The link has no UUID**, so a browser keeps none.
+- `end` has the last four characters of the UUID. The page shows them, so a person can compare them with the app. A UUID is public after the first upload, and then four characters can be enough to find it in the public list. So the history of that browser can tell which sensor was set up there.
 - `lang` opens the page in that language. Without it the languages of the browser count, and the whole tag counts before the language alone.
 
 What stands behind `#` goes to no server. The page takes it out of the address before Turnstile starts.
@@ -59,9 +59,31 @@ The page uses `GET /v1/state` and `POST /v1/pass`, and the app `POST /v1/key`. E
 
 ## What the app does
 
-Not built yet. This is the contract for `opensensor-space-mobile`.
+Not built yet. This is the contract for `opensensor-space-mobile`. Names such as `up.on` and the pages are those of the [protocol of the board](https://github.com/walkthru-earth/opensensor-space-firmware/blob/main/docs/shared/ble-sync-protocol.md#upload-target).
 
-1. **Make a receipt.** 32 bytes from the secure random source of the phone, as base64url with no `=`, which are 43 characters. Make a new one for each new try. Keep it with the UUID in the encrypted store of the phone, marked as never in a backup and never on another phone.
+**The places.** A release knows production only, and a build for tests development only. All of it is in the code and comes from no server.
+
+| | Production | Development |
+| --- | --- | --- |
+| The desk | `https://place.opensensor.space` | `https://place-dev.opensensor.space` |
+| `up.kind` | `s3` | `s3` |
+| `up.s3.flavor` | `generic` | `generic` |
+| `up.endpoint` | `https://upload.opensensor.space` | `https://upload-dev.opensensor.space` |
+| `up.s3.style` | `path` | `path` |
+| `up.s3.region` | `us-west-2` | `us-west-2` |
+| `up.s3.bucket` | `walkthru-earth` | `walkthru-earth` |
+| `up.prefix` | `opensensor-space/dev` | `opensensor-space-dev/dev` |
+| `up.public_endpoint` | `https://data.source.coop` | `https://data.source.coop` |
+| `up.s3.key_id` | The UUID | The UUID |
+| `up.host_name` | `Source Cooperative` | `Source Cooperative` |
+| `up.host_url` | `https://source.coop/walkthru-earth/opensensor-space` | `https://source.coop/walkthru-earth/opensensor-space-dev` |
+| `up.source_url` | `https://registry.opensensor.space/#<uuid>` | `https://github.com/walkthru-earth/opensensor-registry/blob/main/docs/environments.md` |
+
+`up.create_only` stays `auto`. A test compares this table with the settings of both gateways.
+
+**When the button is there.** Page 1 of the board says `thing.mobility` `fixed` and has a `location.cell`, and page 9 has `public_endpoint`, which an old firmware does not. For a sensor that moves there is no button, since it needs [a yes of another kind](hosting.md#a-sensor-that-moves).
+
+1. **Make a receipt.** 32 bytes from the secure random source of the phone, as base64url with no `=`, which are 43 characters. **One for each UUID, kept until step 5 and used again for each new try.** With another one the desk gives no key until a day has passed. Keep it with the UUID in the encrypted store of the phone, marked as never in a backup and never on another phone.
 2. **Open the link in the browser of the phone**, and never in a web view, since the app must not see that page. Write the UUID in small letters. Open `/ar-EG/` for Arabic and `/` for English, both with `lang`, so the page does not load twice. Show the same four characters in the app.
 
    | | For a test |
@@ -79,18 +101,27 @@ Not built yet. This is the contract for `opensensor-space-mobile`.
    { "thing": "<uuid>", "receipt": "<the receipt>" }
    ```
 
+   An error is an object with one word, such as `{ "error": "refused" }`. An answer that is not in this table, or that is no JSON, is the same as a 503.
+
    | Answer | What it means | What the app does |
    | --- | --- | --- |
    | 200 `{ "secret": "..." }` | The key, this once | Go on with step 4 |
    | 403 `refused` | There is no key for this request. It never says why. The person may not have said yes yet | Offer to open the page again with the same receipt. That is safe |
    | 400 `input` | The request is not right | A fault of the app |
    | 429 `slow` | More than 20 requests in 10 seconds from one address | Wait a minute |
-   | 503 `again`, or no answer | The gateway, the database or a public list did not answer in time | Try again within the hour, with longer and longer waits. **When that ends with 403, the key was made and its answer got lost.** Open the page again with the same receipt |
+   | 503 `again`, or no answer | The gateway, the database or a public list did not answer in time | Try again within the hour, with longer and longer waits. **When that ends with 403, the key was made and its answer got lost.** Open the page again with the same receipt. When the page says that the day is full, the same receipt works tomorrow |
 
-4. **Give the key to the board.** Turn its upload off, write [the settings of the place](hosting.md#for-an-owner) with the UUID as `up.s3.key_id` and the key as `up.s3.secret`, and turn the upload on. Hold the key in memory until the board has it, and then forget it. When the board did not take it, open the page again with the same receipt.
-5. **Keep the receipt until the board has sent its first file.** Until then the same receipt gets a new key, and the old key ends. Later it gets none, so delete it.
+4. **Give the key to the board.** Read `last_ok` on page 11 and keep it for step 5. Send `up.on=0`, then the settings of the table with the key as `up.s3.secret` and `up.commit=1`, and then `up.on=1`. The key and its id go over authenticated BLE only. The board has the key when page 8 says `complete` 1 and `secret_set` 1 and its `gen` went up. Hold the key in memory until then, and forget it. When the board did not take it, open the page again with the same receipt.
+5. **Keep the receipt until the board has sent its first file, and then delete it.** That is when `last_ok` on page 11 is later than the one of step 4, or is there when that one was null. A test with `up.test` counts as a file too, so `test.result` `ok` after step 4 says the same. Before that the same receipt gets a new key, and the old key ends. After it no receipt gets one. Then a [new key](hosting.md#a-new-key) comes from a maintainer.
 
-**One address for each build.** A release knows production only and a build for tests development only. The address is in the code and comes from no server.
+| Page 11 after that | What it means here |
+| --- | --- |
+| `throttled` with `SlowDown` | The board sends faster than the place takes, or [the allowance](hosting.md#the-four-states) is used up. It goes on by itself |
+| `server` | The place is not ready, or the Thing is on hold. It goes on by itself |
+| `auth` with `InvalidAccessKeyId` | The key has ended. Say that the place has ended, and that the address on the page of step 2 answers questions |
+| `collection` is `no_provider` | `owner.provider` is empty. Files go up, but the sensor comes into no list until it has one |
+
+**What may be kept.**
 
 | | Where it may be | Never |
 | --- | --- | --- |
@@ -110,7 +141,7 @@ Not built yet. This is the contract for `opensensor-space-mobile`.
 - **The page does not know for which Thing it is**, and the app hears one refusal for all reasons. The gateway also says the same about a Thing of the database as about one it does not know, until the signature is right. Only a person who said yes on the page, and then asks with the receipt, hears whether there is a key.
 - **The key is in no log, no address, no error text and no count.** Both Workers log fixed words only, the request log of Cloudflare is off, and the page never sees the key.
 - **25 places a day**, in UTC, and 500 people who said yes and did not get their key yet. [The first number](#when-the-day-is-full) is in the database, and the second one in `gateway/src/desk.ts`.
-- **What is public already is asked outside**, and only after a yes. These are `index.json` of the registry, `gateway/hosted.json` and `things/<uuid>.yaml` on `main` at GitHub, and the public list of the shared store. When one of them gives no answer, nobody gets a key. GitHub keeps an answer for up to 5 minutes, so a merge counts after that. The gateway still never reads the store.
+- **What is public already is asked outside**, and only after a yes. These are `index.json` of the registry, `gateway/hosted.json` and `things/<uuid>.yaml` on `main` at GitHub, and the public list of the shared store. When one of them gives no answer, nobody gets a key. An open pull request is not looked at, only `main`. GitHub keeps an answer for up to 5 minutes, so a merge counts after that. The gateway still never reads the store.
 - **Development refuses a Thing of production**, since its desk looks at the lists and stores of both sides. Production does not look at tests.
 
 **What is kept.** One line for each Thing with the UUID, the version of its key, the SHA-256 of its yes, the time and the number of the notice that was on the page. No name, no address of a person or a network, and no key. A yes that was not used has its SHA-256, the number and the time, and no UUID. It goes with the next yes after its hour. So the record says what was agreed
@@ -118,7 +149,9 @@ to and when, and it cannot say by whom. The app shows the page in the browser of
 
 **A new text of the notice** needs a new number in `desk/src/notice.ts`. A test holds the two together.
 
-**To end a place**, a Thing of the database gets [the state](hosting.md#the-four-states) `ended`. A Thing in `hosted.json` is never looked up there, so a state does nothing for it. That one ends only as in [End the key of one Thing](hosting.md#end-the-key-of-one-thing).
+**To hold, free or end a place** there is [one command each](hosting.md#hold-free-and-end-a-thing).
+
+**An entry with a store of its own ends the place here**, with the next deploy of the gateway. So deploy after such an entry was merged, or end the place at once with the command.
 
 ## When it says 503 or is full
 
@@ -178,6 +211,8 @@ Do development first, all four steps, and production later. **Nothing opens by a
 4. **Open or close**, in `gateway/`. It counts from the next request on, with no deploy.
 
    **Before production opens the first time**, take the field for the UUID out of the two forms `hosting.yml` and `hosting-moving.yml` in `.github/ISSUE_TEMPLATE/`, or take the forms away, in a pull request. An issue is public, and with the desk nobody needs to write a UUID there. Whoever still asks by a form gives the UUID to the maintainer in private. The command looks at both forms and does not open while one asks for it.
+
+   The command also wants the checkout to be `main` as it is on GitHub, and [what stays ended](hosting.md#what-stays-ended) to be in the database. So deploy the gateway from the same `main` first. Development asks for the second one only.
 
    | | Open | Close |
    | --- | --- | --- |

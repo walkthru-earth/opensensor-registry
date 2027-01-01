@@ -134,9 +134,10 @@ Rules that hold in every repo.
 - Only the Worker in `gateway/` reads the master secret, and it makes each key. The desk has no secret but that of its Turnstile widget and no database. It reaches the gateway by the export `Desk`, which has no public address. Tests check it.
 - A key that the desk gives goes into one answer with `no-store` and never into a log, an address, an error text, a count or the page. The conditions for a key and the change of the line are one question, and the same change ends the pass. A line is changed and never replaced. Tests check it.
 - The desk never says if a UUID is known. The page answers the same for each one, `/v1/key` has one refusal for all reasons and asks the same questions each time, and the gateway says `InvalidAccessKeyId` for a Thing of the database until the signature is right. Tests check it.
-- The switch of the desk and its number of places a day are fields of the database, off and 25 in a new one, and no deploy moves them. Only the owner opens it, and the command for production refuses while a form in `.github/ISSUE_TEMPLATE/` asks for a UUID.
+- The switch of the desk and its number of places a day are fields of the database, off and 25 in a new one, and no deploy moves them. Only the owner opens it, and the command for production refuses while a form in `.github/ISSUE_TEMPLATE/` asks for a UUID, when the checkout is not main, or when the database lacks a line of what stays ended.
+- A maintainer holds, frees and ends a Thing of the database by `desk:hold`, `desk:free` and `desk:end` only. They refuse one in `hosted.json`. Tests check it.
 - The link of the app has no UUID, only a SHA-256 over it and the receipt and its last four characters. What is kept of a yes is one SHA-256 over both, so the page never shows another Thing than the one that gets the key. The app part is in [docs/desk.md](docs/desk.md#what-the-app-does). Tests check the example there.
-- Each deploy of a gateway writes `ended` for what `hosted.json` ever had and for each entry that was taken out, [docs/hosting.md](docs/hosting.md#what-stays-ended). An entry of today ends no line of the desk. `usedThings` reads the past, so never move or rename these files without a change there. Tests check it.
+- Each deploy of a gateway writes `ended` for what `hosted.json` ever had, for each entry that was ever taken out on main and for each one that names another store, [docs/hosting.md](docs/hosting.md#what-stays-ended). An entry in the shared store ends no line of the desk. `usedThings` reads the past, so never move or rename these files without a change there. Tests check it.
 - The entry file of a Worker exports handlers and functions only, or the runtime does not start. Put a constant in another file.
 - A file in `gateway/migrations/` never changes once it is on main, and a new one only adds. The Worker of before must work with the tables of after, since the tables come first in a deploy.
 - In `gateway/` nothing of a request goes on before its signature, name, size, SHA-256 and content are checked, in the order of
@@ -202,7 +203,7 @@ both use it.
 
 Not built, on purpose.
 
-- What sets the states of the Things in the database, and the button in the app. The step from new to full never needs a Collection, [docs/hosting.md](docs/hosting.md#how-a-new-thing-becomes-full). opensensor-validator first needs a way to check a folder without one.
+- The workflow that holds or ends a Thing from a phone, what the daily run sets, and the button in the app. The step from new to full never needs a Collection, [docs/hosting.md](docs/hosting.md#how-a-new-thing-becomes-full). opensensor-validator first needs a way to check a folder without one.
 - Group the children in sub Catalogs at 20 Things or more, as PORTO-CORE-078 of the
   Portolan specification asks. A moving Thing has no cell and no Collection names a
   country, so the grouping needs a decision first.

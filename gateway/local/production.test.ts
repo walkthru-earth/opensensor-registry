@@ -23,7 +23,10 @@ test('the step of a deploy makes the tables of production, and the Worker finds 
   // The switch of the desk is off after a deploy, and moves only with the name of its own gateway.
   const isOpen = () => list.prepare('SELECT is_open FROM gateway').first('is_open');
   assert.equal(await isOpen(), 0);
-  turn('open');
+  const used = { ended: [[THING, VERSION], [GONE, 1]] as [string, number][], taken: [ENTRY] };
+  assert.throws(() => turn('open', undefined, host, { used: { ...used, taken: [ENTRY, OTHER] } }), /does not have each Thing that stays ended/);
+  assert.equal(await isOpen(), 0);
+  turn('open', undefined, host, { used });
   prepare(host, { ended: [[THING, VERSION], [GONE, 1]], taken: [ENTRY] });
   assert.equal(await isOpen(), 1, 'a deploy leaves it as it is');
   assert.deepEqual(await lines(), ended, 'a second one changes nothing');
@@ -55,9 +58,11 @@ test('the step of a deploy makes the tables of production, and the Worker finds 
   assert.deepEqual(await counts(), { files: 0, bytes: 4096, counted: 0 }, 'one small file was sent above');
   await set(`bytes = ${64 * 1024 * 1024 - 4096}`);
   assert.deepEqual([await send(OTHER), await send(OTHER)], [[200, undefined], [429, 'SlowDown']]);
-  await set("stopped = 'hold'");
+  // The commands of a maintainer, and a board that waits goes on as before.
+  turn('hold', OTHER, HOST, { hosted: {} });
   assert.deepEqual(await send(OTHER), [503, 'ServiceUnavailable']);
-  await set('stopped = NULL, valid = 1');
+  turn('free', OTHER, HOST, { hosted: {} });
+  await set('valid = 1');
   source.outside.random = () => 0;
   assert.deepEqual(await send(OTHER), [200, undefined]);
   assert.deepEqual(await counts(), { files: 0, bytes: 64 * 1024 * 1024, counted: 1 });
@@ -66,6 +71,26 @@ test('the step of a deploy makes the tables of production, and the Worker finds 
   prepare(HOST, { ended: [[OTHER, 1]], taken: [] });
   assert.deepEqual(await send(OTHER), [403, 'InvalidAccessKeyId']);
   await assert.rejects(set('stopped = NULL'), /needs a new version/);
+  // An end is for good, and one for a Thing with no line makes it. What the file has is not touched, and the other side neither.
+  const [HERE, NONE] = ['11111111-2222-4333-8444-777777777777', '11111111-2222-4333-8444-888888888888'];
+  const stateOf = (id: string) => list.prepare('SELECT stopped FROM things WHERE id = ?1').bind(id).first('stopped');
+  await list.prepare('INSERT INTO things (id, version) VALUES (?1, 5)').bind(HERE).run();
+  turn('hold', HERE, HOST, { hosted: {} });
+  turn('hold', HERE, HOST, { hosted: {} });
+  assert.equal(await stateOf(HERE), 'hold');
+  turn('free', HERE, HOST, { hosted: {} });
+  assert.equal(await stateOf(HERE), null);
+  for (const task of ['hold', 'free', 'end']) {
+    assert.throws(() => turn(task, HERE, HOST, { hosted: { [HERE]: 5 } }), /a state does nothing for it/);
+    assert.throws(() => turn(task, HERE, 'upload-dev.example.org', { hosted: {} }), /belongs to .* Nothing was changed/);
+    if (task !== 'end') assert.throws(() => turn(task, NONE, HOST, { hosted: {} }), /has no place/);
+  }
+  assert.deepEqual([await stateOf(HERE), (await lines()).some(({ id }: { id: string }) => id === NONE)], [null, false]);
+  for (const id of [HERE, NONE]) {
+    turn('end', id, HOST, { hosted: {} });
+    assert.equal(await stateOf(id), 'ended');
+    for (const task of ['hold', 'free']) assert.throws(() => turn(task, id, HOST, { hosted: {} }), /has ended and that stays so/);
+  }
   await list.prepare('DROP TABLE things').run();
   assert.deepEqual([await send(OTHER), await send(THING)], [[503, 'ServiceUnavailable'], [200, undefined]]);
 });

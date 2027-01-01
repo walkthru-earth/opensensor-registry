@@ -329,7 +329,11 @@ with less than 1 GiB, so that is nearly three years. Above it the Thing gets no 
 **Walkthru.Earth does a removal within 30 days of the request.** After that an old version of a deleted file can stay at source.coop for up to 90 days,
 see step 7.
 
-Check who asks, as for [any removal](../CONTRIBUTING.md#remove-a-thing). End the key first, or the board writes the files again.
+Check who asks, as for [any removal](../CONTRIBUTING.md#remove-a-thing). **End the key first**, or the board writes the files again.
+
+- A Thing in `hosted.json` ends as in [End the key of one Thing](#end-the-key-of-one-thing).
+- Any other one, also without an entry, ends with `npm run desk:end -- <uuid>` in `gateway/`. Wait a minute after it, since an upload that had started can still end.
+
 You need a login at source.coop with write access to the product, the AWS CLI, and Node.js. **A deleted file is gone**, so read each list
 before you go on, and keep the `/` at the end of each address.
 
@@ -383,18 +387,20 @@ A second list of hosted Things is in a small database at Cloudflare, D1, for Thi
 **A Thing that was ended or removed stays so.** Each deploy reads the past of this repository and writes a line with the state `ended` for
 
 - each UUID that `hosted.json` has or ever had,
-- each UUID whose `things/<uuid>.yaml` was taken out.
+- each UUID whose `things/<uuid>.yaml` was ever taken out on `main`, also when the entry came back later,
+- each UUID whose entry names another store than the shared one.
 
-A Thing with an entry today gets such a line only when it has none. So one with a place from the desk goes on when it gets its entry, and it ends with the first deploy after the entry was taken out.
+A Thing with an entry in the shared store gets such a line only when it has none. So one with a place from the desk goes on when it gets its entry. It ends with the first deploy after the entry was taken out, and also when that was a mistake. Then give it [a new key](#a-new-key).
 
 - **The board of a Thing in `hosted.json` notices nothing**, since the file comes first and the line is never read.
 - **A new key on purpose still works.** [`host-thing.mjs --new-key`](#a-new-key) puts a line into the file, and that one counts.
 - When its line leaves the file again, each key it ever had gets a 403.
+- The lines come from the past of this repository and not from the database. So they are right again after a deploy when [the database went back in time](#when-the-database-goes-back-in-time).
 - It needs the whole past, so a deploy from a checkout without it stops. Development also writes down what `hosted-dev.json` ever had.
 
 ### The four states
 
-A Thing in the database has one of them. **A Thing in `hosted.json` has none of these limits and states**, and a state in the database does nothing for it. To stop that one, [end its key](#end-the-key-of-one-thing). Only a deploy sets one yet, for [what stays ended](#what-stays-ended). The daily workflow and a maintainer come later.
+A Thing in the database has one of them. **A Thing in `hosted.json` has none of these limits and states**, and a state in the database does nothing for it. To stop that one, [end its key](#end-the-key-of-one-thing). A deploy sets `ended` for [what stays ended](#what-stays-ended), and a maintainer sets each one with [a command](#hold-free-and-end-a-thing). The daily workflow comes later.
 
 | State | In the line | What it may send | Above that, or else |
 | --- | --- | --- | --- |
@@ -410,6 +416,21 @@ A Thing in the database has one of them. **A Thing in `hosted.json` has none of 
 - 2,000 files are about 10 days of a board, with a Parquet file and a File Item for each 15 minutes. A board sends its Collection only when no other file waits. So a card with more than that has sent no Collection when it starts to wait, see
   [how a new Thing becomes full](#how-a-new-thing-becomes-full).
 - The numbers are `NEW_FILES`, `NEW_MIB` and `DAY_MIB` in `gateway/wrangler.toml`, for both sides. A change needs a deploy. One that is missing or wrong is a 503 for the Things of the database alone.
+
+### Hold, free and end a Thing
+
+For a Thing of the database, with or without an entry. Run it in `gateway/`, after `npm ci --ignore-scripts` and with the sign in of a deploy. It counts from the next file on, with no deploy.
+
+| | Production | Development |
+| --- | --- | --- |
+| Hold, the board waits | `npm run desk:hold -- <uuid>` | `npm run desk:hold:dev -- <uuid>` |
+| Free, the board goes on | `npm run desk:free -- <uuid>` | `npm run desk:free:dev -- <uuid>` |
+| End, for good | `npm run desk:end -- <uuid>` | `npm run desk:end:dev -- <uuid>` |
+
+- *Check.* It says the UUID and `is on hold and waits`, `may send files` or `has ended and stays so`.
+- **Hold when you are not sure.** Nothing is lost, and it takes up to an hour until a board that waited goes on.
+- **An end cannot be taken back.** Only [a new key](#a-new-key) goes on. An end also works for a UUID with no place, and then the desk gives it none.
+- **A state does nothing for a Thing in `hosted.json`**, and the commands refuse one. [End its key](#end-the-key-of-one-thing), which needs a deploy. To make it wait there is only the stop of all hosted uploads, in the same section.
 
 ### How a new Thing becomes full
 
@@ -439,9 +460,15 @@ an older version back too, so follow the steps below.
 
 ### When the database goes back in time
 
+Before it goes back, write down which Things are on hold or ended. This shows all of them, in `gateway/`.
+
+```sh
+npx wrangler d1 execute opensensor-gateway --remote --command "SELECT id, version, stopped FROM things WHERE stopped IS NOT NULL"
+```
+
 1. Close [the desk](desk.md#owner-setup) at once with `npm run desk:close` in `gateway/`. The switch goes back too, so it can be open.
 2. Run `npm run deploy`. It writes the lines of [what stays ended](#what-stays-ended) again.
-3. Look at the Things that changed since that minute. Set a hold or an end again. A Thing whose key was changed needs another new one, and one that came after that minute is gone and stops with a 403 until a maintainer gives it a key.
+3. Look at the Things that changed since that minute. Set each hold and each end that you wrote down again, with [the commands](#hold-free-and-end-a-thing). A Thing whose key was changed needs another new one, and one that came after that minute is gone and stops with a 403 until a maintainer gives it a key.
 4. Set the places of a day again when you had changed them, and open the desk.
 
 ## Owner setup

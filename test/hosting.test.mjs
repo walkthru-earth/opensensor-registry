@@ -1,7 +1,7 @@
 // A place for a Thing that has no store. Nothing here reads the network. The Worker itself is tested in gateway/test/.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
@@ -10,8 +10,9 @@ import { kindOf, movingSince } from '../gateway/src/files.ts';
 import { checkOf, secretOf } from '../gateway/src/keys.ts';
 import { allowMoving, checkLine, hostThing as realHostThing } from '../scripts/host-thing.mjs';
 import { parseEntry } from '../scripts/lib/entry.mjs';
-import { HOSTED_DEV_FILE, boardSettings, checkKeyFile, endedVersions, folderOf, futureVersions, MOVING_DEV_FILE, lateYeses, listsOf, movingError, nextQuarter, nextVersion, onBothSides, readDevSettings, readHosted, readMaster, readMoving, readSettings, strangersOf, textOf, usedThings } from '../scripts/lib/hosting.mjs';
+import { HOSTED_DEV_FILE, boardSettings, checkKeyFile, collectionOf, endedVersions, folderOf, futureVersions, MOVING_DEV_FILE, lateYeses, listsOf, movingError, nextQuarter, nextVersion, onBothSides, readDevSettings, readHosted, readMaster, readMoving, readSettings, strangersOf, textOf, usedThings } from '../scripts/lib/hosting.mjs';
 import { MAX_FILES, MAX_STORED } from '../scripts/lib/plan-guard.mjs';
+import { PLACES } from '../scripts/lib/places.mjs';
 import { ROOT, checkout } from '../scripts/lib/spec.mjs';
 import { addressOf } from '../scripts/store-catalog.mjs';
 
@@ -372,11 +373,13 @@ test('a version that was used before is refused, however it comes back', () => {
   for (const lists of bad) assert.deepEqual(endedVersions(historyOf(...lists).root), [A], JSON.stringify(lists));
 });
 
-test('each Thing that had a key or an entry stays ended, and one with an entry is only taken', () => {
-  const [ENTRY, GONE, BOTH] = [1, 2, 3].map((n) => `11111111-2222-4333-8444-00000000000${n}`);
+const IN_STORE = (id, folder = 'opensensor-space/dev') => `collection: https://data.source.coop/walkthru-earth/${folder}/thing=${id}/collection.json\ncontact: yharby\n`;
+test('each Thing that had a key or an entry stays ended, and one with an entry in the shared store is only taken', () => {
+  const [ENTRY, GONE, BOTH, AWAY, BACK, LOST, NEXT] = [1, 2, 3, 4, 5, 6, 7].map((n) => `11111111-2222-4333-8444-00000000000${n}`);
   const { root, git, commit } = historyOf({ [A]: 5 }, { [A]: 7, [B]: 1 }, 'broken', { [B]: 1 });
   mkdirSync(join(root, 'things'));
-  for (const name of [ENTRY, GONE, BOTH, 'README', 'not-a-uuid']) writeFileSync(join(root, `things/${name}.yaml`), 'x');
+  const write = (name, text = IN_STORE(name)) => writeFileSync(join(root, `things/${name}.yaml`), text);
+  for (const name of [ENTRY, GONE, BOTH, 'README', 'not-a-uuid']) write(name);
   commit({ [B]: 1, [BOTH]: 9 });
   git('rm', '-q', `things/${GONE}.yaml`);
   commit({ [B]: 1 });
@@ -391,10 +394,61 @@ test('each Thing that had a key or an entry stays ended, and one with an entry i
   git('merge', '-q', '--no-ff', '-m', 'x', 'side');
   assert.deepEqual(usedThings('production', root), { ended, taken: [ENTRY] });
   assert.deepEqual(usedThings('development', root), { ended: [...ended, [ENTRY, 3]].sort(), taken: [] });
+  // An entry that names a store of its owner, and one that came back. It is ended also when no deploy saw it gone.
+  write(AWAY, `collection: https://example.org/thing=${AWAY}/collection.json\n`);
+  write(NEXT, IN_STORE(NEXT, 'opensensor-space/things'));
+  write(BACK);
+  commit({ [B]: 1 });
+  git('rm', '-q', `things/${BACK}.yaml`);
+  commit({ [B]: 1 });
+  write(BACK);
+  commit({ [B]: 1 });
+  assert.deepEqual(usedThings('production', root), { ended: [...ended, [AWAY, 1], [BACK, 1]].sort(), taken: [ENTRY, NEXT] });
+  // One that a merge took out, which no commit of its own shows.
+  write(LOST);
+  commit({ [B]: 1 });
+  git('checkout', '-q', '-b', 'old');
+  write('OLD');
+  commit({ [B]: 1 });
+  git('checkout', '-q', 'main');
+  commit({ [B]: 1 });
+  git('merge', '-q', '--no-ff', '--no-commit', 'old');
+  git('rm', '-q', `things/${LOST}.yaml`);
+  git('commit', '-q', '-m', 'x');
+  assert.equal(git('rev-list', '--merges', '--count', 'HEAD~1..HEAD').trim(), '1');
+  assert.deepEqual(usedThings('production', root), { ended: [...ended, [AWAY, 1], [BACK, 1], [LOST, 1]].sort(), taken: [ENTRY, NEXT] });
+  // No entry is in the store of development.
+  assert.deepEqual(usedThings('development', root).taken, []);
   // A checkout without its past would forget some, so nothing is deployed from it.
   const shallow = join(scratch, 'shallow-used');
   assert.equal(spawnSync('git', ['clone', '-q', '--depth', '1', `file://${root}`, shallow]).status, 0);
   assert.throws(() => usedThings('production', shallow), /no full history/);
+});
+
+test('the guide for the app names each setting of both places and both desks, and each command of a maintainer', () => {
+  const guide = readFileSync(join(ROOT, 'docs/desk.md'), 'utf8');
+  const sides = [readSettings(), { ...readSettings(), ...readDevSettings() }].map((settings) => boardSettings('<uuid>', settings));
+  const textFor = (key, value) => (key === 'up.s3.key_id' ? 'The UUID' : `\`${value}\``);
+  for (const [i, [key, value]] of sides[0].entries()) {
+    assert.equal(sides[1][i][0], key);
+    assert.ok(guide.includes(`| \`${key}\` | ${textFor(key, value)} | ${textFor(key, sides[1][i][1])} |\n`), key);
+  }
+  assert.equal(guide.match(/^\| `up\.[a-z0-9_.]+` \|/gm).length, sides[0].length);
+  assert.ok(guide.includes(`| The desk | \`https://${PLACES.production.desk.host}\` | \`https://${PLACES.development.desk.host}\` |`));
+  const { scripts } = JSON.parse(readFileSync(join(ROOT, 'gateway/package.json'), 'utf8'));
+  const named = ['hosting', 'desk'].flatMap((name) => [...readFileSync(join(ROOT, `docs/${name}.md`), 'utf8').matchAll(/npm run (desk:[a-z:]+)/g)].map(([, script]) => script));
+  assert.deepEqual([...new Set(named)].sort(), Object.keys(scripts).filter((script) => script.startsWith('desk:')).sort());
+});
+
+test('a deploy reads the address of an entry as the build does', () => {
+  const entries = readdirSync(join(ROOT, 'things')).filter((name) => name.endsWith('.yaml')).map((name) => readFileSync(join(ROOT, 'things', name), 'utf8'));
+  const url = 'https://example.org/thing=1/collection.json';
+  const made = [`collection: ${url}`, `contact: x\r\ncollection:   "${url}"  # y\r\n`, `'collection': '${url}'\ncontact: x\n`, `notes: |\n  collection: https://example.org/other\ncollection: ${url}\n`].map((text) => (/^contact/m.test(text) ? text : `${text}\ncontact: x\n`));
+  for (const text of [...entries, ...made]) {
+    const { entry, errors } = parseEntry(text);
+    assert.deepEqual([errors, collectionOf(text)], [[], entry.collection], text);
+  }
+  for (const text of ['', 'x', 'contact: x\n', ` collection: ${url}`, `# collection: ${url}`, `notes: |\n  collection: ${url}\n`]) assert.equal(collectionOf(text), undefined, text);
 });
 
 test('no version was ever later than now, since the desk makes its own from the time', () => {

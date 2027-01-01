@@ -118,8 +118,9 @@ after(() => rmSync(copy, { recursive: true, force: true }));
 for (const path of ['scripts', 'gateway/src', 'gateway/dev.mjs', 'gateway/database.mjs', 'gateway/ready.mjs', 'gateway/hosted.json', 'gateway/hosted-dev.json', 'gateway/moving.json', 'gateway/moving-dev.json', 'gateway/wrangler.toml', 'gateway/package.json', 'package.json', 'places.json', 'spec.json']) cpSync(join(root, path), join(copy, path), { recursive: true });
 // A deploy reads the past of the lists and the entries.
 mkdirSync(join(copy, 'things'));
-const [ENTRY, GONE] = ['11111111-2222-4333-8444-555555555555', '11111111-2222-4333-8444-666666666666'];
-for (const id of [ENTRY, GONE]) writeFileSync(join(copy, `things/${id}.yaml`), 'x');
+const [ENTRY, GONE, AWAY] = ['11111111-2222-4333-8444-555555555555', '11111111-2222-4333-8444-666666666666', '11111111-2222-4333-8444-777777777777'];
+const STORE = `https://data.source.coop/${PLACES.account}/${PLACES.production.product}/${PLACES.production.folders[0]}`;
+for (const [id, store] of [[ENTRY, STORE], [GONE, STORE], [AWAY, 'https://example.org/data']]) writeFileSync(join(copy, `things/${id}.yaml`), `collection: ${store}/thing=${id}/collection.json\n`);
 const git = (...args: string[]) => assert.equal(spawnSync('git', ['-C', copy, '-c', 'user.name=x', '-c', 'user.email=x@example.org', '-c', 'commit.gpgsign=false', ...args]).status, 0, args.join(' '));
 git('init', '-q');
 git('add', '-A');
@@ -145,6 +146,14 @@ if (args[0] === 'd1') {
   if (args[1] === 'create') { cloud.databases[args[2]] = null; keep(); }
   if (args[1] === 'execute') {
     const command = args[args.indexOf('--command') + 1];
+    const [, thing] = /LEFT JOIN things ON things\\.id = '([^']+)'$/.exec(command) ?? [];
+    if (thing) {
+      const state = /SET stopped = (?:'(\\w+)'|NULL)/.exec(command)[1] ?? null;
+      cloud.states = { ...cloud.states, [args[2]]: { ...cloud.states?.[args[2]], [thing]: state } };
+      keep();
+      console.log(JSON.stringify([{ results: [{ host: cloud.databases[args[2]], id: thing, stopped: state }] }]));
+      process.exit(0);
+    }
     if (command.includes('json_each')) {
       cloud.used = { ...cloud.used, [args[2]]: JSON.parse(/json_each\\('([^']+)'\\)/.exec(command)[1]) };
       keep();
@@ -179,12 +188,23 @@ test('the switch of the desk moves for its own side alone, with one question and
   writeFileSync(cloud, JSON.stringify({ databases: { [THEIRS]: readSettings().HOSTNAME, [MINE]: development.gateway.host } }));
   for (const [script, args, open] of [['dev.mjs', ['open'], { [MINE]: 1 }], ['database.mjs', ['open'], { [MINE]: 1, [THEIRS]: 1 }], ['dev.mjs', ['close'], { [MINE]: 0, [THEIRS]: 1 }], ['database.mjs', ['close'], { [MINE]: 0, [THEIRS]: 0 }]] as const) {
     const { status, run, calls: asked } = startWith(development.gateway, [...args], script);
-    assert.deepEqual([status, run, asked.length, asked[0].startsWith(`d1 execute ${script === 'dev.mjs' ? MINE : THEIRS} --remote`), stateOf()], [0, undefined, 1, true, open]);
+    const name = script === 'dev.mjs' ? MINE : THEIRS;
+    // Before it opens it asks if what stays ended is there, and writes nothing for that.
+    assert.deepEqual([status, run, asked.length, asked.every((line) => line.startsWith(`d1 execute ${name} --remote`)), stateOf()], [0, undefined, args[0] === 'open' ? 2 : 1, true, open]);
+    if (args[0] === 'open') assert.match(asked[0], /--command SELECT count\(\*\) AS missing FROM json_each/);
   }
+  // The database does not have what stays ended, as before a deploy or after it went back in time.
+  const now = readFileSync(cloud, 'utf8');
+  for (const script of ['dev.mjs', 'database.mjs']) {
+    writeFileSync(cloud, JSON.stringify({ ...JSON.parse(now), fails: 'used' }));
+    const { status, stderr } = startWith(development.gateway, ['open'], script);
+    assert.deepEqual([status, /stays as it is.* Deploy the gateway first/.test(stderr), stateOf()], [1, true, { [MINE]: 0, [THEIRS]: 0 }]);
+  }
+  writeFileSync(cloud, now);
   // The number of a day, for each side alone.
   for (const [script, task] of [['dev.mjs', '40'], ['database.mjs', '0']]) assert.equal(startWith(development.gateway, ['places', task], script).status, 0);
   assert.deepEqual(JSON.parse(readFileSync(cloud, 'utf8')).places, { [MINE]: 40, [THEIRS]: 0 });
-  for (const args of [['places'], ['places', '1001'], ['places', '-1'], ['places', '1; DROP'], ['places', '01'], ['open', '1'], ['close', 'x'], ['places', '1', '2']]) for (const script of ['dev.mjs', 'database.mjs']) {
+  for (const args of [['places'], ['places', '1001'], ['places', '-1'], ['places', '1; DROP'], ['places', '01'], ['open', '1'], ['close', 'x'], ['places', '1', '2'], ['hold'], ['free', 'x'], ['end', `${ENTRY}'`], ['end', 'C89980F8-6bf1-4f99-b7ac-3ba7d46b85b0'], ['end', ENTRY, 'x'], ['toString', ENTRY]]) for (const script of ['dev.mjs', 'database.mjs']) {
     const { status, stderr, calls: asked } = startWith(development.gateway, args, script);
     assert.deepEqual([status === 0, /usage/.test(stderr), asked], [false, true, []], `${script} ${args.join(' ')}`);
   }
@@ -198,6 +218,15 @@ test('the switch of the desk moves for its own side alone, with one question and
   writeFileSync(join(forms, 'hosting.yml'), 'body:\n  - type: input\n    id: board\n');
   assert.equal(startWith(development.gateway, ['open'], 'database.mjs').status, 0);
   rmSync(join(copy, '.github'), { recursive: true });
+  // The states of one Thing, for each side alone. One in the list of its side is refused before anything is asked.
+  for (const [script, name] of [['dev.mjs', MINE], ['database.mjs', THEIRS]]) for (const [task, state] of [['hold', 'hold'], ['free', null], ['end', 'ended']] as const) {
+    const { status, run, calls: asked } = startWith(development.gateway, [task, ENTRY], script);
+    assert.deepEqual([status, run, asked.length, JSON.parse(readFileSync(cloud, 'utf8')).states[name]], [0, undefined, 1, { [ENTRY]: state }]);
+  }
+  for (const id of Object.keys(OUTSIDE.hosted)) for (const task of ['hold', 'free', 'end']) {
+    const { status, stderr, calls: asked } = startWith(development.gateway, [task, id], 'database.mjs');
+    assert.deepEqual([status, /a state does nothing for it/.test(stderr), asked], [1, true, []]);
+  }
   // The database of the other side, and a name that is no task.
   writeFileSync(cloud, JSON.stringify({ databases: { [THEIRS]: 'upload-dev.example.org' } }));
   const other = startWith(development.gateway, ['open'], 'database.mjs');
@@ -247,7 +276,8 @@ test('a deploy makes its database once, and stops at one of the other side befor
     assert.deepEqual(databases, { [name]: host });
     // An entry that was taken out is ended, one that is there is taken, and so is each Thing of hosted.json.
     const lines = Object.fromEntries(used[name].map(([id, , ended]: [string, number, number]) => [id, ended]));
-    assert.deepEqual([lines[GONE], lines[ENTRY], ...Object.keys(OUTSIDE.hosted).map((id) => lines[id])], [1, 0, ...Object.keys(OUTSIDE.hosted).map(() => 1)]);
+    // In development each entry is of the other side.
+    assert.deepEqual([lines[GONE], lines[AWAY], lines[ENTRY], ...Object.keys(OUTSIDE.hosted).map((id) => lines[id])], [1, 1, name === MINE ? 1 : 0, ...Object.keys(OUTSIDE.hosted).map(() => 1)]);
     at({}, { fails: 'used' });
     const without = startWith(development.gateway, args, script);
     assert.deepEqual([without.status, without.run, /stay ended\. Nothing is deployed/.test(without.stderr)], [1, undefined, true]);
@@ -263,6 +293,9 @@ test('a deploy makes its database once, and stops at one of the other side befor
   at({});
   const { scripts } = JSON.parse(readFileSync(join(root, 'gateway/package.json'), 'utf8'));
   assert.equal(scripts.deploy, 'node ready.mjs && node database.mjs && wrangler deploy');
+  // Production opens only from main as it is on GitHub, since the public forms and the entries are the ones there.
+  assert.equal(scripts['desk:open'], 'node ready.mjs && node database.mjs open');
+  for (const task of ['close', 'places', 'hold', 'free', 'end']) assert.deepEqual([scripts[`desk:${task}`], scripts[`desk:${task}:dev`]], [`node database.mjs ${task}`, `node dev.mjs ${task}`]);
 });
 
 test('each command names the Worker of development, whatever the environment says', () => {
