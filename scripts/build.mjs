@@ -53,11 +53,11 @@ export const build = async ({ things, out, admin, brand = BRAND, languages = LAN
   // After the entries and with the time that they left, so many new Things take none from those. Without time each one stays as the last index has it.
   // Those in the last index come before those that are in no list yet, so many that never get good keep no listed one from its turn. Their rows are read
   // too, as in the daily check of the shared store, so none comes in that this one finds at fault.
-  const { entries: own, lists, gone = new Set(), stays = () => false, isOurs = () => false } = await desk(history, entries, now);
+  const { entries: own, gone = new Set(), stays = () => false, isOurs = () => false } = await desk(history, entries, now);
   const store = options?.store ?? checkStore;
   if (own.length > 0) {
     checked.push(...await checkThings(own, spec, {
-      ...given, lists, budgetMs: Math.max(0, end - Date.now()), store: (url, pins, more) => store(url, pins, { ...more, mode: 'deep' }),
+      ...given, budgetMs: Math.max(0, end - Date.now()), store: (url, pins, more) => store(url, pins, { ...more, mode: 'deep' }),
       lastRead: (entry) => (history.things.has(entry.id) ? given.lastRead(entry) : Number.MAX_SAFE_INTEGER),
     }));
   }
@@ -150,7 +150,7 @@ export const deskThings = async (history, own, now, { place = sharedStore, listi
   try {
     store = place();
     const known = { store, used: used(), unlisted: unlisted() };
-    const { hosted, moving } = lists();
+    const { hosted } = lists();
     const listed = async () => {
       const folders = await listing(store);
       if (!isListing({ folders, store, hosted, entries: own, history })) throw new Error('it has none of our Things in it');
@@ -174,8 +174,8 @@ export const deskThings = async (history, own, now, { place = sharedStore, listi
       }
       entries = entries.filter(({ id }) => !gone.has(id));
     }
-    // The desk gives a place to a Thing that does not move only, so each of these is one with no yes for that.
-    return { entries, gone, stays, isOurs, lists: { hosted: { ...hosted, ...Object.fromEntries(entries.map(({ id }) => [id, 1])) }, moving } };
+    // Whether one of these may move is not asked here. Only the gateway knows it, and it lets no moving file and no such Collection in without a yes.
+    return { entries, gone, stays, isOurs };
   } catch (e) {
     warn(`no Thing without an entry is shown in this run, ${e.message}`);
     return { entries: [], stays, isOurs };

@@ -28,7 +28,7 @@ That limit is ours, so it never marks a Thing.
 
 A Thing in `gateway/hosted.json` whose Collection says `moving` needs a line in `gateway/moving.json`, which stands for [the yes of its owner](hosting.md#a-sensor-that-moves). Without
 one it is `invalid`, in a pull request and in the daily run, and nothing else of it is checked. It is a rule about the shared place and not about the data, so opensensor-validator does not
-have it. A Thing in the store of its owner is not looked at. The run of development compares its own two lists, so a yes there never counts here.
+have it. A Thing in the store of its owner is not looked at, and neither is one that got its place from [the desk](desk.md). Only the gateway knows the yes of that one, and it lets no moving file in without it. The run of development compares its own two lists, so a yes there never counts here.
 
 ## The check of the store
 
