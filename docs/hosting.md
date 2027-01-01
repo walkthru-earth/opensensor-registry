@@ -381,7 +381,7 @@ It needs the same sign in as a deploy. When it stops, nothing was deployed and t
 *Check.* The output of the deploy has the line `The database opensensor-gateway is ready for` with the host name.
 *Way back.* Take the block `[[d1_databases]]` out of `gateway/wrangler.toml` in a pull request and deploy. Then `hosted.json` is the whole list, and each Thing that is only in the database gets a 403 and stops. The database stays as it is.
 
-**Limits.** The free plan has 5 million rows read a day [15], and one file reads two at most. When they are used up, a Thing in the database waits until midnight UTC, and one in `hosted.json` notices nothing. The database can go back to any minute of the last 7 days [16]. That brings
+**Limits.** The free plan has 5 million rows read a day [15], and by its query one file reads two, which was not measured there. When they are used up, a Thing in the database waits until midnight UTC, and one in `hosted.json` notices nothing. The database can go back to any minute of the last 7 days [16]. That brings
 an older version back too, so give each Thing whose key was changed since then another new one.
 
 ## Owner setup
@@ -583,7 +583,7 @@ On the same day, from outside against a deployed Worker with a name on its own d
 - The commands of steps 6 and 8 of the list with a made up key. The AWS CLI 2.44.8 put the bucket into the path and signed the body, and the answer was `InvalidAccessKeyId`.
 - The two `shasum` lines of step 5, with a Parquet file of the public store and the hash in its File Item.
 
-On 2027-01-01, on a computer, the list in the database. The steps of a deploy and the Worker ran with the local D1 of wrangler 4.177.0 for both sides, `npm run test:local` in `gateway/`. The Worker was also tested with a database that is missing, slow, broken, empty or of the other side.
+On 2027-01-01, on a computer, the list in the database. The steps of a deploy and the Worker ran with the local D1 of wrangler 4.177.0 for both sides, `npm run test:local` in `gateway/`, and the Worker in the local runtime of Cloudflare too. The Worker was also tested with a database that is missing, slow, broken, empty or of the other side.
 
 **Not tested.** The database at Cloudflare and how long an answer of it takes, a trip of a board that moves, a real board that gets `ObjectNotAccepted`, the browser check with a board, how source.coop answers many sign ins and a session that has ended, a real board, the app, a write to source.coop with a service account key, an answer after the free
 plan is used up, and the commands that delete files. [The first real upload](#the-first-real-upload) has a list for that.
