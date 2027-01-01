@@ -8,7 +8,7 @@ import { runInNewContext } from 'node:vm';
 import { Element, parse, settle } from '../../intake/test/page.ts';
 import { deskConfig } from '../../scripts/lib/desk.mjs';
 import { readLanguages } from '../../scripts/lib/languages.mjs';
-import { PLACES } from '../../scripts/lib/places.mjs';
+import { PLACES, storesOf } from '../../scripts/lib/places.mjs';
 import { prepareDesk } from '../desk.mjs';
 import { proofOf } from '../src/index.ts';
 import { NOTICE } from '../src/notice.ts';
@@ -145,9 +145,12 @@ test('each side has a desk, a gateway and places of its own', () => {
   const [production, development] = ['production', 'development'].map((side) => deskConfig(side));
   assert.deepEqual([production.services, development.services], [[{ binding: 'DESK', service: 'opensensor-gateway', entrypoint: 'Desk' }], [{ binding: 'DESK', service: PLACES.development.gateway.worker, entrypoint: 'Desk' }]]);
   for (const read of [(c: any) => c.name, (c: any) => c.vars.HOSTNAME, (c: any) => c.vars.GATEWAY, (c: any) => c.routes[0].pattern, (c: any) => c.ratelimits[0].namespace_id]) assert.notEqual(read(production), read(development));
-  assert.deepEqual([production, development].map((c) => c.vars.LISTS.filter((list: string) => list.endsWith('-dev.json')).length), [0, 1]);
-  assert.ok(production.vars.STORES.every((store: string) => !store.includes(PLACES.development.product)));
-  assert.deepEqual(development.vars.STORES.filter((store: string) => !store.includes(PLACES.development.product)), production.vars.STORES);
+  // No Thing is on both sides, so each desk looks at the lists and the stores of both, whatever places.json names.
+  const main = 'https://raw.githubusercontent.com/walkthru-earth/opensensor-registry/main/gateway/';
+  for (const { vars } of [production, development]) {
+    assert.deepEqual(vars.LISTS, ['https://registry.opensensor.space/index.json', `${main}hosted.json`, `${main}hosted-dev.json`]);
+    assert.deepEqual([...vars.STORES].sort(), [...storesOf('production'), ...storesOf('development')].sort());
+  }
   for (const { observability, workers_dev: dev, preview_urls: preview, vars } of [production, development]) assert.deepEqual([observability.enabled, dev, preview, Object.keys(vars).sort()], [false, false, false, ['ENTRIES', 'GATEWAY', 'HOSTNAME', 'LISTS', 'STORES']]);
   const { production: p, development: d } = PLACES;
   const swapped = [

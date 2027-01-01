@@ -35,7 +35,7 @@ The place does. There is no flag that somebody could forget.
 | The two lists of the gateways | A UUID that is in both | `host-thing.mjs`, the tests of each push and each deploy of development. A deploy of production does not read the other list, so a fault there cannot hold it up |
 | The lists of Things that may move | A Thing that is not in the list of keys of the same side. So a yes for a test never counts in production, and none of production for a test | Each gateway reads the list of its own side only, and so do the daily run and the run of development. The tests of each push and each deploy compare the lists |
 | The database of a gateway | The one of the other side. It has the name of its Worker and holds the host name that it belongs to | The tests of each push and each deploy, and each gateway with a 503 |
-| The desk of a gateway | The gateway of the other side, by its host name. The desk of development also refuses a Thing that the lists or the stores of production have | The gateway with a 503, and the tests of each push |
+| The desk of a gateway | The gateway of the other side, by its host name. Each desk also refuses a Thing that the lists or the stores of the other side have, [so none is on both](desk.md#what-holds) | The gateway with a 503, and the tests of each push |
 | The key of a board | A key of the other gateway, since each has a master secret of its own | Each gateway, with a 403 |
 
 A pull request with such an entry fails. If one is on `main` all the same, the build leaves it out of the pages, `index.json` and the Catalog, at once and without the 30 days of

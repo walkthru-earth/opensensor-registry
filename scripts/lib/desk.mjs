@@ -33,8 +33,8 @@ export const deskConfig = (side, places = PLACES, file = SETTINGS_FILE) => {
     workers_dev: false,
     preview_urls: false,
     routes: [{ pattern: host, custom_domain: true }],
-    // A Thing of production gets no place in development, so that desk looks at both. Production does not look at tests.
-    vars: { HOSTNAME: host, GATEWAY: gateway.host, LISTS: [REGISTRY, `${MAIN}gateway/hosted.json`, ...(isDev ? [`${MAIN}gateway/hosted-dev.json`] : [])], ENTRIES: `${MAIN}things/`, STORES: [...storesOf(side, places), ...(isDev ? storesOf('production', places) : [])] },
+    // A Thing that one side has gets no place on the other, so both desks look at all of it, each at its own stores first.
+    vars: { HOSTNAME: host, GATEWAY: gateway.host, LISTS: [REGISTRY, `${MAIN}gateway/hosted.json`, `${MAIN}gateway/hosted-dev.json`], ENTRIES: `${MAIN}things/`, STORES: [side, ...SIDES.filter((other) => other !== side)].flatMap((one) => storesOf(one, places)) },
     assets: { directory: 'site' },
     // The export Desk of the gateway has no public address. Only a Worker of the same account can name it.
     services: [{ binding: 'DESK', service: gateway.worker, entrypoint: 'Desk' }],
