@@ -27,17 +27,40 @@ const segmentsOf = (path) => {
   return text.toLowerCase().split('/');
 };
 
-// Whether an address is in the archive of our account, which no script may list, plan or write.
+// The folders below our account that a path leads to, or undefined when it is the one of somebody else. The account is the first name or the
+// one after the service. Anywhere else it is a folder of another owner who chose the same name.
+const inAccount = (path, account) => {
+  const names = [];
+  for (const name of segmentsOf(path)) {
+    if (name === '..') names.pop();
+    else if (name !== '' && name !== '.') names.push(name);
+  }
+  const at = names.findIndex((name, i) => name === account && (i === 0 || names[i - 1].includes(SERVICE)));
+  return at < 0 ? undefined : names.slice(at + 1);
+};
+
+// Whether an address is in the archive of our account, which no script may list, plan or write. The names count wherever they stand, since
+// one address too many is refused here rather than one too few.
 export const isArchive = ({ bucket, prefix }, { account, archive } = PLACES) => {
   const names = segmentsOf(`${bucket}/${prefix}`);
   return names.includes(account) && names.some((name) => archive.includes(name));
 };
 
-// Whether an address is in the product of development. A script takes one only when it is told so, since a wrong setting would else
-// bring tests into a run of production.
-export const isDevelopment = ({ bucket, prefix }, { account, development } = PLACES) => {
-  const names = segmentsOf(`${bucket}/${prefix}`);
-  return names.includes(account) && names.includes(development.product);
+// Why a script may not plan or write at an address, or undefined. In our account only the folders of one side are right, in one spelling,
+// so a wrong setting brings no test into a run of production and no run into a folder that is not for Things. The copy of the network
+// Catalog goes to the root of the product of production and to no folder. With development no store of another owner is right.
+export const targetError = ({ bucket, prefix }, { development = false, copy = false } = {}, places = PLACES) => {
+  const { account, production, development: tests } = places;
+  const path = `${bucket}/${prefix}`;
+  const inside = inAccount(path, account);
+  if (!inside && !development) return undefined;
+  const { product, folders } = development ? tests : production;
+  const right = copy ? [`${account}/${product}`] : folders.map((folder) => `${account}/${product}/${folder}`);
+  if (right.includes(bucket.includes(SERVICE) ? prefix : path)) return undefined;
+  if (development) return `--development goes with a folder of the product of development only, ${right.join(', ')}`;
+  const why = inside[0] === tests.product ? 'this is the product of development, so a run of production may not use it' : `this is in the account ${account} and not a place of production`;
+  if (copy) return `${why}. The copy goes to the root of the product of production, ${right[0]}`;
+  return `${why}. ${inside[0] === tests.product ? 'For a test add --development' : `Give ${right.join(' or ')}`}`;
 };
 
 export const storesOf = (side, places = PLACES) => places[side].folders.map((folder) => `https://data.${SERVICE}/${places.account}/${places[side].product}/${folder}`);
@@ -46,7 +69,8 @@ export const storesOf = (side, places = PLACES) => places[side].folders.map((fol
 // is not in our account is no matter of this check. One that is has exactly one spelling, so no other way to write it leads around it.
 export const addressError = (id, url, side = 'production', places = PLACES) => {
   const { hostname, pathname, href } = new URL(url);
-  if (!`${hostname}${pathname}`.toLowerCase().includes(SERVICE) || !segmentsOf(pathname).includes(places.account)) return undefined;
+  // Another host says nothing about the service, so the host is part of the path here.
+  if (!`${hostname}${pathname}`.toLowerCase().includes(SERVICE) || !inAccount(`${hostname}/${pathname}`, places.account)) return undefined;
   const right = storesOf(side, places).map((store) => `${store}/thing=${id}/collection.json`);
   return right.includes(href) ? undefined : `the address is in the account ${places.account} at ${SERVICE} and is not a place of ${side}. A test Thing has no entry, see docs/environments.md`;
 };
@@ -58,11 +82,11 @@ export const storeError = (collection, side = 'production', places = PLACES) => 
   const glob = String(collection['partition:glob']);
   const schemes = Object.values(collection['storage:schemes'] ?? {});
   const atService = [glob, ...schemes.flatMap((s) => [s?.platform, s?.bucket])].some((text) => String(text).toLowerCase().includes(SERVICE));
-  const names = segmentsOf(glob);
-  // Behind a custom domain nothing has to name the service, and the names of the account and a product together say it too.
-  const isProduct = names.includes(account) && [production, development].some(({ product }) => names.includes(product));
-  const isOurs = isProduct || (atService && (names.includes(account) || schemes.some((s) => s?.bucket === account)));
+  const inside = inAccount(glob.replace(/^[a-z0-9+.-]+:\/\//i, ''), account);
+  // Behind a custom domain nothing has to name the service, and the account with one of its products says it too.
+  const isProduct = [production, development].some(({ product }) => product === inside?.[0]);
+  const isOurs = isProduct || (atService && (inside !== undefined || schemes.some((s) => s?.bucket === account)));
   // The folder is not compared, since an example of the spec has its Thing directly in the product. The address of an entry has it.
-  if (!isOurs || (glob.startsWith(`s3://${account}/${places[side].product}/`) && !names.some((name) => archive.includes(name)))) return undefined;
+  if (!isOurs || (glob.startsWith(`s3://${account}/${places[side].product}/`) && !inside.some((name) => archive.includes(name)))) return undefined;
   return `the Collection names a store in the account ${account} that is not the one of ${side}. A test Thing has no entry, see docs/environments.md`;
 };

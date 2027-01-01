@@ -51,8 +51,8 @@ changed documents go into `artifacts/store-catalog/`, or the folder after `--out
   that honors it, a run stops when another one changed the document. Run it again then. A store
   that ignores the condition, as Garage does with `If-None-Match` [2], has no such guard, so let only
   one run at a time write there. A store that refuses the condition cannot be written.
-- `--development` goes with the product of [development](environments.md). Without it that one is refused, so a wrong
-  `CATALOG_STORE_URL` stops the plan and the upload.
+- In the account of Walkthru.Earth at source.coop only the folders in [places.json](../places.json) are taken. Those of production need no option, and
+  those of [development](environments.md) need `--development`. So a wrong `CATALOG_STORE_URL` stops the plan and the upload. The store of another owner is not looked at.
 - `--join` adds the Thing links to a root Catalog that someone else wrote. Without it such a root
   is left alone.
 - The store can also be `s3://bucket/prefix` with `--region`, and with
