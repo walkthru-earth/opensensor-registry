@@ -152,7 +152,7 @@ test('the plan and the upload take the product of development only when they are
   assert.throws(() => addressOf(`${base}/${development.product}/archive`, { development: true }), /this is the archive/);
   const run = (script, ...args) => spawnSync(process.execPath, [join(ROOT, 'scripts', script), ...args], { encoding: 'utf8' });
   const wrong = `${base}/${development.product}/dev`;
-  for (const { status, stderr } of [run('store-catalog.mjs', wrong), run('network-copy.mjs', `${base}/${development.product}`), run('store-upload.mjs', join(scratch, 'no-plan'), wrong)]) {
+  for (const { status, stderr } of [run('store-catalog.mjs', wrong), run('previews.mjs', wrong), run('store-upload.mjs', join(scratch, 'no-plan'), wrong, '--previews'), run('network-copy.mjs', `${base}/${development.product}`), run('store-upload.mjs', join(scratch, 'no-plan'), wrong)]) {
     assert.notEqual(status, 0);
     assert.match(stderr, /the product of development/);
   }

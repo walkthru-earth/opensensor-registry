@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 // Uploads the documents a dry run of store-catalog.mjs planned.
-//   node scripts/store-upload.mjs <folder> <https://host/bucket/prefix> [--network-copy | --development]
+//   node scripts/store-upload.mjs <folder> <https://host/bucket/prefix> [--network-copy | --previews | --development]
 //
 // With --network-copy the documents come from network-copy.mjs, and the three files of the root are the only names it takes.
+// With --previews they come from previews.mjs, and the map preview of a Thing is the only name it takes.
 // With --development the store is the product for tests, docs/environments.md. Without it that one is refused.
 // This runs in the job that holds the store sign in. It needs no npm package and reads no document of a Thing. The
 // folder comes from a job that did both, so nothing in it is trusted. A name must be one a catalog host may write, and
@@ -22,6 +23,9 @@ const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
 export const HOST_FILE = new RegExp(`^(thing=${UUID}/year=[0-9]{4}/(month=(0[1-9]|1[0-2])/)?)?(catalog\\.json|README\\.md|AGENTS\\.md)$`);
 // The copy of the network Catalog lies beside folders of others, docs/network-copy.md, so it gets no name inside a folder.
 export const COPY_FILE = /^(catalog\.json|README\.md|AGENTS\.md)$/;
+// The one file that the host writes beside the documents of a board.
+export const PREVIEW_FILE = new RegExp(`^thing=${UUID}/thumbnail\\.png$`);
+const KIND = new Map([[HOST_FILE, 'a catalog host may write'], [COPY_FILE, 'of the copy of the network Catalog'], [PREVIEW_FILE, 'of a map preview']]);
 
 // A folder that is a link is not entered, and is then a file the plan does not name.
 const filesOf = (folder, at = '') => readdirSync(join(folder, at), { withFileTypes: true })
@@ -33,7 +37,7 @@ export const plannedFiles = (folder, names = HOST_FILE) => {
   const seen = new Set();
   const found = filesOf(folder);
   for (const { path, bytes, sha256, replaces } of documents) {
-    if (typeof path !== 'string' || !names.test(path)) throw new Error(`${path} is not a name ${names === COPY_FILE ? 'of the copy of the network Catalog' : 'a catalog host may write'}`);
+    if (typeof path !== 'string' || !names.test(path)) throw new Error(`${path} is not a name ${KIND.get(names)}`);
     if (seen.has(path)) throw new Error(`${path} is in the plan twice`);
     seen.add(path);
     if (replaces !== null && !(typeof replaces === 'string' && /^"[0-9a-f]{32}(-[0-9]{1,5})?"$/.test(replaces))) throw new Error(`${path} has no usable ETag`);
@@ -69,12 +73,12 @@ export const upload = (folder, store, aws = (args) => execFileSync('aws', args, 
 // With links resolved, or a start through one would do nothing and still end well.
 if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const [folder, store, option, ...rest] = process.argv.slice(2);
-  if (!folder || !store || ![undefined, '--network-copy', '--development'].includes(option) || rest.length > 0) {
-    complain('usage: node scripts/store-upload.mjs <folder> <https://host/bucket/prefix> [--network-copy | --development]');
+  if (!folder || !store || ![undefined, '--network-copy', '--previews', '--development'].includes(option) || rest.length > 0) {
+    complain('usage: node scripts/store-upload.mjs <folder> <https://host/bucket/prefix> [--network-copy | --previews | --development]');
     process.exit(2);
   }
   try {
-    say(`${upload(resolve(folder), store, undefined, option === '--network-copy' ? COPY_FILE : HOST_FILE, option === '--development')} files uploaded`);
+    say(`${upload(resolve(folder), store, undefined, { '--network-copy': COPY_FILE, '--previews': PREVIEW_FILE }[option] ?? HOST_FILE, option === '--development')} files uploaded`);
   } catch (e) {
     complain(`failed, ${e.message}`);
     process.exitCode = 1;
