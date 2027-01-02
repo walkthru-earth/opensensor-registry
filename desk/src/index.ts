@@ -3,7 +3,8 @@
 //   GET  /v1/state                                       is the desk open, and is its page for trips, for the pages and the app
 //   POST /v1/pass         { proof, end, notice, token }  from the page, a person said yes. proof is the SHA-256 of the UUID and the receipt
 //   POST /v1/moving-pass  { proof, end, notice, token }  the same from the page for the trips of a sensor that moves
-//   POST /v1/key          { thing, receipt }             from the app, with both themselves. The key comes once
+//   POST /v1/key          { thing, receipt }             from the app, with both themselves. The key comes once,
+//                                                        with for, which is fixed or trips
 //   POST /v1/moving       { thing, receipt }             from the app, the same way. From when on trips may go in, and never a key
 // It has no key, no master secret and no database. It asks the gateway for each, by a binding that has no public address. It keeps nothing and logs
 // only fixed words. The key passes through one answer of /v1/key and is in nothing else.
@@ -33,7 +34,7 @@ const hashOf = async (text: string) => Array.from(new Uint8Array(await crypto.su
 const askGateway = async (env: Env, path: string, body: object = {}) => {
   const answer = await env.DESK.fetch(new Request(`https://desk.internal${path}`, { method: 'POST', body: JSON.stringify({ gateway: env.GATEWAY, ...body }), signal: AbortSignal.timeout(15_000) }));
   if (answer.status !== 200) throw new Error('the gateway gave no answer');
-  return await answer.json() as { state?: string; moving?: string; pass?: boolean; secret?: string; moves?: number };
+  return await answer.json() as { state?: string; moving?: string; pass?: boolean; secret?: string; for?: string; moves?: number };
 };
 const fieldsOf = (body: unknown, names: string[]) => {
   if (typeof body !== 'object' || body === null || Object.keys(body).sort().join() !== names.sort().join()) return undefined;
@@ -67,8 +68,10 @@ const key = async (request: Request, env: Env, fetcher: typeof fetch) => {
   // First, so that nobody without a pass makes this Worker read a store.
   if (!(await askGateway(env, '/look', { yes })).pass) return refused();
   const known = await isKnown(thing, env, fetcher);
-  const { secret } = await askGateway(env, '/key', { thing, yes, known });
-  return secret ? reply(200, { secret }) : refused();
+  const { secret, for: place } = await askGateway(env, '/key', { thing, yes, known });
+  if (!secret) return refused();
+  // A gateway from before does not say it. Then the field is not there, and the app asks by /v1/moving.
+  return reply(200, { secret, ...(place === 'fixed' || place === 'trips' ? { for: place } : {}) });
 };
 
 // Only the phone that got the place hears more than the refusal. The gateway knows its own places, so no list and no store is asked here.

@@ -17,7 +17,7 @@ test('a person says yes on the page, the app gets the key once, and the board ca
   assert.deepEqual(short(await desk.send('/v1/state')), { status: 200, body: { state: 'open', moving: 'closed' } });
   assert.deepEqual(short(await desk.pass()), { status: 200, body: {} });
   const answer = await desk.key();
-  assert.deepEqual([answer.status, Object.keys(answer.body), answer.headers['cache-control']], [200, ['secret'], 'no-store']);
+  assert.deepEqual([answer.status, Object.keys(answer.body), answer.body.for, answer.headers['cache-control']], [200, ['secret', 'for'], 'fixed', 'no-store']);
   assert.match(answer.body.secret, KEY);
   assert.deepEqual(short(await desk.key()), REFUSED);
   const sent = await upload(await boardPut(OVERWRITE.replace(HOSTED, THING), { key: THING, secret: answer.body.secret }), desk.gatewayEnv, desk.source.outside);
@@ -242,12 +242,48 @@ test('a new sensor that moves gets its key by the page for trips, and hears the 
   await desk.trips();
   assert.deepEqual(short(await desk.moving()), REFUSED);
   const answer = await desk.key();
-  assert.deepEqual([answer.status, Object.keys(answer.body), (await desk.moving()).body], [200, ['secret'], { from: desk.next() }]);
+  assert.deepEqual([answer.status, Object.keys(answer.body), answer.body.for, (await desk.moving()).body], [200, ['secret', 'for'], 'trips', { from: desk.next() }]);
   // One that is public already gets neither.
   const other = await startTrips();
   other.state.entry = () => new Response('collection: x');
   await other.trips();
   assert.deepEqual([short(await other.key()), short(await other.moving())], [REFUSED, REFUSED]);
+});
+
+test('the app hears for which place its key is, by the page that had the last yes', async () => {
+  for (const isHeld of [false, true]) for (const [pages, place] of [[['pass'], 'fixed'], [['trips'], 'trips'], [['trips', 'pass'], 'fixed'], [['pass', 'trips'], 'trips']] as const) {
+    const desk = await startTrips();
+    // A first key, and then a later one.
+    for (let n = 0; n < 2; n += 1) {
+      for (const page of pages) await desk[page]();
+      const { status, body } = await desk.key();
+      assert.deepEqual([status, Object.keys(body), body.for], [200, ['secret', 'for'], place]);
+      desk.source.clock.now += 60_000;
+    }
+    // A hold after the key changes nothing of what the app heard with it.
+    if (isHeld) desk.sqlite.exec("UPDATE things SET stopped = 'hold'");
+    assert.equal((await desk.moving()).status, place === 'trips' && !isHeld ? 200 : 403);
+  }
+  // A desk that is full or closed after the yes says the one refusal and no place.
+  for (const text of ['places = 0', 'is_open = 0']) {
+    const desk = await startTrips();
+    await desk.trips();
+    desk.sqlite.exec(`UPDATE gateway SET ${text}`);
+    assert.deepEqual(short(await desk.key()), REFUSED);
+  }
+});
+
+test('with a gateway that does not say for which place a key is, the app gets the key with no such field', async () => {
+  const desk = await start();
+  const { DESK } = desk.env;
+  for (const [more, expected] of [[{}, {}], [{ for: 'other' }, {}], [{ for: 1 }, {}], [{ for: 'trips' }, { for: 'trips' }]]) {
+    desk.env.DESK = { fetch: async (request) => new URL(request.url).pathname === '/key' ? Response.json({ secret: 'x', ...more }) : DESK.fetch(request) };
+    await desk.pass();
+    assert.deepEqual(short(await desk.key()), { status: 200, body: { secret: 'x', ...expected } });
+  }
+  // A place without a key is the one refusal.
+  desk.env.DESK = { fetch: async (request) => new URL(request.url).pathname === '/key' ? Response.json({ for: 'trips' }) : DESK.fetch(request) };
+  assert.deepEqual(short(await desk.key()), REFUSED);
 });
 
 test('the page for trips takes a yes of its own only, by the same checks', async () => {
