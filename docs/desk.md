@@ -109,13 +109,21 @@ The choice comes before step 1 and decides every address and setting below, whic
 
    | Answer | What it means | What the app does |
    | --- | --- | --- |
-   | 200 `{ "secret": "..." }` | The key, this once | Go on with step 4 |
+   | 200 `{ "secret": "..." }` | The key, this once. It does not say by which page it came | Go on with step 4, which on development begins with a question |
    | 403 `refused` | There is no key for this request now. It never says why | Do what [the one rule](#when-the-app-offers-the-page-again) says |
    | 400 `input` | The request is not right | A fault of the app |
    | 429 `slow` | More than 20 requests in 10 seconds from one address | Wait a minute |
    | 503 `again`, or no answer | The gateway, the database or a public list did not answer in time. A key can have been made, and its answer got lost | Ask again within the hour of the yes, with longer and longer waits. When that ends with `refused`, do what [the one rule](#when-the-app-offers-the-page-again) says |
 
-4. **Give the key to the board.** Read `last_ok` on page 11 and keep it for step 5. Send `up.on=0`, then the settings of the table with the key as `up.s3.secret` and `up.commit=1`, and then `up.on=1`. The key and its id go over authenticated BLE only. The board has the key when page 8 says `complete` 1 and `secret_set` 1 and its `gen` went up. Hold the key in memory until then, and forget it. When the board did not take it, do what [the one rule](#when-the-app-offers-the-page-again) says.
+4. **On development, ask first by which page the key came.** The desk there has [a page for trips](#a-sensor-that-moves) too, and the last yes counts, whichever page it was on. So on the way to a fixed place the app sends `POST /v1/moving` with the same UUID and receipt **after each key and before the board gets it**, whatever `GET /v1/state` says. Production has no page for trips, so there the app goes on at once.
+
+   | Answer of `/v1/moving` | What it means | What the app does |
+   | --- | --- | --- |
+   | 403 `refused` | The desk names no yes for trips that runs | **Only now** it takes the key as one for a fixed place and gives it to the board |
+   | 200 with a time | The key came by a yes for trips, and that yes goes on | It gives this key to no board and forgets it. It sends nothing to the board and turns no upload on. Then it offers the page for a fixed sensor again, by [the one rule](#when-the-app-offers-the-page-again). A yes there brings the next key and ends the yes for trips |
+   | Any other answer, or none | Not known yet | It holds the key in memory, sends nothing to the board, and asks again with longer and longer waits |
+
+   **Then give the key to the board.** Read `last_ok` on page 11 and keep it for step 5. Send `up.on=0`, then the settings of the table with the key as `up.s3.secret` and `up.commit=1`, and then `up.on=1`. The key and its id go over authenticated BLE only. The board has the key when page 8 says `complete` 1 and `secret_set` 1 and its `gen` went up. Hold the key in memory until then, and forget it. When the board did not take it, do what [the one rule](#when-the-app-offers-the-page-again) says.
 5. **Keep the receipt, also after the board has sent its first file.** It is the only thing that shows later that this phone got the place, and [a sensor that starts to move](#a-sensor-that-moves) needs it. Delete the receipt when the person takes the sensor out of the app, or when the board has a new UUID. A phone that lost it goes on as before, and a maintainer helps with the rest.
 
    The app still has to know when the first file is sent. That is when `last_ok` on page 11 is later than the one of step 4, or is there when that one was null. A test with `up.test` counts as a file too, so `test.result` `ok` after step 4 says the same. Before that the same receipt can get a new key, and the old key ends. After it no receipt gets one. Then a [new key](hosting.md#a-new-key) comes from a maintainer. **Write down with the receipt that a file was sent, as soon as the app sees it**, since `last_ok` and `test` are null again after a restart of the board.
@@ -152,7 +160,7 @@ Keep the times and the count with the receipt, also over a restart of the app. A
 | The key has ended, and a file was sent before, by step 5 | This phone cannot do it. Please write to hi@walkthru.earth with the id of the sensor | Never |
 | Page 11 says `server` | The sensor waits and goes on by itself | Not now, the key is still good |
 | A 503 or no answer | The service does not answer. The app asks again by itself, with no page and with longer and longer waits | The same link, in the hour of the visit |
-| `refused`, or the board did not take the key, in the hour of the visit | Please say yes on the page. If you did, it does not work right now | The same link, in that hour |
+| `refused`, or the board did not take the key, or on the way to a fixed place the key came by a yes for trips, in the hour of the visit | Please say yes on the page. If you did, it does not work right now | The same link, in that hour |
 | The hour is over and the key or the time is still missing, or the key ended before the first file | Please try again, with the day and the time from when on | 24 hours after the visit began |
 | A visit is due, and `GET /v1/state` does not say `open` for this page | For `full`, new places come after midnight in UTC. Else, this does not work right now, and before the first visit nothing | When it says `open`. The app asks [once when the visit comes due](#what-the-app-does), and then only when the card opens again |
 
@@ -215,7 +223,7 @@ A board with that target and a phone with no receipt for it get no yes here. Say
 
 1. **Take the receipt.** In case A make one as for a fixed sensor, or use the one that is there for this UUID and side. In case B it has to be the one that is there, and a new one is always refused.
 2. **Open the link** and show the same four characters in the app. A yes waits for one hour. One phone has one yes at a time for a sensor, and the last page counts.
-3. **Only in case A, get the key and give it to the board**, by steps 3 and 4 of the fixed button, but **leave out `up.on=1`**, so the upload stays off until step 7. **Write down with the receipt that the app left it off.** In case B never ask for a key, but for one that [has ended](#when-the-key-has-ended).
+3. **Only in case A, get the key and give it to the board**, by steps 3 and 4 of the fixed button, but without the question before it, and **leave out `up.on=1`**, so the upload stays off until step 7. **Write down with the receipt that the app left it off.** In case B never ask for a key, but for one that [has ended](#when-the-key-has-ended).
 
    **When the key is refused, ask step 4 first.** With a time there, and when the board has the target of the table and page 11 does not say `InvalidAccessKeyId`, this is case B, so go on with step 5. In each other case do what [the one rule](#when-the-app-offers-the-page-again) says. A yes for trips that runs keeps its time with the next key.
 4. **Ask from when on trips count**, when the app is in front again and also by a button.
@@ -258,7 +266,7 @@ A board with that target and a phone with no receipt for it get no yes here. Say
 
 **To stop**, a person turns the upload off in the app, `up.on=0`. That works at once and needs nobody. Setting the sensor to Fixed alone is not enough, since trips that wait on the card still go up, so the app says that when somebody sets it to Fixed. **The app cannot end a yes.** A maintainer does it [by a command](hosting.md#the-yes-of-a-thing-in-the-database) when the person writes, and the wait stays. After that the app hears `refused`, until somebody says yes on the page again, and then `from` is a later time.
 
-**A yes on the page for a fixed sensor ends one for trips** when it gives a new key, which is possible until the first file. Then step 4 says `refused`, and the wait stays. So open that page for such a sensor only when the person wants it Fixed from now on.
+**A yes on the page for a fixed sensor ends one for trips** when it gives a new key, which is possible until the first file. Then step 4 says `refused`, and the wait stays. So open that page for such a sensor only when the person wants it Fixed from now on. **To open the page alone ends nothing.** With no yes there, a key can still come by the yes for trips, so the app asks [the question of step 4 of the fixed button](#what-the-app-does) after each key.
 
 **What the app shows, in short.** Before the page, that trips become public for everyone and that everyone who carries the sensor has to agree. The app writes no second notice, since the one on the page is the one with a number. After the page, `from`, the time of step 6, the wait of one day and how to stop.
 
