@@ -123,7 +123,7 @@ The choice comes before step 1 and decides every address and setting below, whic
    | `trips` | It gives this key to no board and forgets it. It sends nothing to the board and turns no upload on. Then it offers the page for a fixed sensor again, by [the one rule](#when-the-app-offers-the-page-again). A yes there brings the next key and ends the yes for trips | It goes on with [the steps for trips](#a-sensor-that-moves) |
    | Not there, or another word | On development it asks as below. Production has no page for trips, so there it goes on at once | It goes on with the steps for trips, which ask for the time |
 
-   **With `for` in the answer the app asks nothing more.** A desk or a gateway from before does not send it. Then the app sends `POST /v1/moving` with the same UUID and receipt, whatever `GET /v1/state` says. On `refused` it goes on as with `fixed`, and with a time as with `trips`. With any other answer or none it holds the key in memory, sends nothing to the board, and asks again with longer and longer waits.
+   **With `for` in the answer the app asks nothing more.** A desk or a gateway from before does not send it. Then, **on development and on the way to a fixed place**, the app sends `POST /v1/moving` with the same UUID and receipt, whatever `GET /v1/state` says. On `refused` it goes on as with `fixed`, and with a time as with `trips`. With any other answer or none it holds the key in memory, sends nothing to the board, and asks again with longer and longer waits.
 
    **Then give the key to the board.** Read `last_ok` on page 11 and keep it for step 5. Send `up.on=0`, then the settings of the table with the key as `up.s3.secret` and `up.commit=1`, and then `up.on=1`. The key and its id go over authenticated BLE only. The board has the key when page 8 says `complete` 1 and `secret_set` 1 and its `gen` went up. Hold the key in memory until then, and forget it. When the board did not take it, do what [the one rule](#when-the-app-offers-the-page-again) says.
 5. **Keep the receipt, also after the board has sent its first file.** It is the only thing that shows later that this phone got the place, and [a sensor that starts to move](#a-sensor-that-moves) needs it. Delete the receipt when the person takes the sensor out of the app, or when the board has a new UUID. A phone that lost it goes on as before, and a maintainer helps with the rest.
@@ -162,7 +162,7 @@ Keep the times and the count with the receipt, also over a restart of the app. A
 | The key has ended, and a file was sent before, by step 5 | This phone cannot do it. Please write to hi@walkthru.earth with the id of the sensor | Never |
 | Page 11 says `server` | The sensor waits and goes on by itself | Not now, the key is still good |
 | A 503 or no answer | The service does not answer. The app asks again by itself, with no page and with longer and longer waits | The same link, in the hour of the visit |
-| `refused`, or the board did not take the key, or on the way to a fixed place the key came by a yes for trips, in the hour of the visit | Please say yes on the page. If you did, it does not work right now | The same link, in that hour |
+| `refused`, or the board did not take the key, or on the way to a fixed place the key came by a yes for trips, or on the way to trips the key was for a fixed place, in the hour of the visit | Please say yes on the page. If you did, it does not work right now | The same link, in that hour |
 | The hour is over and the key or the time is still missing, or the key ended before the first file | Please try again, with the day and the time from when on | 24 hours after the visit began |
 | A visit is due, and `GET /v1/state` does not say `open` for this page | For `full`, new places come after midnight in UTC. Else, this does not work right now, and before the first visit nothing | When it says `open`. The app asks [once when the visit comes due](#what-the-app-does), and then only when the card opens again |
 
@@ -279,7 +279,7 @@ Each of these is open.
 - **A lawyer reads the notice**, in English and in Arabic. Nobody did yet.
 - **A native reader of Arabic reads the Arabic** of the notice beside the English. An AI wrote it, and nobody did yet.
 - A release of the firmware knows `ObjectTooEarly`, and a real board made a trip with it in development.
-- The app has this button.
+- The app has this button, and the one that people use reads `for` on production too.
 - **The gateway and the desk of production both have the version with `for` in the answer of `/v1/key`**. One key there shows the field, before the page opens.
 - No place looks by mistake like one with a key from a maintainer. This question in `gateway/` gives 0, or a maintainer knows each of them, `npx wrangler d1 execute opensensor-gateway --remote --command "SELECT count(*) FROM things WHERE yes IS NOT NULL AND tried = 1 AND tried_at IS NULL"`.
 - The owner says so. Then a pull request adds production to `WITH_TRIPS` in `desk/desk.mjs` and to the commands in `gateway/`. A text that changes by the reading gets [a new number](#what-holds).
