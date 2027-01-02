@@ -83,6 +83,7 @@ export const check = async (side: 'production' | 'development') => {
   const good = answers.filter(([status]) => status === 200);
   assert.deepEqual([good.length, answers.filter(([status]) => status === 403).length], [1, 5]);
   assert.match((good[0][1] as { secret: string }).secret, /^[A-Za-z0-9_-]{43}$/);
+  assert.equal((good[0][1] as { for: string }).for, 'fixed');
   assert.ok(!asked.join().includes((good[0][1] as { secret: string }).secret));
   // The page for trips has a switch of its own, which only development has until the owner says so.
   const TRIPS = '22222222-2222-4333-8444-555555555555';
@@ -106,7 +107,7 @@ export const check = async (side: 'production' | 'development') => {
     assert.ok(Date.parse(from) % 900_000 === 0 && ahead > -60_000 && ahead <= 900_000, from);
     await tripsOf(TRIPS);
     const key = await send('/v1/key', { thing: TRIPS, receipt: RECEIPT });
-    assert.deepEqual([key[0], Object.keys(key[1] as object), (await moving(TRIPS))[0]], [200, ['secret'], 200]);
+    assert.deepEqual([key[0], Object.keys(key[1] as object), (key[1] as { for: string }).for, (await moving(TRIPS))[0]], [200, ['secret', 'for'], 'trips', 200]);
     setDesk(taskOf('trips-close')!, data);
     assert.deepEqual([await send('/v1/state'), await moving(THING)], [[200, { state: 'open', moving: 'closed' }, 'no-store'], times[0]]);
   }

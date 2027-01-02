@@ -70,7 +70,7 @@ test('the key comes once, and the board can use it', async () => {
   assert.deepEqual(await key(THEIRS), NOTHING);
   const [status, { secret, ...more }] = await key();
   const version = Number(new Date(NOW).toISOString().replace(/\D/g, '').slice(0, 14));
-  assert.deepEqual([status, secret, more], [200, await secretOf(MASTER, OTHER, version), {}]);
+  assert.deepEqual([status, secret, more], [200, await secretOf(MASTER, OTHER, version), { for: 'fixed' }]);
   assert.deepEqual(line(), { id: OTHER, version, stopped: null, valid: 0, pair: null, files: 0, bytes: 0, day: 0, day_bytes: 0, yes: MINE, notice: 1, made: Math.floor(NOW / 1000), checked: 0, faults: 0, waits: null, moves: null, moves_notice: null, tried: 0, tried_at: null, moved: null, moved_day: 0, moved_files: 0, new_day: 0, new_changes: 0 });
   for (const yes of [MINE, MINE, THEIRS]) assert.deepEqual(await key(yes), NOTHING);
   // The key is in no line of the database.
@@ -214,6 +214,58 @@ test('a lost answer costs the same phone one more visit, and the key before it e
     assert.deepEqual(await key(receipt), NOTHING);
   }
   assert.deepEqual(line(), before);
+});
+
+test('each key says for which place it is, by the last yes, whatever happens after it', async () => {
+  const set = (text: string) => (desk: Awaited<ReturnType<typeof startTrips>>) => { desk.sqlite.exec(text); };
+  const after = { nothing: set(''), 'a hold': set("UPDATE things SET stopped = 'hold'"), 'an end': set("UPDATE things SET stopped = 'ended'"), 'a page for trips that closed': set('UPDATE gateway SET is_trips_open = 0'),
+    'a desk that closed': set('UPDATE gateway SET is_open = 0'), 'a day that is full': set('UPDATE gateway SET places = 0') };
+  // The key before this one, and the yes of this hour. With two of them the last page counts.
+  for (const before of ['none', 'pass', 'trips'] as const) for (const [first, last] of [[null, 'pass'], [null, 'trips'], ['trips', 'pass'], ['pass', 'trips']] as const) for (const [what, happen] of Object.entries(after)) {
+    const name = `${before}, ${first}, ${last}, ${what}`;
+    const desk = await startTrips();
+    const { key, move, later, begin } = desk;
+    if (before !== 'none') { await desk[before](); assert.equal((await key())[1].for, before === 'pass' ? 'fixed' : 'trips', name); }
+    const old = (await move())[1].moves;
+    later(1000);
+    if (first) await desk[first]();
+    await desk[last]();
+    const time = old ?? begin();
+    const [status, body] = await key();
+    happen(desk);
+    assert.deepEqual([status, Object.keys(body), body.for], [200, ['secret', 'for'], last === 'pass' ? 'fixed' : 'trips'], name);
+    // The question that an app has for a desk from before agrees. A place that is on hold or ended names no time.
+    assert.deepEqual(await move(), last === 'trips' && !/hold|end$/.test(what) ? [200, { moves: time }] : NOTHING, name);
+  }
+});
+
+test('a refused key says nothing about a place, also on a day that is full and when the desk closed after the yes', async () => {
+  for (const page of ['pass', 'trips'] as const) for (const text of ['places = 0', 'is_open = 0']) {
+    const { key, sqlite, line, ...desk } = await startTrips();
+    await desk[page]();
+    sqlite.exec(`UPDATE gateway SET ${text}`);
+    assert.deepEqual([await key(), line()], [NOTHING, undefined]);
+    sqlite.exec('UPDATE gateway SET places = 25, is_open = 1');
+    assert.equal((await key())[1].for, page === 'pass' ? 'fixed' : 'trips');
+  }
+  // The page for trips that closed takes its own yes along, and never the one for a fixed sensor.
+  for (const page of ['pass', 'trips'] as const) {
+    const { key, sqlite, ...desk } = await startTrips();
+    await desk[page]();
+    sqlite.exec('UPDATE gateway SET is_trips_open = 0');
+    assert.equal((await key())[1].for, page === 'pass' ? 'fixed' : undefined);
+  }
+});
+
+test('another phone that gets the place hears for which place its own key is', async () => {
+  for (const [mine, theirs] of [['trips', 'pass'], ['pass', 'trips']] as const) {
+    const { key, later, ...desk } = await startTrips();
+    await desk[mine]();
+    await key();
+    later(UNUSED);
+    await desk[theirs](THEIRS);
+    assert.equal((await key(THEIRS))[1].for, theirs === 'pass' ? 'fixed' : 'trips');
+  }
 });
 
 test('a place that no board used can be given to another phone after a day', async () => {
@@ -407,7 +459,7 @@ test('a new Thing that moves gets its key and its yes by one page, and the key w
   await trips();
   const time = begin();
   const [, { secret: first, ...more }] = await key();
-  assert.deepEqual([typeof first, more, yes(), await move()], ['string', {}, [time, time, 7, null], [200, { moves: time }]]);
+  assert.deepEqual([typeof first, more, yes(), await move()], ['string', { for: 'trips' }, [time, time, 7, null], [200, { moves: time }]]);
   // The answer got lost. The same phone keeps the time by the page for trips.
   later(1000);
   await trips(MINE, 8);
@@ -765,5 +817,5 @@ test('the desk of development gives no key to a Thing of production, and none of
     return [answer.status, Object.keys(await answer.json() as object)];
   };
   const own = await env({ BUCKET: account, PREFIX: `${development.product}/${development.folders[0]}` });
-  assert.deepEqual([await ask(own, OTHER), await ask(own, THING), await ask(await env({}), OTHER)], [[200, ['secret']], [200, []], [503, []]]);
+  assert.deepEqual([await ask(own, OTHER), await ask(own, THING), await ask(await env({}), OTHER)], [[200, ['secret', 'for']], [200, []], [503, []]]);
 });

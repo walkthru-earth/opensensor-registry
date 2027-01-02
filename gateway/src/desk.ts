@@ -4,7 +4,7 @@
 //   POST /pass         { yes, notice } a person was on the page and said yes
 //   POST /moving-pass  { yes, notice } the same on the page for trips. It has a path of its own, so a gateway that does not know it takes no yes
 //   POST /look         { yes }         is there such a pass
-//   POST /key   { thing, yes, known }  the key, once. known says that the Thing is public already
+//   POST /key   { thing, yes, known }  the key, once, and for which place it is. known says that the Thing is public already
 //   POST /moving       { thing, yes }  from when on the trips of a Thing may go in, and never a key
 // yes is a SHA-256 that desk/ makes from the UUID and the receipt of the phone. So a pass alone does not say for which Thing it is.
 import { UUID, checkOf, secretOf } from './keys.ts';
@@ -45,9 +45,9 @@ const START = '(SELECT ?9 FROM passes WHERE yes = ?2 AND moves = 1)';
 const GIVE_AGAIN = `UPDATE things SET version = ?3, yes = ?2, notice = coalesce(${NOTICE}, CASE yes WHEN ?2 THEN notice END), made = ?4, tried = 0, tried_at = NULL,
   waits = coalesce(waits, ${START}), moves = CASE WHEN ${START} IS NOT NULL THEN coalesce(CASE yes WHEN ?2 THEN moves END, max(${START}, coalesce(waits, 0))) END,
   moves_notice = CASE WHEN yes = ?2 AND moves IS NOT NULL AND ${START} IS NOT NULL THEN moves_notice ELSE ${TRIPS_NOTICE} END
-  WHERE id = ?1 AND ${MAY} AND yes IS NOT NULL AND bytes = 0 AND (tried = 0 OR tried_at <= ?10) AND valid = 0 AND stopped IS NULL AND version < ?3 AND (yes = ?2 OR made <= ?8) RETURNING version`;
+  WHERE id = ?1 AND ${MAY} AND yes IS NOT NULL AND bytes = 0 AND (tried = 0 OR tried_at <= ?10) AND valid = 0 AND stopped IS NULL AND version < ?3 AND (yes = ?2 OR made <= ?8) RETURNING moves`;
 const GIVE = `INSERT INTO things (id, version, yes, notice, made, waits, moves, moves_notice)
-  SELECT ?1, ?3, ?2, ${NOTICE}, ?4, ${START}, ${START}, ${TRIPS_NOTICE} WHERE ${MAY} AND ?8 IS NOT NULL AND ?10 IS NOT NULL AND NOT EXISTS (SELECT 1 FROM things WHERE id = ?1) RETURNING version`;
+  SELECT ?1, ?3, ?2, ${NOTICE}, ?4, ${START}, ${START}, ${TRIPS_NOTICE} WHERE ${MAY} AND ?8 IS NOT NULL AND ?10 IS NOT NULL AND NOT EXISTS (SELECT 1 FROM things WHERE id = ?1) RETURNING moves`;
 
 // A yes for a Thing that has its place, from the phone that got it. The conditions and the change are one question here too. After a key from a maintainer,
 // which is tried = 1 with no tried_at, the place is no longer the one of that phone. Then only a maintainer writes a yes down.
@@ -105,7 +105,8 @@ const answer = async (request: Request, env: Env, { clock, hosted }: Outside) =>
   const values = [thing, yes, version, now, now - PASS, known || isHosted ? 1 : 0, today, now - UNUSED, begin, now - TRIED];
   // The second one runs each time that the first one changed nothing, whatever the reason was.
   const given = await ask(database, GIVE_AGAIN, ...values) ?? await ask(database, GIVE, ...values);
-  return reply(200, given === null ? {} : { secret: await secretOf(env.MASTER_SECRET, thing, version) });
+  // The same question that made the key says for which place it is, so nothing can come between the two.
+  return reply(200, given === null ? {} : { secret: await secretOf(env.MASTER_SECRET, thing, version), for: given.moves === null ? 'fixed' : 'trips' });
 };
 
 export const handleDesk = async (request: Request, env: Env, outside = OUTSIDE) => {
