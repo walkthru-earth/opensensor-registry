@@ -119,7 +119,7 @@ The choice comes before step 1 and decides every address and setting below, whic
 
    | Answer of `/v1/moving` | What it means | What the app does |
    | --- | --- | --- |
-   | 403 `refused` | The key is for a fixed place | **Only now** it gives the key to the board |
+   | 403 `refused` | The desk names no yes for trips that runs | **Only now** it takes the key as one for a fixed place and gives it to the board |
    | 200 with a time | The key came by a yes for trips, and that yes goes on | It gives this key to no board and forgets it. It sends nothing to the board and turns no upload on. Then it offers the page for a fixed sensor again, by [the one rule](#when-the-app-offers-the-page-again). A yes there brings the next key and ends the yes for trips |
    | Any other answer, or none | Not known yet | It holds the key in memory, sends nothing to the board, and asks again with longer and longer waits |
 
